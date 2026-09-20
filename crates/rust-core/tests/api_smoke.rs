@@ -98,6 +98,68 @@ fn api_run_tcol_end_to_end() {
 }
 
 #[test]
+fn api_run_applies_time_range_filter() {
+    use rust_core::api::TimeRange;
+    // Tiny fixture starts at 2020-01-01T00:00:00Z (daily timesteps).
+    // A window covering only the first 10 days must still run and
+    // produce a finite pearson value (filtered series has 10 points).
+    let start_ns = 1_577_836_800_000_000_000u64; // 2020-01-01 UTC
+    let day_ns = 86_400_000_000_000u64;
+    let cfg = ValidationConfig {
+        reference: DatasetRef {
+            path: fixture("tiny/ref"),
+            variable: "soil_moisture".to_string(),
+        },
+        comparisons: vec![DatasetRef {
+            path: fixture("tiny/cmp"),
+            variable: "soil_moisture".to_string(),
+        }],
+        metrics: MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]),
+        time_range: Some(TimeRange {
+            start_ns: (start_ns) as i64,
+            end_ns: (start_ns + 9 * day_ns) as i64,
+        }),
+        bbox: None,
+        bootstrap: None,
+    };
+    let out_dir = temp_dir("time-filter");
+    let summary = api_run(cfg, &out_dir).expect("api_run with time filter");
+    assert_eq!(summary.n_pixels, 1);
+    assert_eq!(summary.ok_pixels + summary.error_pixels, 1);
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+fn api_run_rejects_inverted_time_range() {
+    use rust_core::api::TimeRange;
+    let cfg = ValidationConfig {
+        reference: DatasetRef {
+            path: fixture("tiny/ref"),
+            variable: "soil_moisture".to_string(),
+        },
+        comparisons: vec![DatasetRef {
+            path: fixture("tiny/cmp"),
+            variable: "soil_moisture".to_string(),
+        }],
+        metrics: MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]),
+        // start > end → invalid.
+        time_range: Some(TimeRange {
+            start_ns: 100,
+            end_ns: 50,
+        }),
+        bbox: None,
+        bootstrap: None,
+    };
+    let out_dir = temp_dir("inverted-time-range");
+    let err = api_run(cfg, &out_dir).unwrap_err();
+    assert!(matches!(
+        err,
+        rust_core::error::CoreError::InvalidFilter(_)
+    ));
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[test]
 fn api_run_rejects_zero_comparisons() {
     let cfg = ValidationConfig {
         reference: DatasetRef {

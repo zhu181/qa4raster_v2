@@ -207,6 +207,15 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
     let n_pixels_usize = n_pixels as usize;
     let n_comparisons = cmp_stores.len();
 
+    // Optional inclusive time filter, threaded through to every
+    // per-pixel column read. Convert `TimeRange` to the kernel-side
+    // `(start_ns, end_ns)` tuple the dataset reader already accepts.
+    // API validation guarantees `start_ns <= end_ns` (see Decision #8).
+    let time_filter: Option<(i64, i64)> = config
+        .time_range
+        .as_ref()
+        .map(|tr| (tr.start_ns, tr.end_ns));
+
     let pairwise_metrics: Vec<PairwiseMetric> = match &config.metrics {
         MetricSpec::Pairwise(v) => v.clone(),
         MetricSpec::All => PairwiseMetric::all().to_vec(),
@@ -291,8 +300,11 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
     // Year axis, decoded once per run from the reference's
     // `time_ns`. Used by the stability block below. Approximate
     // calendar-year decoding (see DatasetStore::decode_years docs).
+    // When a time filter is active, the years axis is decoded from
+    // the *filtered* row set so it stays element-aligned with every
+    // (filtered) reference/comparison column read below.
     let years: Vec<f64> = if wants_stability {
-        ref_store.decode_years()
+        ref_store.decode_years_filtered(time_filter)
     } else {
         Vec::new()
     };
@@ -307,7 +319,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
         // Sequential — ref_store is `!Send`.
         let mut ref_columns: Vec<Vec<f64>> = Vec::with_capacity(this_batch_size);
         for p in batch_start..batch_end {
-            ref_columns.push(ref_store.read_pixel_column(p as u64, None)?);
+            ref_columns.push(ref_store.read_pixel_column(p as u64, time_filter)?);
         }
 
         // Read each comparison's columns for this batch. The outer
@@ -318,7 +330,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
         for cmp_store in cmp_stores.iter() {
             let mut cols = Vec::with_capacity(this_batch_size);
             for p in batch_start..batch_end {
-                cols.push(cmp_store.read_pixel_column(p as u64, None)?);
+                cols.push(cmp_store.read_pixel_column(p as u64, time_filter)?);
             }
             cmp_columns.push(cols);
         }

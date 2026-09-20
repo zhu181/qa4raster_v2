@@ -69,6 +69,52 @@ impl DatasetStore {
     pub fn decode_years(&self) -> Vec<f64> {
         decode_years_from_ns(&self.time_ns)
     }
+
+    /// Filtered row indices for an inclusive `(start_ns, end_ns)`
+    /// window over the time axis, or `0..T` when no filter is given.
+    ///
+    /// Because the time axis is monotonically increasing, the result
+    /// is always a contiguous ascending run — which is exactly the
+    /// subset [`Self::read_pixel_column`] gathers. Shared by that
+    /// reader and by [`Self::decode_years_filtered`] so a filtered
+    /// run's value columns and year axis are always the same length.
+    fn time_row_indices(&self, time_range: Option<(i64, i64)>) -> Vec<u64> {
+        match time_range {
+            Some((start_ns, end_ns)) => self
+                .time_ns
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &t)| {
+                    if t >= start_ns && t <= end_ns {
+                        Some(i as u64)
+                    } else {
+                        None
+                    }
+                })
+                .collect(),
+            None => (0..self.n_timesteps).collect(),
+        }
+    }
+
+    /// Decode the fractional year axis aligned to the values that
+    /// [`Self::read_pixel_column`] would return under `time_range`.
+    ///
+    /// Uses the same row-index mask as the reader so the returned
+    /// `years` slice always matches a filtered value column's length.
+    /// When `time_range` is `None`, equivalent to [`Self::decode_years`].
+    pub fn decode_years_filtered(&self, time_range: Option<(i64, i64)>) -> Vec<f64> {
+        let indices = self.time_row_indices(time_range);
+        let secs_per_year = Self::SECONDS_PER_YEAR;
+        let epoch_year = Self::EPOCH_YEAR;
+        indices
+            .iter()
+            .map(|&i| {
+                let t_ns = self.time_ns[i as usize];
+                let t_secs = (t_ns as f64) / 1.0e9_f64;
+                epoch_year + t_secs / secs_per_year
+            })
+            .collect()
+    }
 }
 
 /// Map a slice of nanosecond timestamps onto fractional calendar
@@ -108,21 +154,7 @@ impl DatasetStore {
             });
         }
 
-        let row_indices: Vec<u64> = match time_range {
-            Some((start_ns, end_ns)) => self
-                .time_ns
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &t)| {
-                    if t >= start_ns && t <= end_ns {
-                        Some(i as u64)
-                    } else {
-                        None
-                    }
-                })
-                .collect(),
-            None => (0..self.n_timesteps).collect(),
-        };
+        let row_indices: Vec<u64> = self.time_row_indices(time_range);
         if row_indices.is_empty() {
             return Ok(Vec::new());
         }

@@ -178,9 +178,10 @@ pub const DEFAULT_BOOTSTRAP_SEED: u64 = 0xC0FFEE;
 /// - [`CoreError::ZarrRead`] / [`CoreError::MissingDatasetField`] —
 ///   the input datasets could not be opened or are missing required
 ///   arrays.
-/// - [`CoreError::InvalidMetricSpec`] / [`CoreError::InvalidBootstrapConfig`] —
+/// - [`CoreError::InvalidMetricSpec`] / [`CoreError::InvalidBootstrapConfig`] /
+///   [`CoreError::InvalidFilter`] —
 ///   the config is internally inconsistent (zero comparisons,
-///   unknown metric name, zero resamples, etc.).
+///   unknown metric name, zero resamples, inverted time range, etc.).
 /// - [`CoreError::ZarrWrite`] / [`CoreError::OutputDir`] —
 ///   the output store could not be written atomically.
 ///
@@ -201,6 +202,14 @@ pub fn run(config: ValidationConfig, output: &Path) -> CoreResult<RunSummary> {
             return Err(CoreError::InvalidBootstrapConfig(
                 "n_resamples must be > 0".to_string(),
             ));
+        }
+    }
+    if let Some(tr) = config.time_range.as_ref() {
+        if tr.start_ns > tr.end_ns {
+            return Err(CoreError::InvalidFilter(format!(
+                "time_range start_ns ({}) > end_ns ({})",
+                tr.start_ns, tr.end_ns
+            )));
         }
     }
     let outputs = crate::stream::run(&config)?;
