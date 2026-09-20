@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rust_core::api::{DatasetRef, MetricSpec, ValidationConfig};
+use rust_core::api::{BootstrapConfig, BootstrapMethod, DatasetRef, MetricSpec, ValidationConfig};
 use rust_core::dataset::schema::{PairwiseMetric, TcolMetric};
 use rust_core::output::writer::write;
 use rust_core::stream::run;
@@ -131,5 +131,112 @@ fn refuses_to_overwrite_existing_output() {
     std::fs::create_dir_all(&out_dir).expect("mkdir collision");
     let err = write(&out_dir, &outputs, &cfg).unwrap_err();
     assert!(matches!(err, rust_core::error::CoreError::OutputDir { .. }));
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+fn writes_pairwise_ci_when_bootstrap_enabled() {
+    let cfg = ValidationConfig {
+        reference: DatasetRef {
+            path: fixture("tiny/ref"),
+            variable: "soil_moisture".to_string(),
+        },
+        comparisons: vec![DatasetRef {
+            path: fixture("tiny/cmp"),
+            variable: "soil_moisture".to_string(),
+        }],
+        metrics: MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR, PairwiseMetric::RMSD]),
+        time_range: None,
+        bbox: None,
+        bootstrap: Some(BootstrapConfig {
+            n_resamples: 50,
+            method: BootstrapMethod::Percentile,
+            seed: Some(rust_core::api::DEFAULT_BOOTSTRAP_SEED),
+        }),
+    };
+    let outputs = run(&cfg).expect("run");
+    assert_eq!(outputs.n_pairwise_ci_per_pixel, 2 * 2); // 1 cmp × 2 metrics × 2 (lo,hi)
+    assert!(outputs.pairwise_ci.iter().all(|v| v.is_finite()));
+    let out_dir = temp_dir("pairwise_ci");
+    write(&out_dir, &outputs, &cfg).expect("write");
+
+    let store: Arc<dyn ReadableStorageTraits> =
+        Arc::new(FilesystemStore::new(&out_dir).expect("open filesystem store"));
+    for name in ["pairwise_cmp0_pearson_r_ci", "pairwise_cmp0_rmsd_ci"] {
+        let arr = Array::open(store.clone(), &format!("/{name}")).expect("open ci array");
+        assert_eq!(arr.shape(), &[1_u64, 2_u64], "{name}: shape");
+    }
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+fn writes_tcol_ci_when_bootstrap_enabled() {
+    let cfg = ValidationConfig {
+        reference: DatasetRef {
+            path: fixture("standard/ref"),
+            variable: "soil_moisture".to_string(),
+        },
+        comparisons: vec![
+            DatasetRef {
+                path: fixture("standard/cmp"),
+                variable: "soil_moisture".to_string(),
+            },
+            DatasetRef {
+                path: fixture("standard/cmp_b"),
+                variable: "soil_moisture".to_string(),
+            },
+        ],
+        metrics: MetricSpec::TCol,
+        time_range: None,
+        bbox: None,
+        bootstrap: Some(BootstrapConfig {
+            n_resamples: 50,
+            method: BootstrapMethod::Percentile,
+            seed: Some(rust_core::api::DEFAULT_BOOTSTRAP_SEED),
+        }),
+    };
+    let outputs = run(&cfg).expect("run");
+    assert_eq!(outputs.n_tcol_ci_per_pixel, 6);
+    let out_dir = temp_dir("tcol_ci");
+    write(&out_dir, &outputs, &cfg).expect("write");
+
+    let store: Arc<dyn ReadableStorageTraits> =
+        Arc::new(FilesystemStore::new(&out_dir).expect("open filesystem store"));
+    for m in TcolMetric::all() {
+        let name = format!("tcol_{}_ci", m.metric_name());
+        let arr = Array::open(store.clone(), &format!("/{name}")).expect("open tcol ci array");
+        assert_eq!(arr.shape(), &[100_u64, 3_u64, 2_u64], "{name}: shape");
+    }
+    let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+fn no_ci_arrays_written_when_bootstrap_off() {
+    let cfg = ValidationConfig {
+        reference: DatasetRef {
+            path: fixture("tiny/ref"),
+            variable: "soil_moisture".to_string(),
+        },
+        comparisons: vec![DatasetRef {
+            path: fixture("tiny/cmp"),
+            variable: "soil_moisture".to_string(),
+        }],
+        metrics: MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]),
+        time_range: None,
+        bbox: None,
+        bootstrap: None,
+    };
+    let outputs = run(&cfg).expect("run");
+    assert_eq!(outputs.n_pairwise_ci_per_pixel, 0);
+    let out_dir = temp_dir("no_ci");
+    write(&out_dir, &outputs, &cfg).expect("write");
+
+    let store: Arc<dyn ReadableStorageTraits> =
+        Arc::new(FilesystemStore::new(&out_dir).expect("open filesystem store"));
+    let ci_result = Array::open(store.clone(), "/pairwise_cmp0_pearson_r_ci");
+    assert!(
+        ci_result.is_err(),
+        "CI array must not exist when bootstrap is off"
+    );
     let _ = std::fs::remove_dir_all(&out_dir);
 }

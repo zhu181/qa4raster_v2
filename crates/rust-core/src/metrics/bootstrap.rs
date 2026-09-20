@@ -60,6 +60,16 @@ pub enum Method {
     BCa,
 }
 
+impl From<crate::api::BootstrapMethod> for Method {
+    fn from(m: crate::api::BootstrapMethod) -> Self {
+        match m {
+            crate::api::BootstrapMethod::Percentile => Self::Percentile,
+            crate::api::BootstrapMethod::Basic => Self::Basic,
+            crate::api::BootstrapMethod::BCa => Self::BCa,
+        }
+    }
+}
+
 /// Result of a pairwise bootstrap CI: `(metric, lower, upper)`.
 /// `NaN` if the metric is undefined or the resamples are all NaN.
 #[derive(Debug, Clone, Copy, PartialEq)]

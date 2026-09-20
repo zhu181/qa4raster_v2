@@ -60,6 +60,17 @@ use crate::metrics::stats::theil_sen_per_decade;
 /// - `tcol_snr[pixel * (n_tcol_pairs * 3) + pair * 3 + dataset_idx]`
 ///   (same for `tcol_err`, `tcol_beta`).
 /// - `stability[pixel * 3 + series_idx]` (R, BIAS, urmsd).
+///
+/// Bootstrap CIs (Task 7e-2) when `config.bootstrap.is_some()`:
+/// - `pairwise_ci[pixel * (n_comparisons * n_pairwise_metrics * 2) +
+///   comp * (n_pairwise_metrics * 2) + metric_idx * 2 + (0|1)]` —
+///   column 0 is `lower`, column 1 is `upper`. Empty when no
+///   bootstrap.
+/// - `tcol_snr_ci` / `tcol_err_ci` / `tcol_beta_ci`: same shape as
+///   the matching point estimate with a trailing length-2 axis
+///   `(lower, upper)`. Empty when no bootstrap.
+///
+/// Stability does **not** get CIs in v1 (per user scoping).
 #[derive(Debug)]
 pub struct RunOutputs {
     pub summary: RunSummary,
@@ -68,8 +79,20 @@ pub struct RunOutputs {
     pub tcol_err: Vec<f64>,
     pub tcol_beta: Vec<f64>,
     pub stability: Vec<f64>,
+    /// `lower`/`upper` CIs for pairwise. Empty when bootstrap is off.
+    pub pairwise_ci: Vec<f64>,
+    /// `lower`/`upper` CIs for tcol snr. Empty when bootstrap is off.
+    pub tcol_snr_ci: Vec<f64>,
+    /// `lower`/`upper` CIs for tcol err_std. Empty when bootstrap is off.
+    pub tcol_err_ci: Vec<f64>,
+    /// `lower`/`upper` CIs for tcol beta. Empty when bootstrap is off.
+    pub tcol_beta_ci: Vec<f64>,
     pub n_pairwise_per_pixel: usize,
     pub n_tcol_per_pixel: usize,
+    /// Floats per pixel in `pairwise_ci`. 0 when no bootstrap.
+    pub n_pairwise_ci_per_pixel: usize,
+    /// Floats per pixel in `tcol_*_ci`. 0 when no bootstrap.
+    pub n_tcol_ci_per_pixel: usize,
 }
 
 /// Per-pixel, per-chunk owned result produced inside a rayon worker.
@@ -81,15 +104,24 @@ pub struct RunOutputs {
 ///
 /// - `pairwise`: length `n_comparisons * n_pairwise`, `NaN` on
 ///   per-pixel failure.
+/// - `pairwise_ci`: length `n_comparisons * n_pairwise * 2`,
+///   `(lower, upper)` per `(comparison, metric)`. Empty when no
+///   bootstrap is configured.
 /// - `tcol_snr` / `tcol_err` / `tcol_beta`: length `n_tcol_pairs * 3`.
+/// - `tcol_*_ci`: length `n_tcol_pairs * 3 * 2`, `(lower, upper)`
+///   per `(pair, dataset)`. Empty when no bootstrap.
 /// - `stability`: length 3 (R, BIAS, urmsd), collapsed across
 ///   comparisons.
 #[derive(Debug, Clone)]
 struct PixelResult {
     pairwise: Vec<f64>,
+    pairwise_ci: Vec<f64>,
     tcol_snr: Vec<f64>,
     tcol_err: Vec<f64>,
     tcol_beta: Vec<f64>,
+    tcol_snr_ci: Vec<f64>,
+    tcol_err_ci: Vec<f64>,
+    tcol_beta_ci: Vec<f64>,
     stability: Vec<f64>,
     any_ok: bool,
     any_err: bool,
@@ -100,14 +132,20 @@ impl PixelResult {
     fn new(
         pairwise_per_pixel: usize,
         tcol_per_pixel: usize,
+        pairwise_ci_per_pixel: usize,
+        tcol_ci_per_pixel: usize,
         wants_stability: bool,
     ) -> Self {
         let stability_len = if wants_stability { 3 } else { 0 };
         Self {
             pairwise: vec![f64::NAN; pairwise_per_pixel],
+            pairwise_ci: vec![f64::NAN; pairwise_ci_per_pixel],
             tcol_snr: vec![f64::NAN; tcol_per_pixel],
             tcol_err: vec![f64::NAN; tcol_per_pixel],
             tcol_beta: vec![f64::NAN; tcol_per_pixel],
+            tcol_snr_ci: vec![f64::NAN; tcol_ci_per_pixel],
+            tcol_err_ci: vec![f64::NAN; tcol_ci_per_pixel],
+            tcol_beta_ci: vec![f64::NAN; tcol_ci_per_pixel],
             stability: vec![f64::NAN; stability_len],
             any_ok: false,
             any_err: false,
@@ -118,7 +156,7 @@ impl PixelResult {
 
 impl Default for PixelResult {
     fn default() -> Self {
-        Self::new(0, 0, false)
+        Self::new(0, 0, 0, 0, false)
     }
 }
 
@@ -198,11 +236,47 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
     } else {
         0
     };
+    // Bootstrap CI sizing (Task 7e-2). When bootstrap is configured,
+    // every pairwise metric gets a `(lower, upper)` pair per pixel,
+    // and every tcol (pair, dataset) likewise. The trailing length-2
+    // axis matches the "tuple for metrics with CI" convention
+    // agreed at the Phase 2 checkpoint. Stability is intentionally
+    // not bootstrapped in v1. `api::run` already rejects
+    // `n_resamples == 0`, so a `Some` config here is unconditionally
+    // valid.
+    let bootstrap_cfg = config.bootstrap;
+    let wants_bootstrap = bootstrap_cfg.is_some();
+    let (n_resamples, ci_method, ci_seed): (usize, crate::metrics::bootstrap::Method, u64) =
+        match bootstrap_cfg {
+            Some(b) => (
+                b.n_resamples,
+                crate::metrics::bootstrap::Method::from(b.method),
+                b.seed.unwrap_or(crate::api::DEFAULT_BOOTSTRAP_SEED),
+            ),
+            None => (0, crate::metrics::bootstrap::Method::Percentile, 0),
+        };
+
+    let pairwise_ci_per_pixel = if wants_bootstrap && n_pairwise > 0 && n_comparisons > 0 {
+        n_comparisons * n_pairwise * 2
+    } else {
+        0
+    };
+    let tcol_ci_per_pixel = if wants_bootstrap && wants_tcol {
+        n_tcol_pairs * 3 * 2
+    } else {
+        0
+    };
+    let pairwise_ci_total = n_pixels_usize * pairwise_ci_per_pixel;
+    let tcol_ci_total = n_pixels_usize * tcol_ci_per_pixel;
     let mut pairwise = vec![f64::NAN; pairwise_total];
     let mut tcol_snr = vec![f64::NAN; tcol_total];
     let mut tcol_err = vec![f64::NAN; tcol_total];
     let mut tcol_beta = vec![f64::NAN; tcol_total];
     let mut stability = vec![f64::NAN; stability_total];
+    let mut pairwise_ci = vec![f64::NAN; pairwise_ci_total];
+    let mut tcol_snr_ci = vec![f64::NAN; tcol_ci_total];
+    let mut tcol_err_ci = vec![f64::NAN; tcol_ci_total];
+    let mut tcol_beta_ci = vec![f64::NAN; tcol_ci_total];
 
     // 3. Process pixels in batches. Per-pixel column reads are
     //    sequential (DatasetStore is `!Send`); per-pixel metric
@@ -265,6 +339,8 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                 let mut res = PixelResult::new(
                     pairwise_per_pixel,
                     tcol_per_pixel,
+                    pairwise_ci_per_pixel,
+                    tcol_ci_per_pixel,
                     wants_stability,
                 );
 
@@ -281,6 +357,25 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                                 res.any_ok = true;
                             } else {
                                 res.any_err = true;
+                            }
+                            // Bootstrap CI for this (ci, mi).
+                            if wants_bootstrap {
+                                let fn_ptr = metric_fn_for(*m);
+                                let pw_ci = crate::metrics::bootstrap::bootstrap_ci_pairwise(
+                                    fn_ptr,
+                                    ref_col,
+                                    comp_col,
+                                    n_resamples,
+                                    0.05,
+                                    ci_method,
+                                    ci_seed.wrapping_add(
+                                        (batch_start + p_in_batch) as u64,
+                                    ),
+                                    30,
+                                );
+                                let slot = ci * n_pairwise * 2 + mi * 2;
+                                res.pairwise_ci[slot] = pw_ci.lower;
+                                res.pairwise_ci[slot + 1] = pw_ci.upper;
                             }
                         }
                     }
@@ -300,6 +395,33 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                             res.any_ok = true;
                         } else {
                             res.any_err = true;
+                        }
+                        // Bootstrap CI for this pair. Returns
+                        // `(value, lower, upper)` per dataset of the
+                        // triple.
+                        if wants_bootstrap {
+                            let ci = crate::metrics::bootstrap::bootstrap_ci_tcol(
+                                ref_col,
+                                a,
+                                b,
+                                n_resamples,
+                                0.05,
+                                ci_method,
+                                ci_seed.wrapping_add(
+                                    (batch_start + p_in_batch) as u64,
+                                ),
+                                30,
+                                0,
+                            );
+                            for k in 0..3 {
+                                let slot = pair_idx * 3 * 2 + k * 2;
+                                res.tcol_snr_ci[slot] = ci.snr[k].1;
+                                res.tcol_snr_ci[slot + 1] = ci.snr[k].2;
+                                res.tcol_err_ci[slot] = ci.err[k].1;
+                                res.tcol_err_ci[slot + 1] = ci.err[k].2;
+                                res.tcol_beta_ci[slot] = ci.beta[k].1;
+                                res.tcol_beta_ci[slot + 1] = ci.beta[k].2;
+                            }
                         }
                     }
                 }
@@ -356,6 +478,26 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
             for (k, v) in res.tcol_beta.iter().enumerate() {
                 tcol_beta[tc_base + k] = *v;
             }
+            if pairwise_ci_per_pixel > 0 {
+                let pw_ci_base = batch_start * pairwise_ci_per_pixel
+                    + p_in_batch * pairwise_ci_per_pixel;
+                for (k, v) in res.pairwise_ci.iter().enumerate() {
+                    pairwise_ci[pw_ci_base + k] = *v;
+                }
+            }
+            if tcol_ci_per_pixel > 0 {
+                let tc_ci_base = batch_start * tcol_ci_per_pixel
+                    + p_in_batch * tcol_ci_per_pixel;
+                for (k, v) in res.tcol_snr_ci.iter().enumerate() {
+                    tcol_snr_ci[tc_ci_base + k] = *v;
+                }
+                for (k, v) in res.tcol_err_ci.iter().enumerate() {
+                    tcol_err_ci[tc_ci_base + k] = *v;
+                }
+                for (k, v) in res.tcol_beta_ci.iter().enumerate() {
+                    tcol_beta_ci[tc_ci_base + k] = *v;
+                }
+            }
             let st_base = batch_st_base + p_in_batch * 3;
             for (k, v) in res.stability.iter().enumerate() {
                 stability[st_base + k] = *v;
@@ -391,31 +533,48 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
         tcol_err,
         tcol_beta,
         stability,
+        pairwise_ci,
+        tcol_snr_ci,
+        tcol_err_ci,
+        tcol_beta_ci,
         n_pairwise_per_pixel: pairwise_per_pixel,
         n_tcol_per_pixel: tcol_per_pixel,
+        n_pairwise_ci_per_pixel: pairwise_ci_per_pixel,
+        n_tcol_ci_per_pixel: tcol_ci_per_pixel,
     })
 }
 
-/// Dispatch a pairwise metric kernel.
-fn pairwise_kernel(m: PairwiseMetric, x: &[f64], y: &[f64]) -> f64 {
+/// Look up the bare metric function pointer for a `PairwiseMetric`.
+/// Used both for the point-estimate kernel and as the closure
+/// passed to `bootstrap_ci_pairwise`.
+fn metric_fn_for(m: PairwiseMetric) -> fn(&[f64], &[f64]) -> f64 {
     match m {
-        PairwiseMetric::PearsonR => pairwise_kernels::pearson_r(x, y),
-        PairwiseMetric::SpearmanR => pairwise_kernels::spearman_r(x, y),
-        PairwiseMetric::KendallTau => pairwise_kernels::kendall_tau(x, y),
-        PairwiseMetric::Bias => pairwise_kernels::bias(x, y),
-        PairwiseMetric::RMSD => pairwise_kernels::rmsd(x, y),
-        PairwiseMetric::UBRMSD => pairwise_kernels::ubrmsd(x, y),
+        PairwiseMetric::PearsonR => pairwise_kernels::pearson_r,
+        PairwiseMetric::SpearmanR => pairwise_kernels::spearman_r,
+        PairwiseMetric::KendallTau => pairwise_kernels::kendall_tau,
+        PairwiseMetric::Bias => pairwise_kernels::bias,
+        PairwiseMetric::RMSD => pairwise_kernels::rmsd,
+        PairwiseMetric::UBRMSD => pairwise_kernels::ubrmsd,
         PairwiseMetric::MseDecomposition => {
-            let [mse, _bias, _var, _corr] = pairwise_kernels::mse_decomposition(x, y);
-            mse
+            fn mse_only(x: &[f64], y: &[f64]) -> f64 {
+                let [mse, _bias, _var, _corr] = pairwise_kernels::mse_decomposition(x, y);
+                mse
+            }
+            mse_only
         }
-        PairwiseMetric::NRMSD => pairwise_kernels::nrmsd(x, y),
-        PairwiseMetric::AAD => pairwise_kernels::aad(x, y),
-        PairwiseMetric::MAD => pairwise_kernels::mad(x, y),
-        PairwiseMetric::MSD => pairwise_kernels::msd(x, y),
-        PairwiseMetric::NashSutcliffe => pairwise_kernels::nash_sutcliffe(x, y),
-        PairwiseMetric::IndexOfAgreement => pairwise_kernels::index_of_agreement(x, y),
+        PairwiseMetric::NRMSD => pairwise_kernels::nrmsd,
+        PairwiseMetric::AAD => pairwise_kernels::aad,
+        PairwiseMetric::MAD => pairwise_kernels::mad,
+        PairwiseMetric::MSD => pairwise_kernels::msd,
+        PairwiseMetric::NashSutcliffe => pairwise_kernels::nash_sutcliffe,
+        PairwiseMetric::IndexOfAgreement => pairwise_kernels::index_of_agreement,
     }
+}
+
+/// Dispatch a pairwise metric kernel. Equivalent to calling the
+/// function pointer returned by [`metric_fn_for`].
+fn pairwise_kernel(m: PairwiseMetric, x: &[f64], y: &[f64]) -> f64 {
+    metric_fn_for(m)(x, y)
 }
 
 /// Cheap non-cryptographic run id. We just need something stable

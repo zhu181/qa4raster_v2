@@ -8,12 +8,20 @@
 //!
 //! ```text
 //! <output_path>/
-//!   zarr.json                     # group metadata
-//!   pairwise_<ci>_<metric>/       # scalar arrays, shape (n_pixels,)
-//!   tcol_<metric>/                # vec3 arrays, shape (n_pixels, 3)
-//!   stability_<metric>/           # scalar arrays, shape (n_pixels,)
-//!   .q4r/run.json                 # sidecar with RunSummary
+//!   zarr.json                              # group metadata
+//!   pairwise_<ci>_<metric>/                # scalar arrays, shape (n_pixels,)
+//!   pairwise_<ci>_<metric>_ci/             # CI arrays, shape (n_pixels, 2) — only when bootstrap enabled
+//!   tcol_<metric>/                         # vec3 arrays, shape (n_pixels, 3)
+//!   tcol_<metric>_ci/                      # CI arrays, shape (n_pixels, 3, 2) — only when bootstrap enabled
+//!   stability_<metric>/                    # scalar arrays, shape (n_pixels,) — no CI in v1
+//!   .q4r/run.json                          # sidecar with RunSummary
 //! ```
+//!
+//! CI arrays follow the "tuple for metrics with CI" convention
+//! agreed at the Phase 2 checkpoint: each metric's output gains a
+//! trailing length-2 axis `(lower, upper)` when bootstrap is
+//! configured. The `(lower, upper)` tuple is indexed as `[..., 0] =
+//! lower`, `[..., 1] = upper`. Stability CIs are not emitted in v1.
 //!
 //! # Atomicity (per SPEC-rust-core.md § Always: ... atomic output)
 //!
@@ -89,7 +97,9 @@ pub fn write(
     // Write each requested metric family.
     let write_result: CoreResult<()> = (|| {
         write_pairwise_arrays(&store, outputs, config)?;
+        write_pairwise_ci_arrays(&store, outputs, config)?;
         write_tcol_arrays(&store, outputs, config)?;
+        write_tcol_ci_arrays(&store, outputs, config)?;
         write_stability_arrays(&store, outputs, config)?;
         write_run_sidecar(&stage_path, outputs)?;
         Ok(())
@@ -159,6 +169,40 @@ fn write_pairwise_arrays(
     Ok(())
 }
 
+fn write_pairwise_ci_arrays(
+    store: &Arc<dyn WritableStorageTraits>,
+    outputs: &RunOutputs,
+    config: &ValidationConfig,
+) -> CoreResult<()> {
+    let n_pairwise_ci_per_pixel = outputs.n_pairwise_ci_per_pixel;
+    if n_pairwise_ci_per_pixel == 0 {
+        return Ok(());
+    }
+    let metrics: Vec<PairwiseMetric> = match &config.metrics {
+        MetricSpec::Pairwise(v) => v.clone(),
+        MetricSpec::All => PairwiseMetric::all().to_vec(),
+        _ => return Ok(()),
+    };
+    if metrics.is_empty() || config.comparisons.is_empty() {
+        return Ok(());
+    }
+    let n_pixels = outputs.summary.n_pixels;
+    for ci in 0..config.comparisons.len() {
+        let cmp_label = format!("cmp{ci}");
+        for (mi, m) in metrics.iter().enumerate() {
+            let array_name = format!("pairwise_{cmp_label}_{}_ci", m.metric_name());
+            let col: Vec<f64> = (0..n_pixels)
+                .flat_map(|p| {
+                    let base = p * n_pairwise_ci_per_pixel + ci * metrics.len() * 2 + mi * 2;
+                    outputs.pairwise_ci[base..base + 2].to_vec()
+                })
+                .collect();
+            write_scalar_ci_array(store, &array_name, n_pixels, &col)?;
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // TCol
 // ---------------------------------------------------------------------------
@@ -193,6 +237,40 @@ fn write_tcol_arrays(
             })
             .collect();
         write_vec3_array(store, &array_name, n_pixels, &col)?;
+    }
+    Ok(())
+}
+
+fn write_tcol_ci_arrays(
+    store: &Arc<dyn WritableStorageTraits>,
+    outputs: &RunOutputs,
+    config: &ValidationConfig,
+) -> CoreResult<()> {
+    let n_tcol_ci_per_pixel = outputs.n_tcol_ci_per_pixel;
+    if n_tcol_ci_per_pixel == 0 {
+        return Ok(());
+    }
+    let wants_tcol = matches!(config.metrics, MetricSpec::TCol | MetricSpec::All)
+        && config.comparisons.len() >= 2;
+    if !wants_tcol {
+        return Ok(());
+    }
+    let n_pixels = outputs.summary.n_pixels;
+    for m in TcolMetric::all() {
+        let array_name = format!("tcol_{}_ci", m.metric_name());
+        let src = match m {
+            TcolMetric::Snr => &outputs.tcol_snr_ci,
+            TcolMetric::ErrStd => &outputs.tcol_err_ci,
+            TcolMetric::Beta => &outputs.tcol_beta_ci,
+        };
+        let col: Vec<f64> = (0..n_pixels)
+            .flat_map(|p| {
+                let base = p * n_tcol_ci_per_pixel;
+                // (3 datasets, 2) per pixel = 6 floats
+                src[base..base + 6].to_vec()
+            })
+            .collect();
+        write_vec3_ci_array(store, &array_name, n_pixels, &col)?;
     }
     Ok(())
 }
@@ -293,6 +371,82 @@ fn write_vec3_array(
             source: format!("store vec3 chunk: {e}").into(),
         }
     })?;
+    Ok(())
+}
+
+/// 3-D array `(n_pixels, 3, 2)`: per-pixel vec3 metric with a
+/// `(lower, upper)` trailing axis. Used for tcol CI outputs.
+fn write_vec3_ci_array(
+    store: &Arc<dyn WritableStorageTraits>,
+    array_name: &str,
+    n_pixels: usize,
+    col: &[f64],
+) -> CoreResult<()> {
+    debug_assert_eq!(col.len(), n_pixels * 3 * 2);
+    let path_str = format!("/{array_name}");
+    let path_ref: &str = &path_str;
+    let n = u64::try_from(n_pixels).map_err(|e| CoreError::Internal(format!(
+        "n_pixels {n_pixels} overflows u64: {e}"
+    )))?;
+    let array = ArrayBuilder::new(
+        vec![n, 3, 2],
+        vec![n, 3, 2],
+        data_type::float64(),
+        FillValue::from(f64::NAN),
+    )
+    .build(store.clone(), path_ref)
+    .map_err(|e| CoreError::ZarrWrite {
+        path: array_name.to_string().into(),
+        source: format!("create vec3_ci array: {e}").into(),
+    })?;
+    array.store_metadata().map_err(|e| CoreError::ZarrWrite {
+        path: array_name.to_string().into(),
+        source: format!("store vec3_ci array metadata: {e}").into(),
+    })?;
+    array
+        .store_chunk(&[0, 0, 0], col.to_vec())
+        .map_err(|e| CoreError::ZarrWrite {
+            path: array_name.to_string().into(),
+            source: format!("store vec3_ci chunk: {e}").into(),
+        })?;
+    Ok(())
+}
+
+/// 2-D array `(n_pixels, 2)`: per-pixel scalar metric with a
+/// `(lower, upper)` trailing axis. Used for pairwise CI outputs.
+fn write_scalar_ci_array(
+    store: &Arc<dyn WritableStorageTraits>,
+    array_name: &str,
+    n_pixels: usize,
+    col: &[f64],
+) -> CoreResult<()> {
+    debug_assert_eq!(col.len(), n_pixels * 2);
+    let path_str = format!("/{array_name}");
+    let path_ref: &str = &path_str;
+    let n = u64::try_from(n_pixels).map_err(|e| CoreError::Internal(format!(
+        "n_pixels {n_pixels} overflows u64: {e}"
+    )))?;
+    let array = ArrayBuilder::new(
+        vec![n, 2],
+        vec![n, 2],
+        data_type::float64(),
+        FillValue::from(f64::NAN),
+    )
+    .build(store.clone(), path_ref)
+    .map_err(|e| CoreError::ZarrWrite {
+        path: array_name.to_string().into(),
+        source: format!("create scalar_ci array: {e}").into(),
+    })?;
+    array.store_metadata().map_err(|e| CoreError::ZarrWrite {
+        path: array_name.to_string().into(),
+        source: format!("store scalar_ci array metadata: {e}").into(),
+    })?;
+    array
+        .store_chunk(&[0, 0], col.to_vec())
+        .map_err(|e| CoreError::ZarrWrite {
+            path: array_name.to_string().into(),
+            source: format!("store scalar_ci chunk: {e}").into(),
+        })?;
     Ok(())
 }
 

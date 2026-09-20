@@ -385,6 +385,17 @@ resolved by user confirmation:
    per AGENTS.md's "Ask first" rule on new deps and the earlier
    "Hand-roll everything" decision.
 
+6. **Bootstrap CI output shape: tuple per metric.** When
+   `config.bootstrap` is `Some`, every metric family gets a CI
+   array with a trailing length-2 axis `(lower, upper)`:
+   - `pairwise_<ci>_<metric>_ci` shape `(n_pixels, 2)`.
+   - `tcol_<metric>_ci` shape `(n_pixels, 3, 2)`.
+   - Stability CIs are intentionally **not** emitted in v1 (per
+     user scoping at the Phase 2 checkpoint).
+   When bootstrap is `None`, no `_ci` arrays are written. The
+   `(lower, upper)` tuple convention was confirmed at the Phase 2
+   checkpoint and supersedes the flat-pair alternative.
+
 ## Handoff
 
 Downstream specs that consume this module's contract:
