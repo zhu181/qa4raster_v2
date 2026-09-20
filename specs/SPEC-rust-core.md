@@ -374,6 +374,17 @@ resolved by user confirmation:
    hint is present: `rayon::current_num_threads()`. This decision
    supersedes the original "chunk-in" wording in the Objective.
 
+5. **Year axis for Theil-Sen stability: hand-rolled from `time_ns`,
+   not a new dep.** The stability block uses
+   `DatasetStore::decode_years` to map the reference's nanosecond
+   timestamps onto fractional calendar years via
+   `1970 + epoch_seconds / 31_557_600`. The 365.25-day Julian-year
+   approximation drifts by ±12 hours over any 50-year span, which
+   is well within the metric's tolerance for slopes expressed per
+   decade. This keeps `rust-core` free of `chrono` / `time` crates
+   per AGENTS.md's "Ask first" rule on new deps and the earlier
+   "Hand-roll everything" decision.
+
 ## Handoff
 
 Downstream specs that consume this module's contract:

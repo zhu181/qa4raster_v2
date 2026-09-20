@@ -120,3 +120,32 @@ fn for_each_pixel_chunk_visits_tiny() {
     assert_eq!(visited, 1);
     assert_eq!(total_samples, 100);
 }
+
+#[test]
+fn decode_years_handles_2020_daily() {
+    // Tiny fixture: 100 daily samples starting 2020-01-01 UTC.
+    // 2020-01-01 = 1_577_836_800 s past epoch.
+    let store = open_dataset(&DatasetRef {
+        path: fixture("tiny/ref"),
+        variable: "soil_moisture".to_string(),
+    })
+    .expect("open tiny/ref");
+    let years = store.decode_years();
+    assert_eq!(years.len(), 100);
+    // First sample (2020-01-01) should decode to a year within 0.01
+    // of 2020.0 (the 365.25-day approximation drifts by ~12h over
+    // 50 years).
+    assert!(
+        (years[0] - 2020.0).abs() < 0.01,
+        "years[0] = {}",
+        years[0]
+    );
+    // Last sample (99 days later) should be exactly 99 / 365.25
+    // years later than the first sample.
+    assert!(
+        (years[99] - (years[0] + 99.0 / 365.25)).abs() < 1e-9,
+        "years[99] = {}, expected {}",
+        years[99],
+        years[0] + 99.0 / 365.25
+    );
+}

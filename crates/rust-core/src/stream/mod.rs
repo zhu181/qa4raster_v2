@@ -214,6 +214,15 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
     let mut pixel_ok = vec![false; n_pixels_usize];
     let mut pixel_err = vec![false; n_pixels_usize];
 
+    // Year axis, decoded once per run from the reference's
+    // `time_ns`. Used by the stability block below. Approximate
+    // calendar-year decoding (see DatasetStore::decode_years docs).
+    let years: Vec<f64> = if wants_stability {
+        ref_store.decode_years()
+    } else {
+        Vec::new()
+    };
+
     let n_batches = n_pixels_usize.div_ceil(batch_size);
     for batch_idx in 0..n_batches {
         let batch_start = batch_idx * batch_size;
@@ -294,12 +303,10 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                         }
                     }
                 }
-                // Stability (per-comparison bulk slopes).
+                // Stability (per-comparison bulk slopes). The year axis is
+                // computed once per run (see `years` above) and
+                // shared by reference into every worker closure.
                 if wants_stability && n_comparisons > 0 {
-                    let t_len = ref_col.len();
-                    // years = (0..T).collect() once per pixel; allocate
-                    // on the per-pixel owned result's scratch. Cheap.
-                    let years: Vec<f64> = (0..t_len).map(|i| i as f64).collect();
                     for comp_cols in cmp_columns.iter().take(n_comparisons) {
                         let comp_col = &comp_cols[p_in_batch];
                         if !res.stability[0].is_finite() {
@@ -313,7 +320,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                         if !res.stability[1].is_finite() {
                             res.stability[1] = theil_sen_per_decade(&bias_series, &years);
                         }
-                        let baseline = bias_series.iter().sum::<f64>() / t_len as f64;
+                        let baseline = bias_series.iter().sum::<f64>() / ref_col.len() as f64;
                         let urmsd_series: Vec<f64> =
                             bias_series.iter().map(|d| (d - baseline).powi(2)).collect();
                         if !res.stability[2].is_finite() {

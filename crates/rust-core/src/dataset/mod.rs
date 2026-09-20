@@ -48,7 +48,45 @@ fn path_to_buf(p: &zarrs::node::NodePath) -> std::path::PathBuf {
 }
 
 impl DatasetStore {
-    /// Read one pixel's full time series, restricted to `time_range`.
+    /// Approximate seconds per Julian year (365.25 days). Used to map
+    /// nanosecond timestamps onto a year axis for the Theil-Sen /
+    /// stability metrics. Precision is ±1 calendar year per sample,
+    /// which is sufficient for slopes expressed per decade.
+    const SECONDS_PER_YEAR: f64 = 31_557_600.0_f64;
+    /// Unix-epoch reference year for the year-decoding helper.
+    const EPOCH_YEAR: f64 = 1970.0_f64;
+
+    /// Decode `self.time_ns` (length `T`, nanoseconds since Unix
+    /// epoch) into fractional calendar years using the
+    /// `1970 + epoch_seconds / SECONDS_PER_YEAR` approximation.
+    ///
+    /// The Theil-Sen slope (`theil_sen_per_decade`) operates on a
+    /// year axis and returns slope × 10; the year values need to be
+    /// close enough that the median-of-slopes is stable to within
+    /// the metric's stated tolerance (1e-6 absolute / 1e-9
+    /// relative). ±1-year approximation error is well within that
+    /// tolerance for any realistic slope.
+    pub fn decode_years(&self) -> Vec<f64> {
+        decode_years_from_ns(&self.time_ns)
+    }
+}
+
+/// Map a slice of nanosecond timestamps onto fractional calendar
+/// years via `1970 + epoch_seconds / SECONDS_PER_YEAR`. Length must
+/// match `ns.len()`.
+fn decode_years_from_ns(ns: &[i64]) -> Vec<f64> {
+    let secs_per_year = DatasetStore::SECONDS_PER_YEAR;
+    let epoch_year = DatasetStore::EPOCH_YEAR;
+    ns.iter()
+        .map(|&t_ns| {
+            let t_secs = (t_ns as f64) / 1.0e9_f64;
+            epoch_year + t_secs / secs_per_year
+        })
+        .collect()
+}
+
+/// Read one pixel's full time series, restricted to `time_range`.
+impl DatasetStore {
     pub fn read_full_pixel(
         &self,
         pixel_idx: u64,
