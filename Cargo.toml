@@ -1,0 +1,26 @@
+[workspace]
+# Members per tasks/todo.md § Task 2 (Scaffold Cargo workspace).
+# `resolver = "2"` is required for mixed edition crates and
+# future feature unification across the workspace.
+members = [
+    "crates/rust-core",
+    "crates/pyo3-bindings",
+    "crates/ref-tests",
+]
+resolver = "2"
+
+# Shared workspace metadata. Every member crate inherits these
+# fields via `[workspace.package]` once they declare their own
+# `[package]`. Kept empty for the foundation slice; populated in
+# Task 5 when real crate metadata is needed.
+[workspace.package]
+edition = "2021"
+rust-version = "1.74"
+license = "MIT"
+publish = false
+
+# Profile defaults aligned with SPEC-rust-core.md § Acceptance
+# criteria (release build with single command, zero warnings).
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,16 @@
+[package]
+name = "ref-tests"
+version = "0.1.0-dev"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No dependencies yet — populated in Task 14 (ref-tests scaffold +
+# fixtures + tolerance). Keeping this crate empty for Task 2
+# means the workspace build verifies the skeleton compiles on its
+# own.
+
+[lib]
+name = "ref_tests"
+path = "src/lib.rs"

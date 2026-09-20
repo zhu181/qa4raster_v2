@@ -1,0 +1,18 @@
+[package]
+name = "pyo3-bindings"
+version = "0.1.0-dev"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No dependencies yet — populated in Task 10 (pyo3-bindings
+# scaffold). Keeping this crate empty for Task 2 means the workspace
+# build verifies the skeleton compiles on its own.
+
+[lib]
+# The compiled extension is named `_native` in the Python package
+# (per SPEC-pyo3-bindings § Public Python Surface). The crate's
+# Rust `lib.name` remains `pyo3_bindings` for `cargo build` purposes.
+name = "pyo3_bindings"
+path = "src/lib.rs"
