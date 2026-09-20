@@ -188,12 +188,22 @@ pub const DEFAULT_BOOTSTRAP_SEED: u64 = 0xC0FFEE;
 /// up in [`RunSummary::error_pixels`] and as `NaN` slots in the
 /// output zarr. This is by design (see SPEC-rust-core.md §
 /// Streaming runner: continue-on-error).
-pub fn run(_config: ValidationConfig, _output: &Path) -> CoreResult<RunSummary> {
-    // Implementation lands in Task 7 (rust-core metrics +
-    // streaming) once the metric kernels, fixture builder, and
-    // streaming runner are in place. The signature is locked here
-    // so pyo3-bindings has a stable target to wrap.
-    Err(CoreError::Internal(
-        "rust-core::api::run not yet implemented (Task 5 stub)".to_string(),
-    ))
+pub fn run(config: ValidationConfig, output: &Path) -> CoreResult<RunSummary> {
+    // Top-level wiring: validate config, run the streaming
+    // pipeline, atomically write the result store, return summary.
+    if config.comparisons.is_empty() {
+        return Err(CoreError::InvalidMetricSpec(
+            "at least one comparison dataset is required".to_string(),
+        ));
+    }
+    if let Some(bootstrap) = config.bootstrap {
+        if bootstrap.n_resamples == 0 {
+            return Err(CoreError::InvalidBootstrapConfig(
+                "n_resamples must be > 0".to_string(),
+            ));
+        }
+    }
+    let outputs = crate::stream::run(&config)?;
+    crate::output::writer::write(output, &outputs, &config)?;
+    Ok(outputs.summary)
 }
