@@ -7,9 +7,12 @@ Testing Strategy:
 - `tiny/`  — 1 pixel × 100 timesteps, used for one metric family per fixture.
 - `standard/` — 100 pixels × 1000 timesteps, used for streaming + bootstrap.
 
-Each fixture is a zarr v2 store with no sharding and no compression,
-chosen so both `zarr-python` and `zarrs` 0.23 can open it without
-contention. Deterministic RNG (seed `42`) so test outcomes are stable.
+Each fixture is a zarr v3 store with no sharding and no compression,
+chosen so both `zarr-python` (3.x) and `zarrs` 0.23 can open it without
+contention. v3 packs each chunk's metadata + data into one file per
+chunk, which keeps the fixture tree shallow (one `zarr.json` per array
+plus one chunk blob per chunk — about half the file count of v2).
+Deterministic RNG (seed `42`) so test outcomes are stable.
 
 Schema (mirrors what `tools/convert/` will produce for real datasets):
 
@@ -99,10 +102,12 @@ def write_dataset(
 
     # The fixture group holds only the reference. Comparison fixtures
     # are generated separately so per-test bias / noise are stable.
+    # zarr_format=3 packs each chunk's metadata + data into one file
+    # per chunk, halving the per-array file count vs v2.
     group = zarr.open_group(
         str(root),
         mode="w",
-        zarr_format=2,
+        zarr_format=3,
     )
     group.create_array(
         name="time",

@@ -1,5 +1,7 @@
 //! Sanity test: open every committed fixture with `zarrs` and assert
-//! shape + dtype match the Python-side metadata.
+//! shape + dtype match the Python-side metadata. Fixtures are zarr
+//! v3 (per `tests/fixtures/build.py`); `zarrs` 0.23 auto-detects the
+//! format from `zarr.json`.
 //!
 //! This is a one-shot round-trip check that catches fixture-format
 //! drift early. The full cross-format smoke test (Task 9) extends
@@ -38,8 +40,7 @@ fn every_fixture_opens_in_zarrs() {
         let shape = array.shape();
         let dtype = format!("{:?}", array.data_type());
         assert_eq!(
-            shape,
-            *expected_shape,
+            shape, *expected_shape,
             "{rel}/{var}: shape mismatch (zarrs {shape:?} != expected {expected_shape:?})",
         );
         assert!(
