@@ -45,8 +45,8 @@ The science side is pinned: metric definitions and output shapes match
 
 | Layer | Choice | Reason |
 |---|---|---|
-| Language | Rust (edition 2021, MSRV 1.74) | User decision; fits Windows + Linux + CPU-first + zarr-rs story. |
-| zarr I/O | `zarr-rs` (latest stable) | Only actively-maintained pure-Rust zarr v2/v3 reader+writer. |
+| Language | Rust (edition 2021, MSRV 1.91) | User decision; fits Windows + Linux + CPU-first + zarr-rs story. **MSRV was bumped 1.74 → 1.75 → 1.85 → 1.91 in Task 5** because (a) every `zarrs` release on crates.io (0.14 onward) requires Rust ≥ 1.75, (b) many of `zarrs`'s transitive deps moved to `edition = "2024"` (which Cargo only stabilises in 1.78 and most require ≥ 1.85 for), and (c) `zarrs 0.23.x` itself sets `rust-version = "1.91"`. Bumping straight to 1.91 lets us use the latest `zarrs` release with no transitive-dep pinning. The original 1.74 floor was an oversight — `zarr-rs` was never in the 1.74-compatible set. |
+| zarr I/O | `zarr-rs` (latest stable, currently `0.23.x`) | Only actively-maintained pure-Rust zarr v2/v3 reader+writer. |
 | Numeric arrays | `ndarray` + `rayon` | Idiomatic for `(T, N)` tensors; rayon for parallel iterators over pixel chunks. |
 | Parallelism | `rayon` thread pool, sized to physical cores | Predictable; no async runtime needed for compute-bound work. |
 | Errors | `thiserror` for library errors, `anyhow` only in `main` / examples | Stable error surface across the FFI boundary. |

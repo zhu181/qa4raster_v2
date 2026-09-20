@@ -11,11 +11,13 @@ resolver = "2"
 
 # Shared workspace metadata. Every member crate inherits these
 # fields via `[workspace.package]` once they declare their own
-# `[package]`. Kept empty for the foundation slice; populated in
-# Task 5 when real crate metadata is needed.
+# `[package]`.
 [workspace.package]
 edition = "2021"
-rust-version = "1.74"
+# MSRV bumped 1.74 → 1.75 → 1.85 → 1.91 in Task 5 to match
+# `zarrs 0.23.x`'s `rust-version`. See SPEC-rust-core.md
+# § Tech Stack for the resolution note.
+rust-version = "1.91"
 license = "MIT"
 publish = false
 

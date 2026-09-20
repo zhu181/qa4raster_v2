@@ -1,10 +1,15 @@
 [toolchain]
-# Pinned per specs/SPEC-rust-core.md § Tech Stack (MSRV 1.74) and
+# Pinned per specs/SPEC-rust-core.md § Tech Stack (MSRV 1.91) and
 # tasks/todo.md § Task 1 (Pin toolchains).
+#
+# MSRV was bumped 1.74 → 1.75 → 1.85 → 1.91 in Task 5 (rust-core
+# scaffold) to match `zarrs 0.23.x`'s declared `rust-version`.
+# See SPEC-rust-core.md Tech Stack table for the full resolution
+# note.
 #
 # Contributors and CI both read this file. CI additionally pins the
 # action version, so the matrix is reproducible regardless of who
 # edits this file.
-channel = "1.74"
+channel = "1.91"
 profile = "minimal"
 components = ["rustfmt", "clippy"]

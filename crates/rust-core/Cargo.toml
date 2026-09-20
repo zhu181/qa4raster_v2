@@ -6,14 +6,24 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# No dependencies yet — populated in Task 5 (rust-core scaffold +
-# API surface). Keeping the dependency list empty here means
-# `cargo build --workspace` only checks that the crate skeleton
-# compiles, which is what Task 2's acceptance criteria call for.
+# Dependencies per SPEC-rust-core.md § Tech Stack.
+# Versions chosen for compatibility with Rust 1.91 MSRV (see
+# SPEC-rust-core.md Tech Stack for why we bumped from 1.74 → 1.91).
+[dependencies]
+# Numeric arrays + parallel iterators
+ndarray = "0.16"
+rayon = "1.10"
+# zarr v2/v3 read+write in pure Rust. Latest stable (0.23.x)
+# is compatible with MSRV 1.91.
+zarrs = "0.23"
+# Error type derivation
+thiserror = "2.0"
+# Structured logging (used in stream/output, surfaces via pyo3-bindings)
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "registry", "std"] }
 
 [lib]
-# Library only; no `[[bin]]` yet. The streaming runner is invoked
-# via `api::run` (consumed by pyo3-bindings) per
+# Library only; the streaming runner is invoked via `api::run` per
 # SPEC-rust-core.md § Public Rust API.
 name = "rust_core"
 path = "src/lib.rs"

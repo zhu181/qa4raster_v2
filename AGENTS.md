@@ -189,12 +189,12 @@ mirrored path:
 ```bash
 export RUSTUP_HOME="$(pwd)/.rustup-home"
 export CARGO_HOME="$(pwd)/.cargo-home"
-export PATH="$RUSTUP_HOME/toolchains/1.74-x86_64-pc-windows-msvc/bin:$PATH"
+export PATH="$RUSTUP_HOME/toolchains/1.91-x86_64-pc-windows-msvc/bin:$PATH"
 cargo build --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-On Linux, the toolchain subdir is `1.74-x86_64-unknown-linux-gnu`
+On Linux, the toolchain subdir is `1.91-x86_64-unknown-linux-gnu`
 and the PATH export needs the matching suffix.
 
 ### `cargo fmt --check` on sandboxed agents
@@ -208,9 +208,23 @@ invoke `rustfmt --check` directly on each `.rs` file under
 
 ```bash
 rustup show
-# expects: 1.74-x86_64-pc-windows-msvc (active)
+# expects: 1.91-x86_64-pc-windows-msvc (active)
 # active because: overridden by '.../rust-toolchain.toml'
 ```
 
-If `rustup show` does not show the `1.74` toolchain, run
-`rustup toolchain install 1.74 --profile minimal` once.
+If `rustup show` does not show the `1.91` toolchain, run
+`rustup toolchain install 1.91 --profile minimal` once.
+
+### Outbound HTTPS for `cargo fetch`
+
+The default sandbox blocks cargo's schannel HTTPS client
+(`SEC_E_NO_CREDENTIALS` when fetching `https://index.crates.io/config.json`)
+even though raw TCP to crates.io is reachable. This means any task that
+introduces a new Cargo dependency (`cargo fetch`, `cargo build` with deps,
+`cargo add`) needs the elevated `sandbox_permissions: "danger-full-access"`
+on the executing command — `workspace-write` is not enough because the
+denial is on outbound credentials handle acquisition, not on file writes.
+
+Once crates are downloaded into `CARGO_HOME/registry/cache/`, subsequent
+builds work without elevation. CI runners don't hit this because they
+have full network by default.
