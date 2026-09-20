@@ -3,7 +3,7 @@
 > Module id: `rust-core`
 > Build order position: 1 of 6
 > Parent capability map: `specs/SPEC.md`
-> Status: approved (OQ1=C, OQ2=B; OQ3 revised v2: alignment lives in `align` module)
+> Status: approved (OQ1=C, OQ2=B; OQ3 revised v2: alignment lives in `align` module; Phase 3 added decisions #8 time-range wiring and #9 int64-ns time axis)
 
 ## Objective
 
@@ -419,6 +419,36 @@ resolved by user confirmation:
      Acceptance criteria otherwise.
    - These are known limitations; documenting here so a future
      reader doesn't waste time chasing them.
+
+8. **Time-range filter wiring: pass-through to the pixel-column
+   reader, already correct on monotonic time axes.** The streaming
+   runner previously read every pixel's full `T_total` column
+   (`read_pixel_column(p, None)`) and ignored `config.time_range`.
+   As of Phase 3, `stream::run` accepts `config.time_range:
+   Option<(start_ns, end_ns)>` and forwards it (as
+   `Option<(i64, i64)>`) into every `read_pixel_column` call for both
+   the reference and each comparison. `DatasetStore::read_pixel_column`
+   already computed the filtered row-index set from `time_ns` and
+   read that contiguous run; because `convert`'s time axis is
+   monotonically increasing, an inclusive `[start_ns, end_ns]` window
+   always selects a contiguous low-to-high slice, which is exactly
+   the subset the reader gathers — no gaps, no rewiring needed.
+   `api::run` validates `start_ns <= end_ns` (a `CoreError::InvalidTimeRange`
+   otherwise). Time filtering therefore applies **before** metric
+   computation: rank-based and Theil-Sen metrics operate on the
+   filtered series, matching the semantics of "restrict analysis to
+   this window". If `time_range` is `None`, behaviour is unchanged.
+   This supersedes the earlier note in the `TimeRange` docstring that
+   the filter was "parsed but not yet consumed" by the runner.
+
+9. **Input time axis is `int64` ns since the Unix epoch.** Rust
+   reads the `time` array as `DatasetStore.time_ns: Vec<i64>`
+   (nanoseconds since epoch). This matches `SPEC-convert.md`
+   OQ1 = A. `convert`'s zarr therefore stores `time` as a plain
+   `int64` array with a `units` attribute; rust-core ignores
+   attributes and consumes the raw `i64` dtype. Do not write zarr v3
+   `datetime64[ns]` extension dtypes into the input stores — rust-core
+   reads `int64`.
 
 ## Handoff
 

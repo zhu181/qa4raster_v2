@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (open questions resolved: Q1=A datetime64[ns], Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes)
+> Status: approved (rev B: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output)
 
 ## Objective
 
@@ -25,8 +25,11 @@ data-preparation tool. The library never imports it.
   use, which files to scan, what time range, what spatial bbox) and
   produces a zarr group on disk.
 - Output zarr contains, at minimum:
-  - `time` — 1-D array of `datetime64[ns]` (see Resolved Decisions
-    OQ1 = `datetime64[ns]`)
+  - `time` — 1-D array of **`int64` nanoseconds since the Unix epoch**,
+    monotonically increasing (see Resolved Decisions OQ1 = A). The
+    unit is declared in `.zattrs` so Python consumers can wrap it as
+    `pd.to_datetime(time, unit="ns")`. Must match the contract
+    `rust-core`'s `DatasetStore.time_ns: Vec<i64>` already reads.
   - `lat`, `lon` — 1-D arrays of `float64`, length = number of grid
     points in the bbox
   - `gpi` — 1-D array of `int64`, length = number of grid points
@@ -39,7 +42,7 @@ data-preparation tool. The library never imports it.
   - `.q4r/source.json` — provenance metadata (see § "Provenance
     metadata" below)
 - The same zarr can be opened by both `align` (Python, via
-  `zarr-python`) and `rust-core` (via `zarr-rs`). No format quirks
+  `zarr-python`) and `rust-core` (via `zarrs`). No format quirks
   that one library can't read.
 - Re-running `convert` over the same input is idempotent: if the
   zarr already exists and matches the source, it is left alone
@@ -62,7 +65,7 @@ data-preparation tool. The library never imports it.
 |---|---|---|
 | Language | Python 3.11+ | Matches `neo_qa4raster`'s existing Python surface. |
 | Reader reuse | Import from `neo_qa4raster` (vendored or installed dep) | Don't re-implement format-specific quirks. |
-| zarr I/O | `zarr-python` v2 (matches `neo_qa4raster`'s output) | Compatibility with `rust-core` (which uses `zarr-rs`, also v2-compatible). |
+| zarr I/O | `zarr-python` v3 | Matches the Phase-2 fixtures (`fixtures/build.py`) and `rust-core`'s writer, both of which emit zarr v3. `zarrs` 0.23 auto-detects v2/v3, so a v3 output is readable by `rust-core` either way; choosing v3 keeps the whole pipeline consistent and halves the per-chunk file count. |
 | Numeric | `numpy` + `pandas` | Already in the `neo_qa4raster` dependency tree. |
 | CLI | `argparse` | Same convention as `neo_qa4raster/cli.py`. |
 | Packaging | Standalone Python package `next_qa4raster_convert`, installable via `pip install -e .` from `tools/convert/` | Keeps it cleanly out of the runtime library. |
@@ -145,31 +148,40 @@ Proposed schema (will be revised if you push back):
 
 ## On-Disk Layout of the Output Zarr
 
-A `convert` output is a zarr v2 group:
+A `convert` output is a zarr **v3** group (opened by zarr-python 3.x
+as `update`/`r+`, auto-detected by `zarrs` 0.23):
 
 ```
 <output>.zarr/
-├── time                          # 1-D datetime64[ns]
+├── time                          # 1-D int64 ns since Unix epoch
 ├── lat                           # 1-D float64
 ├── lon                           # 1-D float64
 ├── gpi                           # 1-D int64
 ├── soil_moisture                 # 2-D float64, shape (T, N), NaN for missing
 ├── soil_moisture_flag            # 2-D uint8,  same shape (optional)
-├── .zattrs                       # standard zarr group attrs
-├── .zgroup                       # standard zarr v2 marker
+├── zarr.json                     # standard zarr v3 group metadata
 └── .q4r/
     ├── chunk_hint.json
     └── source.json
 ```
 
+`time` also carries a `units` attribute (`"nanoseconds since
+1970-01-01T00:00:00Z"`); the other coordinate arrays carry a
+`units` attribute too (`"degrees"` for `lat`/`lon`, `"gpi_index"`
+for `gpi`). `rust-core` ignores attributes — it reads raw dtypes —
+but the annotations keep the zarr self-describing for Python tools.
+
 Chunking:
 
-- `time` chunked along the time axis only, chunk size = full T (one
-  chunk). `rust-core` and `align` both read time axis once per
-  chunk; no benefit to splitting it.
+- `time` chunked as **one single chunk of full length T**. It is read
+  once per run by `rust-core` (`DatasetStore.time_ns`) and once by
+  `align`; splitting it buys nothing. (This supersedes an earlier
+  draft line suggesting `time` be chunked in `min(T, 365)` slices —
+  that was wrong and contradicted the code snippet; the anchor is
+  full-T-single-chunk.)
 - `<variable>` chunked as `(min(T, 365), min(N, chunk_hint_pixels))`.
   This is the data path; chunking here is what `rust-core` will
-  pick up via `zarr-rs`.
+  pick up via `zarrs`.
 - `lat`, `lon`, `gpi` chunked as one chunk of full length.
 
 ### Sidecar hint format (`.q4r/chunk_hint.json`)
@@ -241,7 +253,7 @@ from .chunk_hint import compute_chunk_hint
 def write_dataset_zarr(
     *,
     output: Path,
-    time: np.ndarray,             # 1-D datetime64[ns]
+    time: np.ndarray,             # 1-D int64, ns since Unix epoch
     lat: np.ndarray,              # 1-D float64
     lon: np.ndarray,              # 1-D float64
     gpi: np.ndarray,              # 1-D int64
@@ -250,7 +262,7 @@ def write_dataset_zarr(
     chunk_hint_pixels: int = 256,
     provenance: dict | None = None,
 ) -> Path:
-    """Atomically write a per-dataset zarr group at ``output``.
+    """Atomically write a per-dataset zarr v3 group at ``output``.
 
     Writes to ``<output>.tmp`` and renames on success so a mid-write
     crash never leaves a half-written zarr.
@@ -259,13 +271,17 @@ def write_dataset_zarr(
     tmp.mkdir(parents=True, exist_ok=False)
 
     try:
-        root = zarr.open_group(tmp, mode="w")
+        root = zarr.open_group(tmp, mode="w", zarr_format=3)
         n_t, n_p = next(iter(values.values())).shape
 
-        root.create_dataset("time", data=time, chunks=(min(time.shape[0], 365),))
-        root.create_dataset("lat", data=lat, chunks=(n_p,))
-        root.create_dataset("lon", data=lon, chunks=(n_p,))
-        root.create_dataset("gpi", data=gpi, chunks=(n_p,))
+        root.create_dataset("time", data=time, chunks=(time.shape[0],),
+                            attrs={"units": "nanoseconds since 1970-01-01T00:00:00Z"})
+        root.create_dataset("lat", data=lat, chunks=(n_p,),
+                            attrs={"units": "degrees"})
+        root.create_dataset("lon", data=lon, chunks=(n_p,),
+                            attrs={"units": "degrees"})
+        root.create_dataset("gpi", data=gpi, chunks=(n_p,),
+                            attrs={"units": "gpi_index"})
 
         for name, arr in values.items():
             root.create_dataset(
@@ -316,7 +332,7 @@ Conventions:
 | Smoke | Convert a tiny synthetic dataset (a `synthetic` reader in `neo_qa4raster`), verify output zarr shape and contents | `tools/convert/tests/smoke.py` | `pytest` |
 | Idempotency | Run convert twice with no source change; second run is a no-op (no rewrite) | `tools/convert/tests/idempotency.py` | `pytest` |
 | Sidecar round-trip | Open the produced `.q4r/chunk_hint.json` and verify shape matches the documented schema | `tools/convert/tests/sidecar_roundtrip.py` | `pytest` |
-| Cross-tool | Open the produced zarr with `zarr-rs` via a tiny Rust test (lives in `rust-core`'s test suite, not here) — verifies format compatibility | `crates/rust-core/tests/cross_format_smoke.rs` | `cargo test` |
+| Cross-tool | Open the produced zarr with `zarrs` via a tiny Rust test (lives in `rust-core`'s test suite, not here) — verifies format compatibility | `crates/rust-core/tests/cross_format_smoke.rs` | `cargo test` |
 
 Fixtures:
 
@@ -370,7 +386,7 @@ The module is "done for v1" when:
 1. `python -m next_qa4raster_convert convert --config ...` succeeds
    on a real SMAP HDF5 slice from `F:/DATA/smap`.
 2. The output zarr opens cleanly in `zarr-python` (verified by a
-   `pytest` that does so) and in `zarr-rs` (verified by the
+   `pytest` that does so) and in `zarrs` (verified by the
    `cross_format_smoke` Rust test).
 3. The output zarr can be consumed by `align` and produces a
    pair-aligned zarr that `rust-core` opens without error.
@@ -386,12 +402,23 @@ The module is "done for v1" when:
 
 Decisions resolved by user confirmation during draft review:
 
-1. **Time representation: `datetime64[ns]`.** Matches
-   `neo_qa4raster`'s `pd.DatetimeIndex` convention. Both
-   `zarr-python` and `zarr-rs` read it natively. Easier to
-   debug from Python (notebook inspection). The
-   `write_dataset_zarr` signature and the time-axis chunking
-   rules in § "On-Disk Layout" assume this representation.
+1. **Time representation: `int64` nanoseconds since the Unix epoch
+   (OQ1 = A).** Stored as a plain zarr `int64` array (not a zarr v3
+   `datetime64[ns]` extension dtype). Rationale:
+   - It is literally the type `rust-core`'s `DatasetStore.time_ns:
+     Vec<i64>` already reads and that the Phase-2 fixtures
+     (`fixtures/build.py`) already write, so `convert` produces
+     byte-for-byte what the kernel consumes.
+   - zarr v3's `datetime64` is an add-on extension dtype; avoiding
+     it means `convert` outputs need no extension registration to open
+     in either `zarrs` (0.23) or zarr-python 3.x.
+   - Python consumers wrap it once: `pd.to_datetime(time, unit="ns")`.
+   - The unit is declared in the `time` array's `units` attribute for
+     self-description. The `write_dataset_zarr` signature and the
+     time-axis chunking rules assume this representation.
+   - This is a **revision** of the originally approved `datetime64[ns]`
+     (OQ1 = A in the draft review) to match the rust-core contract that
+     landed in Phase 2. See § Changelog.
 
 2. **Bbox in `.q4r/source.json`: conversion-time bbox.** The
    sidecar records the bbox the user actually used when running
@@ -408,6 +435,25 @@ Decisions resolved by user confirmation during draft review:
    `source_file_hashes` field in `source.json` is always
    populated when the conversion completes; the cost is paid
    once per source file, not once per run.
+
+4. **zarr format version: v3 (OQ4 = B).** `convert` writes zarr
+   v3 to match the Phase-2 fixtures and `rust-core`'s writer.
+   `zarrs` 0.23 auto-detects v2/v3, so readability by `rust-core`
+   is guaranteed either way; v3 halves the per-chunk file count and
+   keeps the whole pipeline on one format. Required dependencies:
+   `zarr-python>=3`.
+
+## Changelog
+
+- **rev A (original):** OQ1 = `datetime64[ns]`.
+- **rev A.** zarr v2 output; `time` chunked in `min(T, 365)` slices.
+- **rev B (this revision, after Phase 2 rust-core landed):** OQ1 = A now
+  `int64` ns since epoch (matches `DatasetStore.time_ns`); OQ4 = B zarr v3
+  output; `time` reverted to a single full-T chunk (the earlier `min(T,
+  365)` time-axis chunking was a contradiction — shown to be wrong by the
+  `write_dataset_zarr` snippet, which used `chunks=(n_t,)`). These changes
+  reconcile `convert`'s on-disk contract with what rust-core's dataset
+  reader and fixtures actually produce. All other decisions unchanged.
 
 ## Open Questions
 
