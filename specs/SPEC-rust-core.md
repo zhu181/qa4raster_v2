@@ -22,10 +22,10 @@ The science side is pinned: metric definitions and output shapes match
 
 - A Rust crate that compiles on Windows (MSVC) and Linux (glibc) with
   a single `cargo build --release` invocation.
-- Can open a dataset zarr store, iterate over pixel chunks in a
-  bounded-memory streaming loop, compute the requested metrics, and
-  write results to an output zarr store — all without ever holding
-  the full `(T_total, N_pixels)` tensor in memory.
+- Can open a dataset zarr store, iterate over **batched per-pixel
+  columns** in a bounded-memory streaming loop, compute the requested
+  metrics, and write results to an output zarr store — all without
+  ever holding the full `(T_total, N_pixels)` tensor in memory.
 - Produces metric values that match `neo_qa4raster`'s PyTorch path
   on a shared fixture set, within `1e-6` absolute or `1e-9` relative
   tolerance for floating-point metrics.
@@ -310,9 +310,10 @@ The module is "done for v1" when:
 3. Every metric in `PAIRWISE_METRICS`, `TCOL_METRICS`,
    `STABILITY_METRICS` has at least one smoke test against a
    committed fixture, passing within tolerance.
-4. The streaming runner holds peak RSS below `1.5 ×` the size of one
-   chunk on the standard fixture, verified by the
-   `streaming_smoke` property test.
+4. The streaming runner holds peak RSS bounded by the **per-pixel
+   column batch size** (default `num_cpus × (n_comparisons + 1)
+   × T_total × 8` bytes) on the standard fixture, independent of
+   `N_pixels`. Verified by the `streaming_smoke` property test.
 5. The output zarr store, opened by `analysis-reader` (or directly
    via `zarr-rs` / `zarr-python`), contains arrays at the paths and
    shapes documented in `neo_qa4raster/io/schema.py`.
@@ -354,6 +355,24 @@ resolved by user confirmation:
    `rust-core` does not perform temporal matching."** The
    `align` ↔ `rust-core` contract will be re-stated verbatim in
    `specs/SPEC-align.md`.
+
+4. **Streaming aggregation model: per-pixel-column batches, not
+   time-chunk iteration.** The runner processes pixels in
+   `num_cpus`-sized batches: for each batch, it reads the full
+   `T_total` time column from the reference and from every comparison
+   for each pixel in the batch, then dispatches the metric kernels in
+   parallel across the batch via rayon. This guarantees every metric
+   sees the complete per-pixel time series (correct for rank-based
+   metrics like Spearman, Kendall, Theil-Sen, NRMSD-range, AAD/MAD)
+   while bounding peak RSS to `O(num_cpus × (n_comparisons + 1)
+   × T_total × 8)` bytes — independent of `N_pixels`. The previous
+   "one time-chunk in memory" model would only see the LAST chunk's
+   rows on multi-chunk series and produce wrong values for those
+   metrics. The chunk-hint sidecar (decision #1) still applies, but
+   now governs the **pixel-batch size** (number of pixels per batch),
+   not the per-pixel time slice. Default pixel-batch size when no
+   hint is present: `rayon::current_num_threads()`. This decision
+   supersedes the original "chunk-in" wording in the Objective.
 
 ## Handoff
 

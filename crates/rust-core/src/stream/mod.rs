@@ -1,7 +1,520 @@
-//! Streaming runner over pixel chunks — populated in Task 7.
+//! Streaming runner over per-pixel columns — Task 7d.
 //!
-//! The [`plan`] submodule defines the job graph
-//! `(dataset_pair, metric) → PixelJob`; this submodule owns the
-//! rayon-driven parallel iterator that materialises metric values
-//! without ever holding the full `(T, N)` tensor in memory.
-pub mod plan;
+//! The runner:
+//! 1. Opens the reference [`DatasetStore`] + each comparison store.
+//! 2. Decides the requested metric set from the
+//!    [`crate::api::MetricSpec`].
+//! 3. Iterates over **pixel batches** of `rayon::current_num_threads()`
+//!    pixels. For each batch, reads the full per-pixel time column
+//!    from the reference and from every comparison (sequentially —
+//!    the [`DatasetStore`] is `!Send`), then dispatches the metric
+//!    kernels in parallel across the batch (rayon `par_iter`).
+//! 4. Returns a [`RunOutputs`] with per-pixel result buffers ready
+//!    for the output writer.
+//!
+//! # Memory model (per `SPEC-rust-core.md` resolved decision #4)
+//!
+//! - One batch's worth of full per-pixel time columns lives in memory
+//!   at a time: `batch_size × (n_comparisons + 1) × T_total × 8` bytes
+//!   (default `batch_size = rayon::current_num_threads()`).
+//! - Result buffers (`n_pixels × n_metrics × n_comparisons`) are
+//!   allocated once.
+//! - Peak RSS bound: `O(batch_size × (n_comparisons + 1) × T_total + result_buffers)` bytes — **independent of `N_pixels`** and of the source zarr's chunk grid.
+//!
+//! This model is correct for rank-based metrics (Spearman, Kendall,
+//! Theil-Sen, NRMSD-range, AAD/MAD) that fundamentally need the full
+//! per-pixel time series in memory.
+//!
+//! # Rayon parallelism
+//!
+//! The per-pixel column reads are sequential (the [`DatasetStore`]
+//! is intentionally `!Send` to avoid `unsafe impl Send`). Per-pixel
+//! compute is parallel: rayon `par_iter` runs the metric kernels
+//! across pixels within a batch.
+//!
+//! # Per-pixel error handling
+//!
+//! Per-pixel numerical failures (NaN, zero-variance Pearson, etc.)
+//! are written into the result buffers as `NaN`. The run continues;
+//! counts land in [`RunSummary::ok_pixels`] and
+//! [`RunSummary::error_pixels`].
+
+use std::time::Instant;
+
+use rayon::prelude::*;
+
+use crate::api::{MetricSpec, RunSummary, ValidationConfig};
+use crate::dataset::reader::open_dataset;
+use crate::dataset::schema::PairwiseMetric;
+use crate::dataset::DatasetStore;
+use crate::error::{CoreError, CoreResult};
+use crate::metrics::pairwise as pairwise_kernels;
+use crate::metrics::stats::theil_sen_per_decade;
+
+/// All metric outputs in row-major (pixel-major) flat arrays.
+///
+/// Indexing:
+/// - `pairwise[pixel * (n_comparisons * n_pairwise_metrics) + comp *
+///   n_pairwise_metrics + metric_idx]` — float64, `NaN` on per-pixel
+///   numerical failure.
+/// - `tcol_snr[pixel * (n_tcol_pairs * 3) + pair * 3 + dataset_idx]`
+///   (same for `tcol_err`, `tcol_beta`).
+/// - `stability[pixel * 3 + series_idx]` (R, BIAS, urmsd).
+#[derive(Debug)]
+pub struct RunOutputs {
+    pub summary: RunSummary,
+    pub pairwise: Vec<f64>,
+    pub tcol_snr: Vec<f64>,
+    pub tcol_err: Vec<f64>,
+    pub tcol_beta: Vec<f64>,
+    pub stability: Vec<f64>,
+    pub n_pairwise_per_pixel: usize,
+    pub n_tcol_per_pixel: usize,
+}
+
+/// Per-pixel, per-chunk owned result produced inside a rayon worker.
+///
+/// Each rayon closure writes only into its own `PixelResult`; a
+/// sequential merge step copies the values into the global
+/// [`RunOutputs`] buffers afterwards. This keeps `&mut [f64]` buffers
+/// on the main thread while the metric kernels still run in parallel.
+///
+/// - `pairwise`: length `n_comparisons * n_pairwise`, `NaN` on
+///   per-pixel failure.
+/// - `tcol_snr` / `tcol_err` / `tcol_beta`: length `n_tcol_pairs * 3`.
+/// - `stability`: length 3 (R, BIAS, urmsd), collapsed across
+///   comparisons.
+#[derive(Debug, Clone)]
+struct PixelResult {
+    pairwise: Vec<f64>,
+    tcol_snr: Vec<f64>,
+    tcol_err: Vec<f64>,
+    tcol_beta: Vec<f64>,
+    stability: Vec<f64>,
+    any_ok: bool,
+    any_err: bool,
+    pixel_ok: bool,
+}
+
+impl PixelResult {
+    fn new(
+        pairwise_per_pixel: usize,
+        tcol_per_pixel: usize,
+        wants_stability: bool,
+    ) -> Self {
+        let stability_len = if wants_stability { 3 } else { 0 };
+        Self {
+            pairwise: vec![f64::NAN; pairwise_per_pixel],
+            tcol_snr: vec![f64::NAN; tcol_per_pixel],
+            tcol_err: vec![f64::NAN; tcol_per_pixel],
+            tcol_beta: vec![f64::NAN; tcol_per_pixel],
+            stability: vec![f64::NAN; stability_len],
+            any_ok: false,
+            any_err: false,
+            pixel_ok: false,
+        }
+    }
+}
+
+impl Default for PixelResult {
+    fn default() -> Self {
+        Self::new(0, 0, false)
+    }
+}
+
+/// Run the validation pipeline end-to-end and return the populated
+/// [`RunOutputs`]. The output writer consumes `RunOutputs` to
+/// materialise the result zarr.
+#[allow(clippy::too_many_lines)]
+pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
+    let started = Instant::now();
+
+    // 1. Open every dataset.
+    let ref_store = open_dataset(&config.reference)?;
+    if ref_store.n_pixels == 0 || ref_store.n_timesteps == 0 {
+        return Err(CoreError::MissingDatasetField {
+            path: config.reference.path.clone(),
+            field: "reference dataset is empty (T or N == 0)".to_string(),
+        });
+    }
+    let cmp_stores: Vec<DatasetStore> = config
+        .comparisons
+        .iter()
+        .map(open_dataset)
+        .collect::<CoreResult<Vec<_>>>()?;
+    for (i, cs) in cmp_stores.iter().enumerate() {
+        if cs.n_pixels != ref_store.n_pixels {
+            return Err(CoreError::MissingDatasetField {
+                path: config.comparisons[i].path.clone(),
+                field: format!(
+                    "comparison {i} has n_pixels={} != reference n_pixels={}",
+                    cs.n_pixels,
+                    ref_store.n_pixels
+                ),
+            });
+        }
+        if cs.n_timesteps != ref_store.n_timesteps {
+            return Err(CoreError::MissingDatasetField {
+                path: config.comparisons[i].path.clone(),
+                field: format!(
+                    "comparison {i} has n_timesteps={} != reference n_timesteps={}",
+                    cs.n_timesteps,
+                    ref_store.n_timesteps
+                ),
+            });
+        }
+    }
+
+    let n_pixels = ref_store.n_pixels;
+    let n_pixels_usize = n_pixels as usize;
+    let n_comparisons = cmp_stores.len();
+
+    let pairwise_metrics: Vec<PairwiseMetric> = match &config.metrics {
+        MetricSpec::Pairwise(v) => v.clone(),
+        MetricSpec::All => PairwiseMetric::all().to_vec(),
+        _ => Vec::new(),
+    };
+    let n_pairwise = pairwise_metrics.len();
+    let wants_tcol = matches!(config.metrics, MetricSpec::TCol | MetricSpec::All)
+        && n_comparisons >= 2;
+    let wants_stability = matches!(
+        config.metrics,
+        MetricSpec::Stability | MetricSpec::All
+    );
+
+    let n_tcol_pairs = if n_comparisons >= 2 {
+        n_comparisons - 1
+    } else {
+        0
+    };
+
+    // 2. Allocate result buffers up-front.
+    let pairwise_per_pixel = n_comparisons * n_pairwise;
+    let pairwise_total = n_pixels_usize * pairwise_per_pixel;
+    let tcol_per_pixel = n_tcol_pairs * 3;
+    let tcol_total = n_pixels_usize * tcol_per_pixel;
+    let stability_total = if wants_stability {
+        n_pixels_usize * 3
+    } else {
+        0
+    };
+    let mut pairwise = vec![f64::NAN; pairwise_total];
+    let mut tcol_snr = vec![f64::NAN; tcol_total];
+    let mut tcol_err = vec![f64::NAN; tcol_total];
+    let mut tcol_beta = vec![f64::NAN; tcol_total];
+    let mut stability = vec![f64::NAN; stability_total];
+
+    // 3. Process pixels in batches. Per-pixel column reads are
+    //    sequential (DatasetStore is `!Send`); per-pixel metric
+    //    computation is parallel within a batch via rayon.
+    //
+    //    ok/err are tracked per distinct pixel index. A pixel visits
+    //    exactly once because we read its full column.
+    let batch_size = rayon::current_num_threads().max(1);
+    let mut pixel_ok = vec![false; n_pixels_usize];
+    let mut pixel_err = vec![false; n_pixels_usize];
+
+    let n_batches = n_pixels_usize.div_ceil(batch_size);
+    for batch_idx in 0..n_batches {
+        let batch_start = batch_idx * batch_size;
+        let batch_end = (batch_start + batch_size).min(n_pixels_usize);
+        let this_batch_size = batch_end - batch_start;
+
+        // Read the reference column for each pixel in this batch.
+        // Sequential — ref_store is `!Send`.
+        let mut ref_columns: Vec<Vec<f64>> = Vec::with_capacity(this_batch_size);
+        for p in batch_start..batch_end {
+            ref_columns.push(ref_store.read_pixel_column(p as u64, None)?);
+        }
+
+        // Read each comparison's columns for this batch. The outer
+        // `cmp` loop is sequential; the inner `p` loop is sequential.
+        // Stored as `cmp_columns[ci][p_in_batch]` for cache-friendly
+        // access during the parallel compute phase.
+        let mut cmp_columns: Vec<Vec<Vec<f64>>> = Vec::with_capacity(n_comparisons);
+        for cmp_store in cmp_stores.iter() {
+            let mut cols = Vec::with_capacity(this_batch_size);
+            for p in batch_start..batch_end {
+                cols.push(cmp_store.read_pixel_column(p as u64, None)?);
+            }
+            cmp_columns.push(cols);
+        }
+
+        // Per-pixel owned result for this batch. Each rayon worker
+        // writes into its own `PixelResult`; a sequential merge copies
+        // them into the global buffers afterwards. This keeps
+        // `&mut [f64]` buffers on the main thread while the metric
+        // kernels still run in parallel within the batch.
+        let batch_pw_base = batch_start * pairwise_per_pixel;
+        let batch_tc_base = batch_start * tcol_per_pixel;
+        let batch_st_base = batch_start * 3;
+
+        let batch_results: Vec<PixelResult> = (0..this_batch_size)
+            .into_par_iter()
+            .map(|p_in_batch| {
+                let ref_col = &ref_columns[p_in_batch];
+                let mut res = PixelResult::new(
+                    pairwise_per_pixel,
+                    tcol_per_pixel,
+                    wants_stability,
+                );
+
+                // Pairwise
+                if n_pairwise > 0 && n_comparisons > 0 {
+                    for (ci, comp_cols) in
+                        cmp_columns.iter().enumerate().take(n_comparisons)
+                    {
+                        let comp_col = &comp_cols[p_in_batch];
+                        for (mi, m) in pairwise_metrics.iter().enumerate() {
+                            let v = pairwise_kernel(*m, ref_col, comp_col);
+                            res.pairwise[ci * n_pairwise + mi] = v;
+                            if v.is_finite() {
+                                res.any_ok = true;
+                            } else {
+                                res.any_err = true;
+                            }
+                        }
+                    }
+                }
+                // TCol
+                if wants_tcol {
+                    for pair_idx in 0..n_tcol_pairs {
+                        let a = &cmp_columns[pair_idx][p_in_batch];
+                        let b = &cmp_columns[pair_idx + 1][p_in_batch];
+                        let r = crate::metrics::tcol::tcol(ref_col, a, b, 0);
+                        for k in 0..3 {
+                            res.tcol_snr[pair_idx * 3 + k] = r.snr[k];
+                            res.tcol_err[pair_idx * 3 + k] = r.err_std_scaled[k];
+                            res.tcol_beta[pair_idx * 3 + k] = r.beta[k];
+                        }
+                        if r.snr.iter().all(|v| v.is_finite()) {
+                            res.any_ok = true;
+                        } else {
+                            res.any_err = true;
+                        }
+                    }
+                }
+                // Stability (per-comparison bulk slopes).
+                if wants_stability && n_comparisons > 0 {
+                    let t_len = ref_col.len();
+                    // years = (0..T).collect() once per pixel; allocate
+                    // on the per-pixel owned result's scratch. Cheap.
+                    let years: Vec<f64> = (0..t_len).map(|i| i as f64).collect();
+                    for comp_cols in cmp_columns.iter().take(n_comparisons) {
+                        let comp_col = &comp_cols[p_in_batch];
+                        if !res.stability[0].is_finite() {
+                            res.stability[0] = theil_sen_per_decade(ref_col, &years);
+                        }
+                        let bias_series: Vec<f64> = ref_col
+                            .iter()
+                            .zip(comp_col.iter())
+                            .map(|(a, b)| a - b)
+                            .collect();
+                        if !res.stability[1].is_finite() {
+                            res.stability[1] = theil_sen_per_decade(&bias_series, &years);
+                        }
+                        let baseline = bias_series.iter().sum::<f64>() / t_len as f64;
+                        let urmsd_series: Vec<f64> =
+                            bias_series.iter().map(|d| (d - baseline).powi(2)).collect();
+                        if !res.stability[2].is_finite() {
+                            res.stability[2] = theil_sen_per_decade(&urmsd_series, &years);
+                        }
+                    }
+                    if res.stability.iter().all(|v| v.is_finite()) {
+                        res.any_ok = true;
+                    } else {
+                        res.any_err = true;
+                    }
+                }
+
+                res.pixel_ok = res.any_ok && !res.any_err;
+                res
+            })
+            .collect();
+
+        // Merge per-pixel results into the global buffers sequentially.
+        for (p_in_batch, res) in batch_results.iter().enumerate() {
+            let global_p = batch_start + p_in_batch;
+            let pw_base = batch_pw_base + p_in_batch * pairwise_per_pixel;
+            for (k, v) in res.pairwise.iter().enumerate() {
+                pairwise[pw_base + k] = *v;
+            }
+            let tc_base = batch_tc_base + p_in_batch * tcol_per_pixel;
+            for (k, v) in res.tcol_snr.iter().enumerate() {
+                tcol_snr[tc_base + k] = *v;
+            }
+            for (k, v) in res.tcol_err.iter().enumerate() {
+                tcol_err[tc_base + k] = *v;
+            }
+            for (k, v) in res.tcol_beta.iter().enumerate() {
+                tcol_beta[tc_base + k] = *v;
+            }
+            let st_base = batch_st_base + p_in_batch * 3;
+            for (k, v) in res.stability.iter().enumerate() {
+                stability[st_base + k] = *v;
+            }
+            if res.pixel_ok {
+                pixel_ok[global_p] = true;
+            }
+            if res.any_err {
+                pixel_err[global_p] = true;
+            }
+        }
+    }
+
+    let ok_count = pixel_ok
+        .iter()
+        .enumerate()
+        .filter(|(i, ok)| **ok && !pixel_err[*i])
+        .count();
+    let err_count = pixel_err.iter().filter(|e| **e).count();
+
+    let summary = RunSummary {
+        run_id: make_run_id(),
+        n_pixels: n_pixels_usize,
+        ok_pixels: ok_count,
+        error_pixels: err_count,
+        duration_seconds: started.elapsed().as_secs_f64(),
+    };
+
+    Ok(RunOutputs {
+        summary,
+        pairwise,
+        tcol_snr,
+        tcol_err,
+        tcol_beta,
+        stability,
+        n_pairwise_per_pixel: pairwise_per_pixel,
+        n_tcol_per_pixel: tcol_per_pixel,
+    })
+}
+
+/// Dispatch a pairwise metric kernel.
+fn pairwise_kernel(m: PairwiseMetric, x: &[f64], y: &[f64]) -> f64 {
+    match m {
+        PairwiseMetric::PearsonR => pairwise_kernels::pearson_r(x, y),
+        PairwiseMetric::SpearmanR => pairwise_kernels::spearman_r(x, y),
+        PairwiseMetric::KendallTau => pairwise_kernels::kendall_tau(x, y),
+        PairwiseMetric::Bias => pairwise_kernels::bias(x, y),
+        PairwiseMetric::RMSD => pairwise_kernels::rmsd(x, y),
+        PairwiseMetric::UBRMSD => pairwise_kernels::ubrmsd(x, y),
+        PairwiseMetric::MseDecomposition => {
+            let [mse, _bias, _var, _corr] = pairwise_kernels::mse_decomposition(x, y);
+            mse
+        }
+        PairwiseMetric::NRMSD => pairwise_kernels::nrmsd(x, y),
+        PairwiseMetric::AAD => pairwise_kernels::aad(x, y),
+        PairwiseMetric::MAD => pairwise_kernels::mad(x, y),
+        PairwiseMetric::MSD => pairwise_kernels::msd(x, y),
+        PairwiseMetric::NashSutcliffe => pairwise_kernels::nash_sutcliffe(x, y),
+        PairwiseMetric::IndexOfAgreement => pairwise_kernels::index_of_agreement(x, y),
+    }
+}
+
+/// Cheap non-cryptographic run id. We just need something stable
+/// for the per-run log correlation.
+fn make_run_id() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("run-{nanos:013x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{BootstrapConfig, BootstrapMethod, DatasetRef};
+
+    fn fixture_cfg(metrics: MetricSpec, n_cmps: usize) -> ValidationConfig {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let fixture_root = manifest.join("tests").join("fixtures");
+        ValidationConfig {
+            reference: DatasetRef {
+                path: fixture_root.join("standard/ref"),
+                variable: "soil_moisture".into(),
+            },
+            comparisons: (0..n_cmps)
+                .map(|i| {
+                    let stem = if i == 0 { "cmp" } else { "cmp_b" };
+                    DatasetRef {
+                        path: fixture_root.join("standard").join(stem),
+                        variable: "soil_moisture".into(),
+                    }
+                })
+                .collect(),
+            metrics,
+            time_range: None,
+            bbox: None,
+            bootstrap: Some(BootstrapConfig {
+                n_resamples: 100,
+                method: BootstrapMethod::Percentile,
+                seed: Some(crate::api::DEFAULT_BOOTSTRAP_SEED),
+            }),
+        }
+    }
+
+    #[test]
+    fn run_pairwise_produces_finite_metrics() {
+        let cfg = fixture_cfg(
+            MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR, PairwiseMetric::RMSD]),
+            1,
+        );
+        let out = run(&cfg).expect("run");
+        assert_eq!(out.summary.n_pixels, 100);
+        assert_eq!(out.pairwise.len(), 100 * 2);
+        for chunk in out.pairwise.chunks(2) {
+            assert!(chunk[0].is_finite(), "Pearson should be finite, got {}", chunk[0]);
+            assert!(chunk[1].is_finite(), "RMSD should be finite, got {}", chunk[1]);
+        }
+    }
+
+    #[test]
+    fn run_all_produces_pairwise_tcol_stability() {
+        let cfg = fixture_cfg(MetricSpec::All, 2);
+        let out = run(&cfg).expect("run");
+        assert_eq!(out.summary.n_pixels, 100);
+        // 2 comparisons × 13 pairwise metrics = 26 per pixel
+        assert_eq!(out.pairwise.len(), 100 * 26);
+        // 1 tcol pair (cmp, cmp_b) × 3 datasets = 3 per pixel
+        assert_eq!(out.tcol_snr.len(), 100 * 3);
+        // 3 stability series per pixel
+        assert_eq!(out.stability.len(), 100 * 3);
+    }
+
+    #[test]
+    fn run_rejects_n_pixels_mismatch() {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let fixture_root = manifest.join("tests").join("fixtures");
+        let cfg = ValidationConfig {
+            reference: DatasetRef {
+                path: fixture_root.join("standard/ref"),
+                variable: "soil_moisture".into(),
+            },
+            comparisons: vec![DatasetRef {
+                path: fixture_root.join("tiny/ref"),
+                variable: "soil_moisture".into(),
+            }],
+            metrics: MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]),
+            time_range: None,
+            bbox: None,
+            bootstrap: None,
+        };
+        let err = run(&cfg).unwrap_err();
+        assert!(matches!(err, CoreError::MissingDatasetField { .. }));
+    }
+
+    #[test]
+    fn run_summary_records_ok_and_error_pixels() {
+        let cfg = fixture_cfg(
+            MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]),
+            1,
+        );
+        let out = run(&cfg).expect("run");
+        // Deterministic fixture: all 100 pixels should compute
+        // finite Pearson (sinusoid + drift, no zero-variance).
+        assert_eq!(out.summary.ok_pixels, 100);
+        assert_eq!(out.summary.error_pixels, 0);
+    }
+}
