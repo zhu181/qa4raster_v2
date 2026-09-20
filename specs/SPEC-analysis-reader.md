@@ -1,0 +1,537 @@
+# Spec: analysis-reader
+
+> Module id: `analysis-reader`
+> Build order position: 6 of 7
+> Parent capability map: `specs/SPEC.md` (v2)
+> Depends on: `specs/SPEC-rust-core.md`, `specs/SPEC-pyo3-bindings.md`,
+> `specs/SPEC-convert.md`, `specs/SPEC-align.md`
+> Status: approved (open questions resolved: Q1=A single validate subcommand, Q2=A one-per-field-per-session warnings, Q3=A auxiliary lat/lon coords)
+
+## Objective
+
+Provide the user-facing Python surface for `next_qa4raster`. Three
+responsibilities:
+
+1. **Orchestration.** Parse a JSON config, drive the full pipeline
+   (`align` → `run`), and return a result handle pointing at the
+   output zarr.
+2. **Reader.** Open the output zarr (produced by `rust-core`) as
+   `xarray.Dataset` / `numpy.ndarray` so downstream analysis code
+   can consume it without knowing zarr exists.
+3. **CLI.** Provide a thin `python -m next_qa4raster validate ...`
+   entry point so the user can run a validation from a terminal
+   without writing Python.
+
+`analysis-reader` does **not** compute metrics, do I/O orchestration
+inside the streaming loop, or define the on-disk format. Those
+belong to `rust-core`, `pyo3-bindings`, `align`, and `convert`
+respectively.
+
+### Acceptance criteria
+
+- A single Python function — `next_qa4raster.run_validation(config)`
+  — accepts a JSON file path (or a Python dict) and a destination
+  path. It:
+  - Parses the JSON into a `ValidationConfig` (per
+    `SPEC-pyo3-bindings.md`).
+  - Discovers or reuses the per-dataset zarr from `convert`.
+  - Calls `align.reference_driven` to produce pair-aligned zarr.
+  - Calls `next_qa4raster._native.run` to compute metrics.
+  - Returns a `RunResult` (handle) with the output zarr path,
+    `RunSummary`, and a method to open the result as xarray.
+- A reader class — `next_qa4raster.analysis.ResultReader` — opens
+  the output zarr and exposes:
+  - `as_xarray() -> xarray.Dataset` with named dimensions
+    (`pixel`, `metric`, `time` for temporal metrics).
+  - `as_numpy(metric: str) -> numpy.ndarray` for the common case
+    of "give me one metric as a flat array."
+  - `summary -> RunSummary` accessor.
+- A CLI entry point — `python -m next_qa4raster validate <config>`
+  — wraps the function with argparse, `--dry-run`, `--log-level`,
+  and exits with a documented status code.
+- Field names in the JSON config that overlap with
+  `neo_qa4raster`'s `validation_run` schema (`short_name`, `reader`,
+  `min_lat`, `min_lon`, `max_lat`, `max_lon`, `interval_from`,
+  `interval_to`, `scaling_method`, `temporal_matching`,
+  `temporal_stability`, `tcol`, `bootstrap_tcol_cis`) are kept
+  compatible where the new design doesn't actively improve them.
+  Where the new design diverges, the new field name is the
+  canonical one and the old name is documented as deprecated but
+  still accepted in v1.
+
+### Out of scope (for this module)
+
+- Metric computation. That's `rust-core`.
+- Per-dataset conversion. That's `convert`.
+- Temporal matching. That's `align`.
+- Plotting / `qa4sm-reader`-style figure generation. Future v2.
+- Server / web / multi-tenant scheduling. Not in this project.
+
+## Tech Stack
+
+| Layer | Choice | Reason |
+|---|---|---|
+| Language | Python 3.11+ | Standard for the Python surface. |
+| xarray | `xarray` (latest stable) | Reader output format; bridges zarr, numpy, pandas. |
+| zarr | `zarr-python` v2 | Matches `convert` and `align` output. |
+| Config parsing | `pydantic` v2 (latest stable) | Type-validated JSON parsing with good error messages. |
+| CLI | `argparse` | Same convention as `convert` and `neo_qa4raster`. |
+| Packaging | Same Python package as `align` and the binding (`next_qa4raster`) | One install, one import path. |
+
+Workspace location (preview):
+
+```
+src/next_qa4raster/
+├── __init__.py             # re-exports run_validation, ResultReader
+├── __main__.py             # CLI entry: python -m next_qa4raster
+├── config/
+│   ├── __init__.py
+│   ├── schema.py           # pydantic models for the JSON config
+│   ├── load.py             # parse_config(path) -> ConfigDict
+│   └── deprecations.py     # old_name -> new_name mapping, warning messages
+├── pipeline/
+│   ├── __init__.py
+│   ├── run_validation.py   # the orchestration function
+│   └── discovery.py        # locate per-dataset zarr in a cache dir
+├── analysis/
+│   ├── __init__.py
+│   ├── reader.py           # ResultReader (as_xarray, as_numpy, summary)
+│   └── selectors.py        # named helpers like "all pairwise pearson_r"
+├── _native/                # the compiled extension from pyo3-bindings
+│   └── ...
+└── align/                  # ← from SPEC-align.md
+    └── ...
+```
+
+## Public Python Surface
+
+### The orchestration function
+
+```python
+# src/next_qa4raster/pipeline/run_validation.py
+
+from pathlib import Path
+from dataclasses import dataclass
+
+from next_qa4raster._native import RunSummary
+from next_qa4raster.analysis.reader import ResultReader
+
+
+@dataclass(frozen=True)
+class RunResult:
+    output_zarr: Path
+    summary: RunSummary
+    config_hash: str          # for reproducibility / cache lookup
+
+    def open(self) -> ResultReader:
+        return ResultReader(self.output_zarr, self.summary)
+
+
+def run_validation(
+    config: Path | dict,
+    output: Path,
+    *,
+    dataset_cache: Path | None = None,
+    overwrite: bool = False,
+    log_level: str = "INFO",
+) -> RunResult:
+    """Drive the full pipeline: parse → align → run.
+
+    Args:
+        config: Path to a JSON config file, or a Python dict
+            already matching the schema.
+        output: Where to write the result zarr.
+        dataset_cache: Directory where per-dataset zarr (from
+            `convert`) live. Defaults to ``output.parent /
+            "datasets"``. Created if absent.
+        overwrite: If True, re-run even if the output exists.
+        log_level: Standard Python log level name.
+
+    Returns:
+        RunResult pointing at the output zarr.
+
+    Raises:
+        ConfigError: the config failed to parse or validate.
+        PipelineError: any stage (align, run) failed. The
+            exception's ``partial_state`` attribute records which
+            stages completed successfully.
+    """
+```
+
+### The reader
+
+```python
+# src/next_qa4raster/analysis/reader.py
+
+from pathlib import Path
+import xarray
+import numpy as np
+
+from next_qa4raster._native import RunSummary
+
+
+class ResultReader:
+    """Read a `rust-core` output zarr as xarray or numpy."""
+
+    def __init__(self, output_zarr: Path, summary: RunSummary) -> None: ...
+    @property
+    def summary(self) -> RunSummary: ...
+
+    def as_xarray(self) -> xarray.Dataset:
+        """Open the output zarr as xarray.Dataset.
+
+        Dimensions:
+            pixel: index in the original grid (0..N-1)
+            metric: one entry per computed metric
+            combination: (reference, comparison) pairs
+
+        Variables per (combination, metric) tuple are float64
+        arrays of shape (pixel,) for scalar metrics, or
+        (pixel, time) for temporal metrics.
+        """
+
+    def as_numpy(self, metric: str, combination: tuple[str, str] | None = None) -> np.ndarray:
+        """Convenience: get one metric as a flat numpy array.
+
+        ``combination`` defaults to the first one in the run if
+        omitted. Raises KeyError if the metric wasn't computed.
+        """
+
+    def to_netcdf(self, path: Path) -> None:
+        """Convert the xarray view to a single netCDF4 file.
+
+        Provided as a convenience for `qa4sm-reader` and other
+        downstream tools that prefer netCDF. Best-effort; does
+        not preserve every zarr-specific detail.
+        """
+```
+
+### The CLI
+
+```python
+# src/next_qa4raster/__main__.py
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m next_qa4raster",
+        description="Validate raster products against reference datasets.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    val = sub.add_parser("validate", help="Run a validation from a JSON config.")
+    val.add_argument("config", type=Path, help="Path to JSON validation config.")
+    val.add_argument("--output", "-o", type=Path, required=True, help="Output zarr path.")
+    val.add_argument("--dataset-cache", type=Path, default=None, help="Per-dataset zarr cache dir.")
+    val.add_argument("--overwrite", action="store_true", help="Re-run even if output exists.")
+    val.add_argument("--dry-run", action="store_true", help="Parse + plan, no compute.")
+    val.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"])
+
+    args = parser.parse_args(argv)
+
+    if args.command == "validate":
+        return _run_validate(args)
+    return 1  # unreachable; required=True on subparsers
+
+
+def _run_validate(args: argparse.Namespace) -> int:
+    try:
+        result = run_validation(
+            config=args.config,
+            output=args.output,
+            dataset_cache=args.dataset_cache,
+            overwrite=args.overwrite,
+            log_level=args.log_level,
+        )
+        s = result.summary
+        print(f"Run {s.run_id} complete: {s.ok_pixels}/{s.n_pixels} ok, {s.error_pixels} errors, {s.duration_seconds:.1f}s")
+        print(f"Output: {result.output_zarr}")
+        return 0
+    except ConfigError as e:
+        print(f"Config error: {e}", file=sys.stderr)
+        return 2
+    except PipelineError as e:
+        print(f"Pipeline error: {e}", file=sys.stderr)
+        if e.partial_state:
+            print(f"Partial output: {e.partial_state}", file=sys.stderr)
+        return 3
+    except KeyboardInterrupt:
+        print("Interrupted.", file=sys.stderr)
+        return 130
+```
+
+## JSON Config Schema (new design)
+
+The engineering surface is free to redesign. New canonical schema:
+
+```json
+{
+  "version": 1,
+  "reference": {
+    "short_name": "smap_spl3smpe",
+    "dataset_zarr": "F:/DATA/zarr/smap_spl3smpe.zarr",
+    "variable": "soil_moisture"
+  },
+  "comparisons": [
+    {
+      "short_name": "ismn_header",
+      "dataset_zarr": "F:/DATA/zarr/ismn_header.zarr",
+      "variable": "soil_moisture",
+      "window_hours": 12.0
+    },
+    {
+      "short_name": "nsmc_fy3d",
+      "dataset_zarr": "F:/DATA/zarr/nsmc_fy3d.zarr",
+      "variable": "soil_moisture",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "pairwise",
+    "pairwise": ["pearson_r", "spearman_r", "bias", "rmsd"],
+    "tcol": false,
+    "stability": false,
+    "bootstrap": {
+      "n_resamples": 1000,
+      "method": "percentile"
+    }
+  },
+  "time_range": ["2017-01-01", "2021-12-31"],
+  "bbox": {"south": 33.0, "west": 110.0, "north": 38.0, "east": 115.0},
+  "output": "F:/DATA/runs/2025_smap_vs_ismn.zarr"
+}
+```
+
+### v1 backwards-compatibility with `neo_qa4raster` config
+
+For users coming from `neo_qa4raster`, the following legacy fields
+are accepted in v1 and mapped to the new schema with a
+`DeprecationWarning`:
+
+| Legacy field (in `neo_qa4raster`) | New field |
+|---|---|
+| `validation_run.interval_from` / `interval_to` | `time_range[0]` / `time_range[1]` |
+| `validation_run.dataset_configurations[].dataset.short_name` | (per-dataset, see above) |
+| `validation_run.dataset_configurations[].dataset.reader` | (no equivalent; `convert` owns readers) |
+| `validation_run.dataset_configurations[].dataset.storage_path` | (no equivalent; `dataset_zarr` instead) |
+| `validation_run.tcol` (bool) | `metrics.tcol` (bool) |
+| `validation_run.bootstrap_tcol_cis` (bool) | `metrics.bootstrap` (null if not requested) |
+| `validation_run.temporal_matching` (hours) | per-comparison `window_hours` |
+| `bbox` as `min_lat, min_lon, max_lat, max_lon` (4 floats) | `bbox` as object `{south, west, north, east}` |
+| `output_root` + `run_id` | `output` (single path) |
+
+The legacy-shape configs that get translated land in the deprecated
+adapter and emit `DeprecationWarning` per field on first load. v2
+removes the adapter.
+
+## Code Style
+
+```python
+# src/next_qa4raster/pipeline/run_validation.py
+
+from pathlib import Path
+import logging
+
+from next_qa4raster._native import ValidationConfig, DatasetRef, MetricScope
+from next_qa4raster.align import reference_driven, AlignedPair
+from next_qa4raster.config.load import parse_config
+from next_qa4raster.config.schema import ConfigDict
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def run_validation(
+    config: Path | dict,
+    output: Path,
+    *,
+    dataset_cache: Path | None = None,
+    overwrite: bool = False,
+    log_level: str = "INFO",
+) -> RunResult:
+    """Drive the full pipeline: parse → align → run."""
+    logging.basicConfig(level=log_level)
+
+    cfg = parse_config(config)  # type: ConfigDict
+    cache = dataset_cache or output.parent / "datasets"
+    cache.mkdir(parents=True, exist_ok=True)
+
+    # Step 1: align each comparison to the reference
+    aligned_outputs: list[Path] = []
+    aligned_dir = output.parent / (output.stem + "_aligned")
+    aligned_dir.mkdir(parents=True, exist_ok=True)
+
+    pairs = [
+        AlignedPair(
+            reference=Path(cfg.reference.dataset_zarr),
+            comparison=Path(c.dataset_zarr),
+            output=aligned_dir / f"{cfg.reference.short_name}_vs_{c.short_name}.zarr",
+            variable=c.variable,
+            window_hours=c.window_hours,
+        )
+        for c in cfg.comparisons
+    ]
+
+    try:
+        aligned_outputs = reference_driven(pairs, overwrite=overwrite)
+    except Exception as e:
+        raise PipelineError(f"align failed: {e}") from e
+
+    _LOGGER.info("Aligned %d pairs", len(aligned_outputs))
+
+    # Step 2: build the Rust ValidationConfig and run
+    native_cfg = ValidationConfig(
+        reference=DatasetRef(path=aligned_outputs[0], variable="reference"),
+        comparisons=[
+            DatasetRef(path=p, variable="comparison")
+            for p in aligned_outputs
+        ],
+        scope=_scope_from_metrics(cfg.metrics),
+        pairwise=_pairwise_from_metrics(cfg.metrics) or None,
+        time_range=tuple(cfg.time_range) if cfg.time_range else None,
+        bbox=_bbox_tuple(cfg.bbox) if cfg.bbox else None,
+        bootstrap=_bootstrap_from_metrics(cfg.metrics),
+    )
+
+    try:
+        summary = _native.run(native_cfg, output)
+    except Exception as e:
+        raise PipelineError(f"rust-core run failed: {e}", partial_state={"aligned": aligned_outputs}) from e
+
+    return RunResult(
+        output_zarr=output,
+        summary=summary,
+        config_hash=hash_config(cfg),
+    )
+```
+
+Conventions:
+
+- `snake_case` for functions, `PascalCase` for dataclasses /
+  classes. Same as `convert` and `align`.
+- All public functions have a docstring and a type-annotated
+  signature.
+- Pydantic models for config parsing — every field has a type and
+  (where appropriate) a validator.
+- Errors propagate as `ConfigError` (parse failures) or
+  `PipelineError` (runtime failures). Both inherit from a common
+  `NextQ4RasterError` so callers can catch the family.
+- `logging` only, no `print`.
+
+## Testing Strategy
+
+| Level | What it covers | Where it lives | Who runs it |
+|---|---|---|---|
+| Unit | Pydantic schema validation (one test per field type), deprecation adapter (one test per legacy field) | `tests/analysis_reader/test_config.py` | `pytest` |
+| Unit | `ResultReader.as_xarray` / `as_numpy` on a hand-crafted result zarr | `tests/analysis_reader/test_reader.py` | `pytest` |
+| Integration | End-to-end on a tiny synthetic config (1 reference, 1 comparison, 1 metric) — runs through `run_validation` and verifies `RunResult` + result zarr contents | `tests/analysis_reader/test_e2e.py` | `pytest` |
+| CLI | `python -m next_qa4raster validate <config>` from a subprocess, asserts exit codes | `tests/analysis_reader/test_cli.py` | `pytest` |
+
+Fixtures: reuse `ref-tests`'s committed zarr stores where possible.
+New fixtures are tiny (1 pixel × 5 timesteps) and generated by a
+script under `tests/analysis_reader/build_fixtures.py`.
+
+## Boundaries
+
+### Always
+
+- The CLI prints to stdout/stderr and returns a documented exit
+  code. No GUI, no prompts, no interactive mode in v1.
+- Errors are surfaced via `ConfigError` / `PipelineError`, never
+  bare `Exception`.
+- The reader never writes to the result zarr; it only reads.
+- All JSON config field names use the new canonical schema in
+  v1+1. Legacy fields are accepted but emit
+  `DeprecationWarning`.
+
+### Ask first
+
+- Adding a new top-level JSON config section. Touches every
+  user-config file and the deprecation adapter.
+- Changing a public type (`RunResult`, `ResultReader`,
+  `ValidationConfig` in this module).
+- Adding a new CLI subcommand.
+- Adding a new reader output format beyond xarray/numpy/netcdf.
+
+### Never
+
+- Compute metrics. That's `rust-core`.
+- Do per-dataset conversion. That's `convert`.
+- Do temporal matching. That's `align`.
+- Hold open file handles on the result zarr across calls. Each
+  reader call opens fresh; caching is the caller's responsibility.
+- Reach into `next_qa4raster._native` private internals. Use only
+  the documented surface from `SPEC-pyo3-bindings.md`.
+
+## Success Criteria
+
+The module is "done for v1" when:
+
+1. `python -m next_qa4raster validate <config>` runs end-to-end on
+   a real SMAP×ISMN config and produces a result zarr matching
+   `ref-tests`'s end-to-end expectation.
+2. `ResultReader.as_xarray()` opens the result zarr and exposes
+   the metrics with the documented dimensions.
+3. `ResultReader.as_numpy("pearson_r")` returns a flat float64
+   array of shape `(N_pixels,)`.
+4. A legacy `neo_qa4raster`-style config is loaded with one
+   `DeprecationWarning` per legacy field, and produces a run that
+   matches the equivalent new-style config's outputs.
+5. CLI exit codes match the documented values (0 = success, 2 =
+   config error, 3 = pipeline error, 130 = interrupted).
+6. `pytest tests/analysis_reader/` passes on Windows and Linux.
+
+## Resolved Decisions
+
+Decisions resolved by user confirmation during draft review:
+
+1. **CLI subcommand structure: single `validate` subcommand for
+   v1.** `analysis-reader` owns `python -m next_qa4raster
+   validate`. `convert` is invoked via its own
+   `python -m next_qa4raster_convert` (separate tool, separate
+   spec). `align` is a Python function, not a CLI in v1. New
+   subcommands (`convert`, `align`, `inspect-result`, ...) are
+   v2+ additions and should be proposed as new decisions, not
+   silently added.
+
+2. **Deprecation warning policy: one warning per legacy field
+   per session, via the `warnings` module.** Python's default
+   rate-limiting ("once per call site") applies, which is
+   sufficient. Tests that exercise the deprecation adapter
+   filter `DeprecationWarning` and assert each legacy field
+   produced exactly one warning across the test session. The
+   adapter sets `stacklevel=2` on every warning so the message
+   points at the user's call site, not the adapter.
+
+3. **`as_xarray` coordinate naming: auxiliary `lat` / `lon`
+   coords alongside the `pixel` dim.** The result zarr already
+   carries `lat` and `lon` 1-D arrays of length N_pixels; the
+   reader attaches them as auxiliary coords so
+   `result.sel(pixel=...)` and `result.swap_dims({"pixel":
+   "lat"}, ...) → result.sel(lat=..., lon=...)` both work. Cost
+   is zero; the alternative is forcing every downstream user to
+   re-attach coords themselves.
+
+## Open Questions
+
+None at this revision. Future forks (multi-subcommand CLI,
+stricter deprecation policy, pixel-only coords) are v2+
+considerations and should be proposed as new decisions, not
+silently changed in place.
+
+## Handoff
+
+Downstream specs that consume this module's contract:
+
+- `specs/SPEC-dist.md` — owns the `pyproject.toml` for the
+  `next_qa4raster` package, including the `python -m next_qa4raster`
+  console script entry point.
+- `specs/SPEC-ref-tests.md` — uses the public surface here to
+  drive the end-to-end test.
+
+If the JSON config schema or the reader output structure changes,
+every consumer downstream of this spec must be re-reviewed.

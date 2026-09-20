@@ -1,0 +1,373 @@
+# Spec: rust-core
+
+> Module id: `rust-core`
+> Build order position: 1 of 6
+> Parent capability map: `specs/SPEC.md`
+> Status: approved (OQ1=C, OQ2=B; OQ3 revised v2: alignment lives in `align` module)
+
+## Objective
+
+Build the compiled library that owns the hot loop over chunked zarr
+data for soil-moisture cross-validation. It reads dataset zarr stores
+produced by the `convert` module, computes pairwise / tcol / stability
+metrics with optional bootstrap confidence intervals, and writes
+results back to zarr in the schema consumed by `analysis-reader` and
+`qa4sm-reader`.
+
+The science side is pinned: metric definitions and output shapes match
+`neo_qa4raster/io/schema.py` (the `PAIRWISE_METRICS`, `TCOL_METRICS`,
+`STABILITY_METRICS` tables). The engineering side is free.
+
+### Acceptance criteria
+
+- A Rust crate that compiles on Windows (MSVC) and Linux (glibc) with
+  a single `cargo build --release` invocation.
+- Can open a dataset zarr store, iterate over pixel chunks in a
+  bounded-memory streaming loop, compute the requested metrics, and
+  write results to an output zarr store — all without ever holding
+  the full `(T_total, N_pixels)` tensor in memory.
+- Produces metric values that match `neo_qa4raster`'s PyTorch path
+  on a shared fixture set, within `1e-6` absolute or `1e-9` relative
+  tolerance for floating-point metrics.
+- Exposes a stable Rust API for `pyo3-bindings` to wrap; this API is
+  a separate `pub` surface from internal modules.
+
+### Out of scope (for this module)
+
+- Reading raw HDF5 / NetCDF / ISMN files. That belongs to `convert`.
+- Python interop. That belongs to `pyo3-bindings`.
+- Plotting, aggregation, or any analysis surface. That belongs to
+  `analysis-reader`.
+- GPU / SIMD intrinsics tuning beyond what `ndarray` / `rayon`
+  provide out of the box. May be revisited after CPU path ships.
+
+## Tech Stack
+
+| Layer | Choice | Reason |
+|---|---|---|
+| Language | Rust (edition 2021, MSRV 1.74) | User decision; fits Windows + Linux + CPU-first + zarr-rs story. |
+| zarr I/O | `zarr-rs` (latest stable) | Only actively-maintained pure-Rust zarr v2/v3 reader+writer. |
+| Numeric arrays | `ndarray` + `rayon` | Idiomatic for `(T, N)` tensors; rayon for parallel iterators over pixel chunks. |
+| Parallelism | `rayon` thread pool, sized to physical cores | Predictable; no async runtime needed for compute-bound work. |
+| Errors | `thiserror` for library errors, `anyhow` only in `main` / examples | Stable error surface across the FFI boundary. |
+| Logging | `tracing` + `tracing-subscriber` | Structured logs that survive the FFI boundary; `convert` and downstream can correlate by run id. |
+| Tests | Built-in `cargo test` + `proptest` for property-style invariants | No external test framework needed at this layer. |
+| Build | `cargo` + a single `Cargo.toml` at the repo root | Keep the workspace flat; `pyo3-bindings` will be a separate crate in the same workspace. |
+
+Workspace layout (proposed, see Project Structure below):
+
+- `crates/rust-core/` — this module.
+- `crates/pyo3-bindings/` — separate crate, spec in `specs/SPEC-pyo3-bindings.md`.
+- `Cargo.toml` at repo root declares the workspace.
+
+## Commands
+
+Full executable commands. None of these run yet — they're the contract
+for what `dist` will set up.
+
+```bash
+# Build (release)
+cargo build --release -p rust-core
+
+# Test
+cargo test -p rust-core
+
+# Lint
+cargo clippy -p rust-core --all-targets -- -D warnings
+cargo fmt -p rust-core --check
+
+# Bench (optional, not required for v1)
+cargo bench -p rust-core
+```
+
+## Project Structure
+
+```
+crates/rust-core/
+├── Cargo.toml
+├── src/
+│   ├── lib.rs              # pub re-exports of the public API
+│   ├── api.rs              # the stable surface pyo3-bindings consumes
+│   ├── dataset/
+│   │   ├── mod.rs          # DatasetStore: typed handle over a zarr group
+│   │   ├── reader.rs       # zarr-rs read of a single dataset
+│   │   └── schema.rs       # metric schema (mirrors neo_qa4raster/io/schema.py)
+│   ├── metrics/
+│   │   ├── mod.rs
+│   │   ├── pairwise.rs     # 13 pairwise metrics from PAIRWISE_METRICS
+│   │   ├── tcol.rs         # triple collocation (snr / err_std / beta)
+│   │   ├── stability.rs    # theilslopes-based stability metrics
+│   │   └── bootstrap.rs    # percentile / basic / BCa confidence intervals
+│   ├── stream/
+│   │   ├── mod.rs          # the streaming runner: chunk in, metrics out
+│   │   └── plan.rs         # job graph: which (dataset_pair, metric) tuples to compute
+│   └── output/
+│       ├── mod.rs          # ResultStore: write outputs to zarr
+│       └── writer.rs       # the actual zarr-rs writes
+└── tests/
+    ├── fixtures/           # tiny hand-crafted zarr fixtures (committed)
+    ├── pairwise_smoke.rs   # one test per pairwise metric against a fixture
+    ├── tcol_smoke.rs
+    ├── stability_smoke.rs
+    ├── bootstrap_smoke.rs
+    ├── streaming_smoke.rs  # bounded-memory property test
+    └── schema_smoke.rs     # every metric lands at the expected output path
+```
+
+The `tests/fixtures/` directory holds small zarr stores generated by a
+script (not hand-edited) and committed to the repo. Generator lives in
+`tests/fixtures/build.py` and is run by CI to refresh fixtures when
+the schema changes.
+
+## Public Rust API (the contract for pyo3-bindings)
+
+This is the single surface `pyo3-bindings` consumes. Anything not
+listed here is internal and may change without notice.
+
+```rust
+// crates/rust-core/src/api.rs
+
+pub struct ValidationConfig {
+    pub reference: DatasetRef,
+    pub comparisons: Vec<DatasetRef>,
+    pub metrics: MetricSpec,
+    pub time_range: Option<TimeRange>,
+    pub bbox: Option<BBox>,
+    pub bootstrap: Option<BootstrapConfig>,
+}
+
+pub struct DatasetRef {
+    pub path: PathBuf,                  // zarr group on disk
+    pub variable: String,               // e.g. "soil_moisture"
+}
+
+pub enum MetricSpec {
+    Pairwise(Vec<PairwiseMetric>),      // names from PAIRWISE_METRICS keys
+    TCol,
+    Stability,
+    All,
+}
+
+pub struct BootstrapConfig {
+    pub n_resamples: usize,
+    pub method: BootstrapMethod,        // Percentile | Basic | BCa
+    pub seed: u64,
+}
+
+pub fn run(config: ValidationConfig, output: &Path) -> Result<RunSummary>;
+
+/// Fixed default seed used when `BootstrapConfig.seed` is `None`.
+/// Chosen for readability over cryptographic strength — ref-tests
+/// rely on this being stable across releases.
+pub const DEFAULT_BOOTSTRAP_SEED: u64 = 0xC0FFEE;
+
+pub struct RunSummary {
+    pub run_id: String,
+    pub n_pixels: usize,
+    pub ok_pixels: usize,
+    pub error_pixels: usize,
+    pub duration_seconds: f64,
+}
+```
+
+This API is deliberately small: one entry point, one config struct,
+one summary struct. Everything else (chunk sizing, parallel pool
+size, log level) goes through environment variables or a separate
+`tune()` function — not through `ValidationConfig`.
+
+## Code Style
+
+Show, don't tell.
+
+```rust
+use ndarray::{Array1, Array2};
+use rayon::prelude::*;
+
+use crate::metrics::pairwise::{pearson_r, spearman_r};
+use crate::stream::plan::PixelJob;
+
+/// Compute the requested pairwise metrics for one pixel's worth of
+/// (reference, comparison) data. The two arrays are guaranteed by
+/// the caller to be aligned on the time axis and equal-length.
+pub fn compute_pixel_pairwise(
+    reference: &Array1<f64>,
+    comparison: &Array1<f64>,
+    metrics: &[PairwiseMetric],
+) -> PixelMetricResult {
+    let mut out = PixelMetricResult::with_capacity(metrics.len());
+    for m in metrics {
+        let v = match m {
+            PairwiseMetric::PearsonR => Some(pearson_r(reference, comparison)),
+            PairwiseMetric::SpearmanR => Some(spearman_r(reference, comparison)),
+            // ...
+        };
+        out.push(*m, v);
+    }
+    out
+}
+
+/// Iterate pixel chunks in parallel and compute metrics. Chunk size
+/// is chosen by the caller; this function does not materialise the
+/// full (T, N) tensor.
+pub fn stream_pixel_chunks(
+    jobs: &[PixelJob],
+    metrics: MetricSpec,
+) -> impl ParallelIterator<Item = PixelMetricResult> {
+    jobs.par_iter()
+        .map(|job| job.compute(metrics))
+        .with_min_len(64)
+}
+```
+
+Conventions:
+
+- `snake_case` for functions and variables, `PascalCase` for types,
+  `SCREAMING_SNAKE_CASE` for consts. Standard Rust.
+- Public API in `api.rs` re-exports only; concrete types live in
+  submodules.
+- Errors return `Result<T, CoreError>` from public functions. Use
+  `thiserror` to define `CoreError`; never `unwrap()` in library
+  code.
+- No `unsafe` blocks. If we need SIMD later, use `std::simd` or a
+  vetted crate (e.g. `wide`), not hand-rolled `unsafe`.
+- No `#[allow(...)]` without an inline comment explaining why.
+- Doc comments on every `pub` item in `api.rs`. Internal items may
+  have doc comments but it's not required.
+- Module-level `//!` doc comment on each `.rs` file with at least
+  one sentence explaining what the file owns.
+
+## Testing Strategy
+
+Three test levels, mapped to test locations:
+
+| Level | What it covers | Where it lives | Who runs it |
+|---|---|---|---|
+| Unit | One metric, one fixture pair | `tests/<scope>_smoke.rs` | `cargo test` |
+| Property | Invariants (e.g. `pearson_r(a,a) == 1.0`, output zarr has expected shape) | `tests/streaming_smoke.rs`, `tests/schema_smoke.rs` | `cargo test` |
+| Integration | End-to-end run on a multi-pixel fixture, compare to `neo_qa4raster` reference values | `crates/ref-tests/` (cross-crate) | CI |
+
+Coverage expectations for v1: every metric in `schema.rs` has at
+least one smoke test. Streaming has a bounded-memory property test
+(peak RSS stays below a documented threshold on a fixture that would
+have OOMed the in-memory Python path).
+
+Fixtures:
+
+- Tiny: 1 pixel × 100 timesteps. One per metric family. Lives in
+  `tests/fixtures/tiny/`.
+- Standard: 100 pixels × 1000 timesteps. Generated by
+  `tests/fixtures/build.py`. Used for streaming + integration tests.
+- Real: a small SMAP×reference slice (one tile, one year). NOT
+  committed. Downloaded or generated on demand for `ref-tests`.
+
+The `ref-tests` cross-crate harness (see `specs/SPEC-ref-tests.md`) is
+where numerical equivalence with `neo_qa4raster` is enforced. This
+module's own tests just need to prove the Rust code is internally
+consistent and matches the documented schema.
+
+## Boundaries
+
+### Always
+
+- Every `pub` item in `api.rs` has a doc comment and a smoke test.
+- Every metric implementation matches the schema entry in
+  `neo_qa4raster/io/schema.py` by name and shape.
+- Errors propagate as `CoreError`, never panic, never silently
+  swallow.
+- Output zarr is written atomically (temp dir + rename) so a
+  mid-write crash never leaves a half-written store.
+- Logs go through `tracing`, not `println!` / `eprintln!`.
+- Fixtures are generated by a script, not hand-edited.
+
+### Ask first
+
+- Adding a new dependency (especially anything with a transitive
+  `unsafe` story or large binary impact).
+- Changing the `pub` API in `api.rs` — every consumer
+  (`pyo3-bindings`, `ref-tests`) will need to update.
+- Adding a new metric or metric family — needs a matching schema
+  entry in `neo_qa4raster/io/schema.py` if it's truly a new metric,
+  or a documented "Rust-only metric not yet in pytesmo" tag if it
+  isn't.
+
+### Never
+
+- Use `unsafe` in library code.
+- Panic in library code paths (tests may panic).
+- Read raw HDF5 / NetCDF / ISMN files. That's `convert`'s job.
+- Import from Python or any FFI binding from inside this crate.
+  `pyo3-bindings` is the only place that crosses the language
+  boundary.
+- Hand-edit zarr fixtures. Regenerate them via
+  `tests/fixtures/build.py`.
+
+## Success Criteria
+
+The module is "done for v1" when:
+
+1. `cargo build --release` succeeds on Windows (MSVC) and Linux.
+2. `cargo test` passes with zero warnings under `clippy -D warnings`.
+3. Every metric in `PAIRWISE_METRICS`, `TCOL_METRICS`,
+   `STABILITY_METRICS` has at least one smoke test against a
+   committed fixture, passing within tolerance.
+4. The streaming runner holds peak RSS below `1.5 ×` the size of one
+   chunk on the standard fixture, verified by the
+   `streaming_smoke` property test.
+5. The output zarr store, opened by `analysis-reader` (or directly
+   via `zarr-rs` / `zarr-python`), contains arrays at the paths and
+   shapes documented in `neo_qa4raster/io/schema.py`.
+6. `ref-tests` passes the cross-crate equivalence checks against
+   `neo_qa4raster` on the standard fixture set.
+
+## Resolved Decisions
+
+The following were open questions at draft time and have been
+resolved by user confirmation:
+
+1. **Chunk-size policy: (c) sidecar hint.** `convert` writes a
+   sidecar metadata file at `<dataset.zarr>/.q4r/chunk_hint.json`
+   that declares the recommended pixel-chunk size for that
+   dataset. `rust-core` reads the hint and uses it as the streaming
+   chunk size. If the hint is absent, fall back to (b) — a fixed
+   default of `256` pixels per chunk. The hint file format and
+   fallback behavior are part of the contract between `convert`
+   and `rust-core`, and will be re-stated in `specs/SPEC-convert.md`.
+
+2. **Bootstrap default seed: (b) optional with fixed default.** The
+   `BootstrapConfig.seed` field is `Option<u64>`. When `None`, the
+   kernel uses a fixed default of `0xC0FFEE`. This makes `ref-tests`
+   reproducible without forcing every caller to think about seeds.
+   Users who want their own seed pass `Some(n)`. The default is
+   documented in the API contract as `pub const DEFAULT_BOOTSTRAP_SEED: u64 = 0xC0FFEE;`.
+
+3. **Time-axis handling: (C) alignment lives in a dedicated `align`
+   module.** (Revised v2 of the capability map.) `convert`
+   produces per-dataset zarr with each dataset's native time axis;
+   these zarr are self-contained, reusable across different
+   (reference, comparisons) configurations. `align` is a new
+   Python module that takes one reference zarr + one or more
+   comparison zarr and produces pair-aligned zarr with shape
+   `(T_reference, N_pixels)`. `rust-core` consumes the aligned
+   zarr and does **not** perform temporal matching. The contract
+   at the `rust-core` input boundary is: **"input zarr from
+   `align` is pair-aligned; `T` is the reference's time axis;
+   `rust-core` does not perform temporal matching."** The
+   `align` ↔ `rust-core` contract will be re-stated verbatim in
+   `specs/SPEC-align.md`.
+
+## Handoff
+
+Downstream specs that consume this module's contract:
+
+- `specs/SPEC-pyo3-bindings.md` — wraps `api::run`.
+- `specs/SPEC-analysis-reader.md` — consumes the output zarr schema.
+- `specs/SPEC-ref-tests.md` — pins metric equivalence.
+- `specs/SPEC-dist.md` — packages this crate into wheels.
+
+After this spec is approved, the next step is to author the specs
+for the modules that depend on this one's contract — `pyo3-bindings`
+next, since it directly consumes the `api.rs` surface, then
+`convert` (to nail down the sidecar hint format and the
+pre-aligned-time-axis contract), then `analysis-reader` and
+`ref-tests`, then `dist`. Task-level breakdown for each module
+follows its own spec approval.

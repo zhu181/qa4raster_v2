@@ -5,6 +5,11 @@ target/
 *.so
 *.dylib
 
+# Rust toolchain redirect dirs (sandbox-only; not committed)
+.rustup-home/
+.cargo-home/
+.rustup-tmp/
+
 # Python
 .venv/
 venv/

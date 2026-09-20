@@ -1,0 +1,431 @@
+# Spec: convert
+
+> Module id: `convert`
+> Build order position: 1 of 7
+> Parent capability map: `specs/SPEC.md` (v2)
+> Status: approved (open questions resolved: Q1=A datetime64[ns], Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes)
+
+## Objective
+
+Build a Python tool that reads raw soil-moisture datasets (SMAP HDF5,
+NSMC, ISMN, etc.) using the existing `neo_qa4raster` reader plugins
+and writes **per-dataset** zarr stores to disk. Each output zarr is a
+self-contained, reusable asset with its own native time axis — no
+reference- or pair-specific alignment happens here. The output zarr
+can then be mixed-and-matched across different (reference,
+comparison) configurations by the `align` module.
+
+`convert` is **not** part of the runtime library. It is a one-off
+data-preparation tool. The library never imports it.
+
+### Acceptance criteria
+
+- A single Python entry point (`python -m next_qa4raster_convert` or
+  equivalent) that takes a dataset config (which reader plugin to
+  use, which files to scan, what time range, what spatial bbox) and
+  produces a zarr group on disk.
+- Output zarr contains, at minimum:
+  - `time` — 1-D array of `datetime64[ns]` (see Resolved Decisions
+    OQ1 = `datetime64[ns]`)
+  - `lat`, `lon` — 1-D arrays of `float64`, length = number of grid
+    points in the bbox
+  - `gpi` — 1-D array of `int64`, length = number of grid points
+  - `<variable>` — 2-D array of shape `(T, N)` of `float64`,
+    NaN where observation is missing or filtered
+  - `<variable>_flag` (optional) — 2-D `uint8` of per-observation
+    quality flags, same shape as `<variable>`
+  - `.q4r/chunk_hint.json` — sidecar metadata (see § "Sidecar hint
+    format" below)
+  - `.q4r/source.json` — provenance metadata (see § "Provenance
+    metadata" below)
+- The same zarr can be opened by both `align` (Python, via
+  `zarr-python`) and `rust-core` (via `zarr-rs`). No format quirks
+  that one library can't read.
+- Re-running `convert` over the same input is idempotent: if the
+  zarr already exists and matches the source, it is left alone
+  (mtime check + hash of the source manifest). If the source has
+  changed, the zarr is rebuilt atomically (write to `<dst>.tmp`,
+  rename).
+
+### Out of scope (for this module)
+
+- Temporal matching / resampling. That belongs to `align`.
+- Reading multiple datasets in one run and producing a single
+  combined store. Each `convert` invocation handles one dataset.
+- Plotting, analysis, or any other downstream use.
+- Re-implementing reader plugins. `convert` reuses
+  `neo_qa4raster.readers` verbatim.
+
+## Tech Stack
+
+| Layer | Choice | Reason |
+|---|---|---|
+| Language | Python 3.11+ | Matches `neo_qa4raster`'s existing Python surface. |
+| Reader reuse | Import from `neo_qa4raster` (vendored or installed dep) | Don't re-implement format-specific quirks. |
+| zarr I/O | `zarr-python` v2 (matches `neo_qa4raster`'s output) | Compatibility with `rust-core` (which uses `zarr-rs`, also v2-compatible). |
+| Numeric | `numpy` + `pandas` | Already in the `neo_qa4raster` dependency tree. |
+| CLI | `argparse` | Same convention as `neo_qa4raster/cli.py`. |
+| Packaging | Standalone Python package `next_qa4raster_convert`, installable via `pip install -e .` from `tools/convert/` | Keeps it cleanly out of the runtime library. |
+| Config | JSON, same schema family as `neo_qa4raster`'s config but simpler (one dataset per file) | Easy to template, easy to diff. |
+
+Workspace location (preview; `SPEC-dist.md` will finalise the exact
+layout):
+
+```
+tools/convert/                  ← not under crates/, not under src/
+├── pyproject.toml
+├── src/
+│   └── next_qa4raster_convert/
+│       ├── __init__.py
+│       ├── __main__.py         # `python -m next_qa4raster_convert`
+│       ├── cli.py
+│       ├── config.py
+│       ├── writer.py           # writes zarr + sidecars
+│       └── chunk_hint.py       # computes the chunk_hint.json contents
+└── tests/
+    ├── smoke.py
+    ├── idempotency.py
+    └── sidecar_roundtrip.py
+```
+
+## Commands
+
+```bash
+# Install (editable, into the active venv)
+pip install -e tools/convert
+
+# Run
+python -m next_qa4raster_convert convert \
+    --config tools/convert/examples/smap_spl3smpe.json \
+    --output F:/DATA/zarr/smap_spl3smpe.zarr
+
+# Dry-run (parse config + report what would be written, no I/O)
+python -m next_qa4raster_convert convert --config ... --dry-run
+
+# Test
+pytest tools/convert/tests/
+
+# Lint
+ruff check tools/convert/
+ruff format --check tools/convert/
+```
+
+## JSON Config Schema
+
+The engineering surface is free, so the JSON shape is up to `convert`.
+Proposed schema (will be revised if you push back):
+
+```json
+{
+  "dataset": {
+    "short_name": "smap_spl3smpe",
+    "reader": "SMAPL3_V9Reader",
+    "storage_path": "F:/DATA/smap",
+    "variable": "soil_moisture",
+    "bbox": [33.0, 110.0, 38.0, 115.0]
+  },
+  "time_range": ["2017-01-01", "2021-12-31"],
+  "chunk_hint_pixels": 256,
+  "idempotency": "mtime",
+  "output": "F:/DATA/zarr/smap_spl3smpe.zarr"
+}
+```
+
+- `reader` is the name of a registered reader in
+  `neo_qa4raster.readers.registry`. `convert` resolves it at runtime.
+- `bbox` is `(south, west, north, east)`, matching
+  `SPEC-pyo3-bindings.md` OQ2 = B.
+- `time_range` is `[ISO date, ISO date]`.
+- `chunk_hint_pixels` is the recommended pixel-chunk size for
+  `rust-core`'s streaming runner. Optional; `convert` computes a
+  sensible default from the dataset's grid density if absent.
+- `idempotency` is `"mtime"` (default) or `"off"`. `"mtime"` skips
+  rebuild if source files are older than the output zarr's
+  timestamp.
+
+## On-Disk Layout of the Output Zarr
+
+A `convert` output is a zarr v2 group:
+
+```
+<output>.zarr/
+├── time                          # 1-D datetime64[ns]
+├── lat                           # 1-D float64
+├── lon                           # 1-D float64
+├── gpi                           # 1-D int64
+├── soil_moisture                 # 2-D float64, shape (T, N), NaN for missing
+├── soil_moisture_flag            # 2-D uint8,  same shape (optional)
+├── .zattrs                       # standard zarr group attrs
+├── .zgroup                       # standard zarr v2 marker
+└── .q4r/
+    ├── chunk_hint.json
+    └── source.json
+```
+
+Chunking:
+
+- `time` chunked along the time axis only, chunk size = full T (one
+  chunk). `rust-core` and `align` both read time axis once per
+  chunk; no benefit to splitting it.
+- `<variable>` chunked as `(min(T, 365), min(N, chunk_hint_pixels))`.
+  This is the data path; chunking here is what `rust-core` will
+  pick up via `zarr-rs`.
+- `lat`, `lon`, `gpi` chunked as one chunk of full length.
+
+### Sidecar hint format (`.q4r/chunk_hint.json`)
+
+This is the file `rust-core` reads at streaming time to choose its
+chunk size. Locked-in format:
+
+```json
+{
+  "version": 1,
+  "pixels_per_chunk": 256,
+  "rationale": "default; ~ 6.5 MB f64 chunks at 9 km SMAP grid",
+  "overrides": {
+    "t_col": 64,
+    "bootstrap": 32
+  }
+}
+```
+
+- `version` is an integer; bumped if the format ever changes.
+- `pixels_per_chunk` is the default `rust-core` uses. `rust-core`
+  reads this value and uses it unless overridden via env var
+  (`NEXT_Q4R_CHUNK_PIXELS`).
+- `overrides` lets `convert` declare smaller chunks for metric
+  families that are memory-hungry. `rust-core` reads these and
+  applies them when the requested metric scope matches.
+- `rationale` is human-readable, optional, ignored by `rust-core`.
+
+If the file is absent, `rust-core` falls back to its built-in
+default of 256 (see `SPEC-rust-core.md` § Resolved Decisions OQ1).
+
+### Provenance metadata (`.q4r/source.json`)
+
+Captured for reproducibility:
+
+```json
+{
+  "version": 1,
+  "short_name": "smap_spl3smpe",
+  "reader": "SMAPL3_V9Reader",
+  "source_path": "F:/DATA/smap",
+  "time_range": ["2017-01-01", "2021-12-31"],
+  "bbox": [33.0, 110.0, 38.0, 115.0],
+  "n_pixels": 1024,
+  "n_timesteps": 1826,
+  "converted_at": "2025-01-15T10:32:11Z",
+  "converter_version": "next_qa4raster_convert 0.1.0",
+  "source_file_hashes": {
+    "F:/DATA/smap/2017.06.15/SMAP_L3_SM_P_20170615.h5": "sha256:abcd..."
+  }
+}
+```
+
+`sha256:`-prefixed hashes per source file. `rust-core` and `align`
+do not read this file; it is for humans auditing results.
+
+## Code Style
+
+```python
+# tools/convert/src/next_qa4raster_convert/writer.py
+
+from pathlib import Path
+import numpy as np
+import zarr
+
+from .chunk_hint import compute_chunk_hint
+
+
+def write_dataset_zarr(
+    *,
+    output: Path,
+    time: np.ndarray,             # 1-D datetime64[ns]
+    lat: np.ndarray,              # 1-D float64
+    lon: np.ndarray,              # 1-D float64
+    gpi: np.ndarray,              # 1-D int64
+    values: dict[str, np.ndarray],# name -> (T, N) float64
+    flags: dict[str, np.ndarray] | None = None,
+    chunk_hint_pixels: int = 256,
+    provenance: dict | None = None,
+) -> Path:
+    """Atomically write a per-dataset zarr group at ``output``.
+
+    Writes to ``<output>.tmp`` and renames on success so a mid-write
+    crash never leaves a half-written zarr.
+    """
+    tmp = output.with_suffix(output.suffix + ".tmp")
+    tmp.mkdir(parents=True, exist_ok=False)
+
+    try:
+        root = zarr.open_group(tmp, mode="w")
+        n_t, n_p = next(iter(values.values())).shape
+
+        root.create_dataset("time", data=time, chunks=(min(time.shape[0], 365),))
+        root.create_dataset("lat", data=lat, chunks=(n_p,))
+        root.create_dataset("lon", data=lon, chunks=(n_p,))
+        root.create_dataset("gpi", data=gpi, chunks=(n_p,))
+
+        for name, arr in values.items():
+            root.create_dataset(
+                name,
+                data=arr,
+                chunks=(min(n_t, 365), min(n_p, chunk_hint_pixels)),
+            )
+        if flags:
+            for name, arr in flags.items():
+                root.create_dataset(
+                    name,
+                    data=arr,
+                    chunks=(min(n_t, 365), min(n_p, chunk_hint_pixels)),
+                )
+
+        _write_sidecars(root, chunk_hint_pixels, provenance)
+        _write_q4r_attrs(root, n_t, n_p)
+
+        tmp.rename(output)  # atomic on POSIX; best-effort on Windows
+    except Exception:
+        # Best-effort cleanup of the half-written tmp
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+    return output
+```
+
+Conventions:
+
+- `snake_case` for functions, `PascalCase` for classes,
+  `SCREAMING_SNAKE_CASE` for constants. Standard Python.
+- All public functions have a docstring and a type-annotated
+  signature.
+- No bare `except:` — catch specific exceptions and either recover
+  or re-raise with context.
+- Atomic write via tmp-dir + rename. The rename is atomic on POSIX
+  and best-effort on Windows (close enough; the alternative is
+  `os.replace` which is also atomic on Windows since Python 3.3).
+- Errors propagate as `ConvertError`. Module-level exception,
+  importable from the top-level package.
+
+## Testing Strategy
+
+| Level | What it covers | Where it lives | Who runs it |
+|---|---|---|---|
+| Unit | One writer / sidecar / config function per test | `tools/convert/tests/test_<file>.py` | `pytest` |
+| Smoke | Convert a tiny synthetic dataset (a `synthetic` reader in `neo_qa4raster`), verify output zarr shape and contents | `tools/convert/tests/smoke.py` | `pytest` |
+| Idempotency | Run convert twice with no source change; second run is a no-op (no rewrite) | `tools/convert/tests/idempotency.py` | `pytest` |
+| Sidecar round-trip | Open the produced `.q4r/chunk_hint.json` and verify shape matches the documented schema | `tools/convert/tests/sidecar_roundtrip.py` | `pytest` |
+| Cross-tool | Open the produced zarr with `zarr-rs` via a tiny Rust test (lives in `rust-core`'s test suite, not here) — verifies format compatibility | `crates/rust-core/tests/cross_format_smoke.rs` | `cargo test` |
+
+Fixtures:
+
+- Tiny synthetic reader fixture (a few hundred pixels, a few
+  hundred timesteps). Committed.
+- No real SMAP/HDF5 data in this module's tests. Real-data
+  integration belongs in `ref-tests`.
+
+## Boundaries
+
+### Always
+
+- Output zarr is written atomically (tmp + rename).
+- Each `convert` invocation handles one dataset.
+- Output zarr contains the documented arrays (`time`, `lat`, `lon`,
+  `gpi`, `<variable>`, optional `<variable>_flag`) and the two
+  `.q4r/` sidecar files.
+- Idempotent re-runs by default (`idempotency: mtime`).
+- Sidecar formats match `SPEC-rust-core.md` § Resolved Decisions
+  OQ1 / `SPEC-align.md` § "Aligned zarr shape".
+- Reuse `neo_qa4raster` readers; do not implement a parallel reader
+  set.
+
+### Ask first
+
+- Adding a new dependency (especially anything heavy like a new
+  zarr backend or a new format reader).
+- Bumping the sidecar hint format version (`chunk_hint.json`
+  `version` field). Every existing zarr must be readable or
+  migrated.
+- Adding a new output array (e.g. `quality_bitmask` if we decide
+  `flag` isn't enough).
+- Reading multiple datasets in one `convert` invocation.
+
+### Never
+
+- Re-implement reader plugins. Use `neo_qa4raster`'s.
+- Perform temporal matching across datasets. That's `align`'s job.
+- Touch zarr that `align` or `rust-core` writes. `convert` writes
+  the **input** zarr; `align` writes the **intermediate** zarr;
+  `rust-core` writes the **output** zarr. Three different stores
+  with three different consumers.
+- Hold the GIL during long zarr writes in a way that other Python
+  threads can't progress. (Not a Rust layer, but the principle
+  applies: I/O-heavy Python code should yield.)
+
+## Success Criteria
+
+The module is "done for v1" when:
+
+1. `python -m next_qa4raster_convert convert --config ...` succeeds
+   on a real SMAP HDF5 slice from `F:/DATA/smap`.
+2. The output zarr opens cleanly in `zarr-python` (verified by a
+   `pytest` that does so) and in `zarr-rs` (verified by the
+   `cross_format_smoke` Rust test).
+3. The output zarr can be consumed by `align` and produces a
+   pair-aligned zarr that `rust-core` opens without error.
+4. Re-running `convert` over the same input is a no-op (verified
+   by `idempotency` test).
+5. The `.q4r/chunk_hint.json` matches the documented schema
+   (verified by `sidecar_roundtrip` test).
+6. `ref-tests` end-to-end can use a `convert`-produced zarr as its
+   input and produce metric values that match `neo_qa4raster`'s
+   PyTorch path on the same data slice.
+
+## Resolved Decisions
+
+Decisions resolved by user confirmation during draft review:
+
+1. **Time representation: `datetime64[ns]`.** Matches
+   `neo_qa4raster`'s `pd.DatetimeIndex` convention. Both
+   `zarr-python` and `zarr-rs` read it natively. Easier to
+   debug from Python (notebook inspection). The
+   `write_dataset_zarr` signature and the time-axis chunking
+   rules in § "On-Disk Layout" assume this representation.
+
+2. **Bbox in `.q4r/source.json`: conversion-time bbox.** The
+   sidecar records the bbox the user actually used when running
+   `convert`, not the full spatial extent of the dataset. This
+   is what "what was I looking at?" needs for debugging. The
+   `bbox` field of `source.json` is mandatory and matches the
+   format of the JSON config: `[south, west, north, east]`.
+
+3. **`source_file_hashes` scope: cached mtime-gated hashes.**
+   Hashes are computed lazily: on first convert, every source
+   file is hashed and the result is cached in a side-cache
+   (`.q4r/.hash_cache.json`, not committed). Subsequent runs
+   only re-hash files whose mtime has changed. The
+   `source_file_hashes` field in `source.json` is always
+   populated when the conversion completes; the cost is paid
+   once per source file, not once per run.
+
+## Open Questions
+
+None at this revision. Future forks (different time
+representations, full-dataset bbox, eager hashing) are v2+
+considerations and should be proposed as new decisions, not
+silently changed in place.
+
+## Handoff
+
+Downstream specs that consume this module's contract:
+
+- `specs/SPEC-align.md` — consumes the per-dataset zarr shape and
+  the sidecar hint.
+- `specs/SPEC-analysis-reader.md` — may also read convert outputs
+  directly for ad-hoc inspection.
+- `specs/SPEC-ref-tests.md` — uses convert-produced zarr as the
+  starting point of the equivalence check.
+
+If the input zarr shape or the sidecar hint format changes, every
+downstream spec must be re-reviewed.

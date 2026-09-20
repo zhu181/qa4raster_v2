@@ -1,0 +1,845 @@
+# Tasks: next_qa4raster
+
+> Source: `tasks/plan.md`. Task ordering is dependency-driven. A task is
+> ready when its dependencies are done — phases are checkpoints, not
+> gatekeeping.
+>
+> Every task references the spec section it implements. Per AGENTS.md
+> "Always", commit messages must include the spec reference.
+
+## Phase 1 — Workspace foundation
+
+### Task 1: Pin toolchains
+
+**Description:** Pin Rust and Python versions so contributors and CI
+agree on the toolchain. Creates `rust-toolchain.toml`, `.python-version`,
+`.gitignore` entries, and an empty `Cargo.lock` + `uv.lock` from a
+fresh sync.
+
+**Acceptance criteria:**
+
+- [ ] `rust-toolchain.toml` pins `channel = "1.74"` and the
+      `rustfmt` + `clippy` components.
+- [ ] `.python-version` pins `3.11`.
+- [ ] `Cargo.lock` and `uv.lock` exist and are committed.
+- [ ] `.gitignore` excludes `target/`, `.venv/`, `dist/`,
+      `*.egg-info/`, `__pycache__/`, `*.zarr/`, and IDE files.
+
+**Verification:**
+
+- [ ] `rustup show` reports the pinned toolchain active.
+- [ ] `python --version` matches `.python-version`.
+- [ ] `uv sync --extra dev` succeeds from a clean checkout.
+
+**Dependencies:** None
+
+**Files likely touched:**
+
+- `rust-toolchain.toml`
+- `.python-version`
+- `.gitignore`
+- `Cargo.lock`
+- `uv.lock`
+
+**Estimated scope:** XS (config files only)
+
+---
+
+### Task 2: Scaffold Cargo workspace
+
+**Description:** Create the root `Cargo.toml` declaring the workspace
+and three empty member crates (`rust-core`, `pyo3-bindings`,
+`ref-tests`). Each crate gets a minimal `Cargo.toml` and `src/lib.rs`
+so `cargo build --workspace` succeeds.
+
+**Acceptance criteria:**
+
+- [ ] Root `Cargo.toml` declares `[workspace]` with `members = ["crates/rust-core", "crates/pyo3-bindings", "crates/ref-tests"]` and `resolver = "2"`.
+- [ ] Each member crate has a `Cargo.toml` with `[package].edition = "2021"` and an empty `src/lib.rs`.
+- [ ] `cargo build --workspace` succeeds with zero warnings.
+
+**Verification:**
+
+- [ ] `cargo build --workspace` exits 0 with zero warnings.
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings` exits 0.
+- [ ] `cargo fmt --all --check` exits 0.
+
+**Dependencies:** Task 1
+
+**Files likely touched:**
+
+- `Cargo.toml`
+- `crates/rust-core/Cargo.toml`
+- `crates/rust-core/src/lib.rs`
+- `crates/pyo3-bindings/Cargo.toml`
+- `crates/pyo3-bindings/src/lib.rs`
+- `crates/ref-tests/Cargo.toml`
+- `crates/ref-tests/src/lib.rs`
+
+**Estimated scope:** S (skeleton only)
+
+---
+
+### Task 3: Scaffold Python packages
+
+**Description:** Create the two Python `pyproject.toml` files:
+`next_qa4raster` (the library, under repo root) and
+`next_qa4raster_convert` (the converter, under `tools/convert/`).
+Add minimal `__init__.py` for each. Wire `uv sync` to discover both.
+
+**Acceptance criteria:**
+
+- [ ] Root `pyproject.toml` declares the `next_qa4raster` package,
+      a `[tool.uv.sources]` entry pointing at `crates/pyo3-bindings`
+      for maturin, and a dev extra that pulls pytest/ruff/hypothesis.
+- [ ] `tools/convert/pyproject.toml` declares the
+      `next_qa4raster_convert` package, depending on `neo_qa4raster`
+      and `zarr-python`.
+- [ ] `uv sync` succeeds from a clean checkout, creating `.venv/`.
+- [ ] `pip install -e tools/convert` succeeds into the active venv.
+
+**Verification:**
+
+- [ ] `uv sync --extra dev` exits 0.
+- [ ] `python -c "import next_qa4raster"` succeeds (empty package is fine).
+- [ ] `python -c "import next_qa4raster_convert"` succeeds.
+
+**Dependencies:** Task 1
+
+**Files likely touched:**
+
+- `pyproject.toml`
+- `uv.lock` (updated)
+- `src/next_qa4raster/__init__.py`
+- `tools/convert/pyproject.toml`
+- `tools/convert/src/next_qa4raster_convert/__init__.py`
+
+**Estimated scope:** S
+
+---
+
+### Task 4: Skeleton CI lint job
+
+**Description:** Add a minimal `.github/workflows/ci.yml` that runs
+the foundation checks on Windows + Linux so we can verify toolchain
+pinning works in CI before any real code lands. No `ref-tests`
+yet — just `cargo build --workspace`, `uv sync`, `cargo clippy -D warnings`,
+`cargo fmt --check`, `ruff check .`.
+
+**Acceptance criteria:**
+
+- [ ] Workflow file at `.github/workflows/ci.yml` triggers on push to `main` and PR to `main`.
+- [ ] Matrix: `[windows-latest, ubuntu-latest]`.
+- [ ] Jobs: `setup`, `rust-build`, `lint-rust`, `lint-python`.
+- [ ] All four jobs must pass on at least one platform for the
+      PR to be mergeable.
+
+**Verification:**
+
+- [ ] Push to a branch opens a PR with the workflow running.
+- [ ] All four jobs pass on `ubuntu-latest` and `windows-latest`.
+
+**Dependencies:** Tasks 1–3
+
+**Files likely touched:**
+
+- `.github/workflows/ci.yml`
+
+**Estimated scope:** S
+
+---
+
+### Checkpoint: Foundation
+
+- [ ] `cargo build --workspace` succeeds with zero warnings.
+- [ ] `uv sync` succeeds; empty `next_qa4raster` package importable.
+- [ ] Toolchain pinned (`rust-toolchain.toml`, `.python-version`,
+      both lockfiles committed).
+- [ ] CI lint job green on Windows and Linux.
+- [ ] **Human review before Phase 2.**
+
+---
+
+## Phase 2 — rust-core + convert in parallel
+
+### Task 5: rust-core scaffold + API surface
+
+**Description:** Build out the `rust-core` crate skeleton per
+`SPEC-rust-core.md` § Project Structure. Empty submodules for
+`dataset/`, `metrics/`, `stream/`, `output/`. Define the `pub` API
+in `src/api.rs` exactly as specified (ValidationConfig, DatasetRef,
+MetricSpec, BootstrapConfig, RunSummary, DEFAULT_BOOTSTRAP_SEED, `run()`).
+Add Cargo dependencies: `ndarray`, `rayon`, `zarrs`, `thiserror`,
+`tracing`, `tracing-subscriber`.
+
+**Acceptance criteria:**
+
+- [ ] Crate compiles on Windows (MSVC) and Linux (glibc).
+- [ ] `api.rs` declares the full public surface from
+      `SPEC-rust-core.md` § Public Rust API.
+- [ ] `Cargo.toml` declares every dependency from the tech stack.
+- [ ] Submodules exist as empty `mod.rs` files with `//!` docs.
+
+**Verification:**
+
+- [ ] `cargo build --release -p rust-core` exits 0 on both platforms.
+- [ ] `cargo test -p rust-core` exits 0 (no tests yet, but the harness works).
+
+**Dependencies:** Task 2
+
+**Files likely touched:**
+
+- `crates/rust-core/Cargo.toml`
+- `crates/rust-core/src/lib.rs`
+- `crates/rust-core/src/api.rs`
+- `crates/rust-core/src/dataset/mod.rs`
+- `crates/rust-core/src/metrics/mod.rs`
+- `crates/rust-core/src/stream/mod.rs`
+- `crates/rust-core/src/output/mod.rs`
+
+**Estimated scope:** M
+
+---
+
+### Task 6: rust-core schema mirror
+
+**Description:** Mirror the metric schema from
+`neo_qa4raster/src/neo_qa4raster/io/schema.py` into
+`crates/rust-core/src/dataset/schema.rs`. The `PAIRWISE_METRICS`,
+`TCOL_METRICS`, `STABILITY_METRICS` dicts become typed Rust enums
+and structs. Add a test that asserts the schema names exactly match
+the Python source (read the Python file at test time and diff).
+
+**Acceptance criteria:**
+
+- [ ] `schema.rs` declares `PairwiseMetric`, `TcolMetric`,
+      `StabilityMetric` enums with every entry from the Python schema.
+- [ ] `metric_name()` returns the exact Python key strings.
+- [ ] A `#[test]` reads `neo_qa4raster/src/neo_qa4raster/io/schema.py`
+      and asserts every Rust enum value's `metric_name()` exists in
+      the Python source.
+
+**Verification:**
+
+- [ ] `cargo test -p rust-core schema` passes.
+- [ ] `git diff` between `schema.rs` and the Python source shows zero
+      string-level differences in metric names.
+
+**Dependencies:** Task 5
+
+**Files likely touched:**
+
+- `crates/rust-core/src/dataset/schema.rs`
+- `crates/rust-core/src/metrics/pairwise.rs` (stub enum re-export)
+- `crates/rust-core/src/metrics/tcol.rs` (stub enum re-export)
+- `crates/rust-core/src/metrics/stability.rs` (stub enum re-export)
+
+**Estimated scope:** M
+
+---
+
+### Task 7: rust-core metric implementations + fixture builder
+
+**Description:** Implement every metric in `PAIRWISE_METRICS`,
+`TCOL_METRICS`, `STABILITY_METRICS` per the `neo_qa4raster` semantics.
+Build `tests/fixtures/build.py` (a Python script that uses `zarr-python`
+to write a tiny zarr fixture) and commit the resulting fixtures.
+Add one smoke test per metric against the committed fixtures.
+
+**Acceptance criteria:**
+
+- [ ] `metrics/pairwise.rs`, `metrics/tcol.rs`, `metrics/stability.rs`
+      implement every documented metric.
+- [ ] `metrics/bootstrap.rs` implements percentile / basic / BCa CIs.
+- [ ] `tests/fixtures/build.py` writes tiny + standard fixtures.
+- [ ] `tests/<scope>_smoke.rs` files have one passing smoke test per metric.
+- [ ] `tests/streaming_smoke.rs` has a bounded-memory property test
+      (peak RSS ≤ 1.5× chunk size on the standard fixture).
+
+**Verification:**
+
+- [ ] `cargo test -p rust-core` passes with zero warnings under `clippy -D warnings`.
+- [ ] Each metric produces a finite value on a hand-crafted sanity fixture (e.g. pearson_r of identical arrays == 1.0).
+- [ ] Peak RSS measured via `/proc/self/status` (Linux) or
+      `GetProcessMemoryInfo` (Windows) stays below threshold.
+
+**Dependencies:** Tasks 5, 6
+
+**Files likely touched:**
+
+- `crates/rust-core/src/metrics/pairwise.rs`
+- `crates/rust-core/src/metrics/tcol.rs`
+- `crates/rust-core/src/metrics/stability.rs`
+- `crates/rust-core/src/metrics/bootstrap.rs`
+- `crates/rust-core/src/stream/plan.rs`
+- `crates/rust-core/src/stream/mod.rs`
+- `crates/rust-core/src/output/writer.rs`
+- `crates/rust-core/src/output/mod.rs`
+- `crates/rust-core/tests/fixtures/build.py`
+- `crates/rust-core/tests/fixtures/{tiny,standard}/...`
+- `crates/rust-core/tests/{pairwise,tcol,stability,bootstrap,streaming,schema}_smoke.rs`
+
+**Estimated scope:** L (the largest task in the project — TDD per metric)
+
+---
+
+### Task 8: convert scaffold + reader adapter
+
+**Description:** Scaffold `tools/convert/` per `SPEC-convert.md` §
+Project Structure. Stub the CLI, config, writer, and chunk_hint modules.
+Implement the `neo_qa4raster` reader-adapter layer that resolves a
+reader name + storage path into an iterator of
+`(time, lat, lon, gpi, values, flags)` chunks.
+
+**Acceptance criteria:**
+
+- [ ] `tools/convert/src/next_qa4raster_convert/cli.py` exposes
+      `python -m next_qa4raster_convert convert --config ... --output ...`.
+- [ ] `config.py` validates the JSON config schema from
+      `SPEC-convert.md` § JSON Config Schema.
+- [ ] A small reader adapter resolves
+      `neo_qa4raster.readers.registry[name]` and returns a generator.
+- [ ] `writer.py` exports `write_dataset_zarr` with the documented
+      signature.
+- [ ] `chunk_hint.py` computes a default chunk hint from the
+      dataset's grid density.
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster_convert convert --config examples/synthetic.json --dry-run` succeeds.
+- [ ] `pytest tools/convert/tests/test_config.py` passes.
+- [ ] `pytest tools/convert/tests/smoke.py` runs (single smoke test, no full data yet).
+
+**Dependencies:** Tasks 1, 3
+
+**Files likely touched:**
+
+- `tools/convert/src/next_qa4raster_convert/cli.py`
+- `tools/convert/src/next_qa4raster_convert/__main__.py`
+- `tools/convert/src/next_qa4raster_convert/config.py`
+- `tools/convert/src/next_qa4raster_convert/writer.py`
+- `tools/convert/src/next_qa4raster_convert/chunk_hint.py`
+- `tools/convert/src/next_qa4raster_convert/reader_adapter.py`
+- `tools/convert/examples/synthetic.json`
+- `tools/convert/tests/test_config.py`
+- `tools/convert/tests/smoke.py`
+
+**Estimated scope:** M
+
+---
+
+### Task 9: convert end-to-end + cross-format smoke
+
+**Description:** Wire convert end-to-end with a synthetic reader.
+Implement atomic write (tmp + rename), sidecar generation
+(`chunk_hint.json`, `source.json` with mtime-gated hashes), and
+idempotency. Add the `cross_format_smoke` Rust test in `rust-core`
+that opens a `convert`-produced zarr via `zarr-rs` and verifies
+shape + dtype.
+
+**Acceptance criteria:**
+
+- [ ] `writer.write_dataset_zarr` writes all required arrays + the
+      two `.q4r/` sidecars.
+- [ ] Idempotency: second run on unchanged source is a no-op
+      (no file rewrites).
+- [ ] `tests/idempotency.py` and `tests/sidecar_roundtrip.py` pass.
+- [ ] `tests/smoke.py` runs against the `synthetic` reader fixture.
+- [ ] `crates/rust-core/tests/cross_format_smoke.rs` opens the produced
+      zarr via `zarr-rs` and asserts shape + dtype.
+
+**Verification:**
+
+- [ ] `pytest tools/convert/tests/` passes.
+- [ ] `cargo test -p rust-core --test cross_format_smoke` passes.
+- [ ] `pip install -e tools/convert && python -m next_qa4raster_convert convert --config examples/synthetic.json --output /tmp/syn.zarr` succeeds.
+- [ ] Re-running the same command is a no-op (no new file timestamps).
+
+**Dependencies:** Task 8
+
+**Files likely touched:**
+
+- `tools/convert/src/next_qa4raster_convert/writer.py`
+- `tools/convert/src/next_qa4raster_convert/chunk_hint.py`
+- `tools/convert/src/next_qa4raster_convert/hash_cache.py`
+- `tools/convert/tests/idempotency.py`
+- `tools/convert/tests/sidecar_roundtrip.py`
+- `crates/rust-core/tests/cross_format_smoke.rs`
+
+**Estimated scope:** M
+
+---
+
+### Checkpoint: Core science surface
+
+- [ ] `rust-core`: every metric in `PAIRWISE_METRICS`, `TCOL_METRICS`,
+      `STABILITY_METRICS` has at least one smoke test passing within
+      tolerance.
+- [ ] `rust-core`: streaming runner holds peak RSS below 1.5× chunk size
+      on the standard fixture.
+- [ ] `convert`: produces a valid zarr from `neo_qa4raster`'s synthetic
+      reader; opens cleanly in `zarr-python` and `zarr-rs`.
+- [ ] **Human review before Phase 3.**
+
+---
+
+## Phase 3 — Python binding + align
+
+### Task 10: pyo3-bindings scaffold
+
+**Description:** Scaffold `crates/pyo3-bindings/` per
+`SPEC-pyo3-bindings.md` § Project Structure. Add the maturin
+`pyproject.toml` declaring `abi3-py311`. Define empty `#[pyclass]`,
+`#[pyenum]`, `#[pyfunction]` shells for every element of the public
+Python surface. Wire `maturin develop` into the build.
+
+**Acceptance criteria:**
+
+- [ ] `pyo3-bindings/pyproject.toml` declares the maturin build and
+      `requires-python = ">=3.11"` with `abi3-py311`.
+- [ ] `src/lib.rs` declares `#[pymodule] _native` exporting every
+      element from `SPEC-pyo3-bindings.md` § Public Python Surface.
+- [ ] `maturin develop -p pyo3-bindings --release` succeeds.
+- [ ] `python -c "import next_qa4raster._native"` succeeds.
+
+**Verification:**
+
+- [ ] `maturin develop -p pyo3-bindings --release` exits 0.
+- [ ] `python -c "from next_qa4raster._native import ValidationConfig, run, RunSummary"` succeeds.
+- [ ] `cargo clippy -p pyo3-bindings --all-targets -- -D warnings` exits 0.
+
+**Dependencies:** Tasks 5, 7
+
+**Files likely touched:**
+
+- `crates/pyo3-bindings/Cargo.toml`
+- `crates/pyo3-bindings/pyproject.toml`
+- `crates/pyo3-bindings/src/lib.rs`
+- `crates/pyo3-bindings/src/config.rs`
+- `crates/pyo3-bindings/src/summary.rs`
+- `crates/pyo3-bindings/src/log_bridge.rs`
+- `crates/pyo3-bindings/src/error.rs`
+
+**Estimated scope:** M
+
+---
+
+### Task 11: pyo3-bindings config adapter + GIL release + error mapping
+
+**Description:** Implement `build_rust_config` from `SPEC-pyo3-bindings.md`
+§ Code Style. Implement `parse_metric_spec`, `parse_dataset_ref`,
+`parse_bootstrap`, ISO-date validation, and `bbox` parsing. Wire
+`run()` with `Python::allow_threads`. Implement the
+`tracing → Python logging` bridge. Implement the `CoreError → PyErr`
+mapping table exhaustively.
+
+**Acceptance criteria:**
+
+- [ ] `ValidationConfig`, `DatasetRef`, `BootstrapConfig`,
+      `MetricScope`, `PairwiseMetric`, `BootstrapMethod`, `RunSummary`
+      are all reachable from Python with correct types.
+- [ ] `time_range` ISO parsing raises `ValueError` before crossing
+      the FFI boundary (OQ1 = A).
+- [ ] `bbox` is parsed as `(south, west, north, east)` (OQ2 = B).
+- [ ] `bootstrap.seed: int | None` raises `OverflowError` for out-of-range `u64` (OQ3 = A).
+- [ ] The `tracing` bridge writes to the `next_qa4raster._native` logger.
+- [ ] Every `CoreError` variant maps to the documented Python exception.
+
+**Verification:**
+
+- [ ] `cargo test -p pyo3-bindings` passes.
+- [ ] `pytest crates/pyo3-bindings/tests/python_smoke.py` passes
+      (one test per public surface element).
+- [ ] `pytest crates/pyo3-bindings/tests/concurrency_smoke.py` passes
+      (GIL released during `run`).
+- [ ] `pytest crates/pyo3-bindings/tests/error_mapping.py` passes.
+
+**Dependencies:** Task 10
+
+**Files likely touched:**
+
+- `crates/pyo3-bindings/src/config.rs`
+- `crates/pyo3-bindings/src/lib.rs` (wire `run`)
+- `crates/pyo3-bindings/src/log_bridge.rs`
+- `crates/pyo3-bindings/src/error.rs`
+- `crates/pyo3-bindings/tests/python_smoke.py`
+- `crates/pyo3-bindings/tests/concurrency_smoke.py`
+- `crates/pyo3-bindings/tests/error_mapping.py`
+
+**Estimated scope:** M
+
+---
+
+### Task 12: align scaffold + matching algorithm
+
+**Description:** Scaffold `src/next_qa4raster/align/` per
+`SPEC-align.md` § Tech Stack. Copy `nearest_indices` verbatim from
+`neo_qa4raster.adjustments.temporal_match._nearest_indices` into
+`align/_nearest_indices.py`. Implement `AlignedPair` dataclass and
+`align_one_pair` (the per-pair core function).
+
+**Acceptance criteria:**
+
+- [ ] `_nearest_indices.py` is byte-equivalent to the
+      `neo_qa4raster.adjustments.temporal_match._nearest_indices`
+      algorithm (comment header notes the source).
+- [ ] `AlignedPair` is a frozen dataclass with the documented fields.
+- [ ] `align_one_pair` checks grid compatibility, raises `ValueError`
+      on mismatch, and returns the dict for `.q4r/alignment.json`.
+- [ ] Unit tests cover: empty other, all out-of-window, exact match,
+      ties, negative drift, positive drift.
+
+**Verification:**
+
+- [ ] `pytest tests/align/test_nearest_indices.py` passes.
+- [ ] `pytest tests/align/test_properties.py` passes (hypothesis:
+      output length always equals reference length).
+- [ ] The new `nearest_indices` produces identical output to the
+      `neo_qa4raster` original on every parametrized case.
+
+**Dependencies:** Task 3
+
+**Files likely touched:**
+
+- `src/next_qa4raster/align/__init__.py`
+- `src/next_qa4raster/align/_nearest_indices.py`
+- `src/next_qa4raster/align/core.py`
+- `tests/align/test_nearest_indices.py`
+- `tests/align/test_properties.py`
+- `tests/align/build_fixtures.py`
+
+**Estimated scope:** M
+
+---
+
+### Task 13: align `reference_driven` + writer + integration
+
+**Description:** Implement the public `reference_driven` function
+per `SPEC-align.md` § Public Python Surface, plus the pair-aligned
+zarr writer that writes the documented arrays and `.q4r/` sidecars
+(including the `inherits-from/` provenance tree).
+
+**Acceptance criteria:**
+
+- [ ] `reference_driven(pairs, overwrite=False)` produces a
+      pair-aligned zarr per pair, atomic (tmp + rename).
+- [ ] Each output contains `time`, `lat`, `lon`, `gpi`, `reference`,
+      `comparison`, optional `comparison_flag`, `.q4r/alignment.json`,
+      `.q4r/inherits-from/{reference,comparison}.txt`.
+- [ ] `n_matched_rows + n_unmatched_rows == T_reference` (invariant).
+- [ ] Skip-if-exists unless `overwrite=True`.
+- [ ] Partial-success: on failure mid-list, returns the written
+      outputs and raises with `partial_outputs` attached.
+
+**Verification:**
+
+- [ ] `pytest tests/align/test_integration.py` passes.
+- [ ] `pytest tests/align/test_partial_success.py` passes.
+- [ ] `cargo test -p rust-core --test cross_format_smoke` still passes
+      (the aligned zarr also opens in `zarr-rs`).
+
+**Dependencies:** Task 12
+
+**Files likely touched:**
+
+- `src/next_qa4raster/align/__init__.py`
+- `src/next_qa4raster/align/writer.py`
+- `tests/align/test_integration.py`
+- `tests/align/test_partial_success.py`
+- `tests/align/fixtures/tiny_synthetic.zarr/`
+
+**Estimated scope:** M
+
+---
+
+### Checkpoint: Python integration
+
+- [ ] `maturin develop` produces a working `next_qa4raster._native`.
+- [ ] All `next_qa4raster._native` public surface elements have
+      Python tests.
+- [ ] GIL-release concurrency test passes.
+- [ ] `align.reference_driven` produces pair-aligned zarr from two
+      `convert`-produced inputs.
+- [ ] **Human review before Phase 4.**
+
+---
+
+## Phase 4 — ref-tests + analysis-reader
+
+### Task 14: ref-tests scaffold + fixtures + tolerance
+
+**Description:** Scaffold `crates/ref-tests/` per
+`SPEC-ref-tests.md` § Workspace location. Add the per-metric
+tolerance constants in `src/tolerance.rs`. Commit the small
+fixtures (`tiny_synthetic.zarr`, `smap_one_year.zarr`,
+`ismn_one_year.zarr`) — generate them from the existing SMAP×ISMN
+slice using `convert` + `align`. Add `scripts/build_references.py`
+that runs `neo_qa4raster` against each fixture and writes the
+expected numpy arrays.
+
+**Acceptance criteria:**
+
+- [ ] `crates/ref-tests/Cargo.toml` declares deps on `rust-core`,
+      `zarrs`, and `ndarray`.
+- [ ] `crates/ref-tests/src/tolerance.rs` declares `DEFAULT_ABS_TOL`,
+      `DEFAULT_REL_TOL`, `TIGHT_ABS_TOL`, `TIGHT_REL_TOL`, and the
+      `tolerance_for(metric)` table.
+- [ ] `fixtures/tiny_synthetic.zarr/` is committed.
+- [ ] `scripts/build_references.py` runs end-to-end against the
+      committed fixtures and writes `fixtures/expected/*.npy`.
+
+**Verification:**
+
+- [ ] `cargo build -p ref-tests` exits 0.
+- [ ] `python scripts/build_references.py` writes the expected files.
+
+**Dependencies:** Tasks 7, 13
+
+**Files likely touched:**
+
+- `crates/ref-tests/Cargo.toml`
+- `crates/ref-tests/src/tolerance.rs`
+- `crates/ref-tests/src/lib.rs`
+- `crates/ref-tests/fixtures/tiny_synthetic.zarr/`
+- `crates/ref-tests/fixtures/smap_one_year.zarr/`
+- `crates/ref-tests/fixtures/ismn_one_year.zarr/`
+- `crates/ref-tests/fixtures/expected/*.npy`
+- `scripts/build_references.py`
+
+**Estimated scope:** M
+
+---
+
+### Task 15: ref-tests metric + matching + schema equivalence
+
+**Description:** Implement the four test categories from
+`SPEC-ref-tests.md` § Test Categories: metric equivalence (Rust),
+matching equivalence (Python), schema compatibility (Rust +
+Python), end-to-end pipeline (Python).
+
+**Acceptance criteria:**
+
+- [ ] `tests/metric_equivalence.rs` has one test per schema entry
+      in `PAIRWISE_METRICS`, `TCOL_METRICS`, `STABILITY_METRICS`.
+- [ ] `python/test_matching_equivalence.py` parametrizes the
+      `nearest_indices` battery and asserts equality with the
+      `neo_qa4raster` reference.
+- [ ] `tests/schema_compatibility.rs` + Python counterpart verify
+      every output zarr opens in both `zarr-python` and `zarr-rs`.
+- [ ] `python/test_pipeline_e2e.py` runs the full pipeline on the
+      committed `smap_one_year.zarr` + `ismn_one_year.zarr` and
+      asserts metric values match the committed reference within
+      tolerance.
+
+**Verification:**
+
+- [ ] `cargo test -p ref-tests` passes on Windows and Linux.
+- [ ] `pytest crates/ref-tests/python/` passes on both platforms.
+- [ ] The end-to-end test completes in under 5 minutes on a developer laptop.
+
+**Dependencies:** Task 14
+
+**Files likely touched:**
+
+- `crates/ref-tests/tests/metric_equivalence.rs`
+- `crates/ref-tests/tests/schema_compatibility.rs`
+- `crates/ref-tests/tests/end_to_end.rs`
+- `crates/ref-tests/python/conftest.py`
+- `crates/ref-tests/python/test_matching_equivalence.py`
+- `crates/ref-tests/python/test_pipeline_e2e.py`
+- `crates/ref-tests/python/test_schema_compat.py`
+
+**Estimated scope:** L
+
+---
+
+### Task 16: analysis-reader config + deprecation adapter
+
+**Description:** Scaffold `src/next_qa4raster/config/` and
+`src/next_qa4raster/pipeline/` per `SPEC-analysis-reader.md` §
+Workspace location. Implement the pydantic v2 config schema with
+the new canonical fields. Implement the legacy-`neo_qa4raster`
+deprecation adapter (every legacy field emits one
+`DeprecationWarning` per session with `stacklevel=2`).
+
+**Acceptance criteria:**
+
+- [ ] `config/schema.py` declares pydantic models for the new schema
+      with per-field validators.
+- [ ] `config/load.py` parses both JSON paths and dicts, and emits
+      one `DeprecationWarning` per legacy field encountered.
+- [ ] `config/deprecations.py` holds the legacy → new mapping table
+      with stacklevel-2 warnings.
+- [ ] `tests/analysis_reader/test_config.py` passes:
+      one test per field type, one per legacy field.
+
+**Verification:**
+
+- [ ] `pytest tests/analysis_reader/test_config.py` passes.
+- [ ] A legacy-shape config loads without exception and emits exactly
+      one warning per legacy field across the session.
+
+**Dependencies:** Task 11
+
+**Files likely touched:**
+
+- `src/next_qa4raster/config/__init__.py`
+- `src/next_qa4raster/config/schema.py`
+- `src/next_qa4raster/config/load.py`
+- `src/next_qa4raster/config/deprecations.py`
+- `tests/analysis_reader/test_config.py`
+
+**Estimated scope:** M
+
+---
+
+### Task 17: analysis-reader run_validation + ResultReader + CLI
+
+**Description:** Implement the orchestration function
+`run_validation`, the `ResultReader` class with
+`as_xarray`/`as_numpy`/`to_netcdf` and the auxiliary `lat`/`lon`
+coords (OQ3 = A), and the `python -m next_qa4raster validate` CLI
+per `SPEC-analysis-reader.md` § Public Python Surface.
+
+**Acceptance criteria:**
+
+- [ ] `run_validation(config, output, *, dataset_cache, overwrite,
+      log_level)` drives parse → align → run and returns a `RunResult`.
+- [ ] `ResultReader.as_xarray()` returns a `xarray.Dataset` with
+      named dimensions `pixel`, `metric`, `combination` and
+      auxiliary `lat`/`lon` coords.
+- [ ] `ResultReader.as_numpy(metric)` returns a flat `float64` array
+      of shape `(N_pixels,)`.
+- [ ] `ResultReader.to_netcdf(path)` writes a netCDF4 file.
+- [ ] CLI exits with code 0 (success), 2 (config error), 3
+      (pipeline error), 130 (interrupted).
+
+**Verification:**
+
+- [ ] `pytest tests/analysis_reader/test_reader.py` passes.
+- [ ] `pytest tests/analysis_reader/test_e2e.py` passes (runs through
+      `run_validation` on a tiny synthetic config).
+- [ ] `pytest tests/analysis_reader/test_cli.py` passes (subprocess
+      test of `python -m next_qa4raster validate` exit codes).
+- [ ] Legacy config path produces equivalent output to new config
+      (verified by a parametrized test).
+
+**Dependencies:** Task 16
+
+**Files likely touched:**
+
+- `src/next_qa4raster/__init__.py`
+- `src/next_qa4raster/__main__.py`
+- `src/next_qa4raster/pipeline/__init__.py`
+- `src/next_qa4raster/pipeline/run_validation.py`
+- `src/next_qa4raster/pipeline/discovery.py`
+- `src/next_qa4raster/analysis/__init__.py`
+- `src/next_qa4raster/analysis/reader.py`
+- `src/next_qa4raster/analysis/selectors.py`
+- `tests/analysis_reader/test_reader.py`
+- `tests/analysis_reader/test_e2e.py`
+- `tests/analysis_reader/test_cli.py`
+- `tests/analysis_reader/build_fixtures.py`
+
+**Estimated scope:** L
+
+---
+
+### Checkpoint: v1 functional
+
+- [ ] `cargo test -p ref-tests` passes on Windows and Linux.
+- [ ] `pytest` for all Python modules passes on both platforms.
+- [ ] End-to-end pipeline (convert → align → rust-core →
+      analysis-reader) runs on the committed SMAP×ISMN fixture and
+      produces metric values matching the `neo_qa4raster` reference.
+- [ ] `python -m next_qa4raster validate <config>` works on a real config.
+- [ ] Legacy `neo_qa4raster` config loads with deprecation warnings
+      and produces equivalent results.
+- [ ] **Human review before Phase 5.**
+
+---
+
+## Phase 5 — Distribution
+
+### Task 18: CI matrix + env-contract enforcement
+
+**Description:** Flesh out `.github/workflows/ci.yml` with the full
+job set from `SPEC-dist.md` § `ci.yml`. Add `scripts/check_env_contract.py`
+that diffs the env-var table in `SPEC-dist.md` against the
+references in every other spec, and runs in CI.
+
+**Acceptance criteria:**
+
+- [ ] `ci.yml` matrix: `[windows-latest, ubuntu-latest]` ×
+      `[Python 3.11]`.
+- [ ] All seven jobs pass: setup, rust-build, rust-test,
+      maturin-develop, python-test, lint-rust, lint-python.
+- [ ] `scripts/check_env_contract.py` reads every spec and asserts
+      every `NEXT_Q4R_*` env var referenced appears in
+      `SPEC-dist.md` § Environment Variables.
+- [ ] Action versions pinned by SHA (supply-chain hardening).
+
+**Verification:**
+
+- [ ] CI green on the main branch with all jobs passing on both platforms.
+- [ ] Renaming an env var in any spec without updating `SPEC-dist.md`
+      makes `check_env_contract.py` fail.
+
+**Dependencies:** Task 17
+
+**Files likely touched:**
+
+- `.github/workflows/ci.yml`
+- `scripts/check_env_contract.py`
+
+**Estimated scope:** M
+
+---
+
+### Task 19: Release workflow + trusted publishing + TestPyPI
+
+**Description:** Add `.github/workflows/release.yml` per
+`SPEC-dist.md` § `release.yml`. Build wheels for both platforms via
+maturin, source dists via `uv build`, publish via
+`pypa/gh-action-pypi-publish` with trusted-publishing OIDC
+(no API tokens in secrets), create GitHub Release. Cut a
+`v0.0.1-rc.1` test tag and verify TestPyPI upload succeeds.
+
+**Acceptance criteria:**
+
+- [ ] `release.yml` triggers on tag push matching `v*.*.*`.
+- [ ] Five jobs: build-wheels-windows, build-wheels-linux,
+      build-source-distributions, publish-pypi, create-github-release.
+- [ ] PyPI project is configured to accept OIDC from this repo
+      before any release tag is pushed.
+- [ ] `v0.0.1-rc.1` is published to TestPyPI; `pip install` of
+      the resulting artifacts succeeds in a clean venv.
+- [ ] `python -m next_qa4raster --help` runs after a clean
+      install.
+
+**Verification:**
+
+- [ ] Tagging `v0.0.1-rc.1` triggers the release workflow.
+- [ ] TestPyPI hosts the wheels; a fresh venv can `pip install` all three artifacts.
+- [ ] No long-lived API tokens in repo secrets.
+
+**Dependencies:** Task 18
+
+**Files likely touched:**
+
+- `.github/workflows/release.yml`
+- `CHANGELOG.md`
+- `pyproject.toml` (version bump to `0.1.0-dev`)
+- `crates/pyo3-bindings/pyproject.toml` (mirrored version)
+
+**Estimated scope:** M
+
+---
+
+### Checkpoint: v1 shippable
+
+- [ ] `cargo test --workspace` passes on both platforms.
+- [ ] All Python tests pass on both platforms.
+- [ ] Test tag `v0.0.1-rc.1` successfully publishes wheels to TestPyPI.
+- [ ] Environment-variable contract enforced by CI script.
+- [ ] **v1 ready for tag and release.**

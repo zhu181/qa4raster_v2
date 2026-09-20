@@ -1,0 +1,94 @@
+# Capability Map: next_qa4raster
+
+> Approved by user. This is the index of every spec that exists for this
+> initiative. Module ids are stable — do not rename mid-initiative. Specs
+> are named `SPEC-<module-id>.md` and live in this directory.
+
+| Module id       | Responsibility                                          | Depends on                |
+|-----------------|---------------------------------------------------------|---------------------------|
+| convert         | One-off Python tool that reuses `neo_qa4raster` readers to read SMAP HDF5 / NSMC / ISMN / etc. and write **per-dataset** zarr on disk. Each output zarr is a self-contained, reusable asset with its own native time axis. Stays separate from the new lib; the lib never imports it. | —                         |
+| align           | Python module that takes one reference zarr + one or more comparison zarr (both produced by `convert`) and produces pair-aligned zarr ready for `rust-core`. Aligns via the reference's time axis using pytesmo's closest-pair semantics within `window_hours`. Owns temporal matching — `convert` and `rust-core` do not. Surface is a Python function; CLI comes later if needed. | convert (input zarr shape) |
+| rust-core       | The compiled library. Reads/writes zarr via `zarr-rs`, owns the streaming loop over chunks, implements the metric kernel (pairwise / tcol / stability / bootstrap CIs) per the schema in `neo_qa4raster/io/schema.py`. No knowledge of raw input formats, no temporal matching. Operates on pre-aligned `(T, N)` tensors. | —                         |
+| pyo3-bindings   | The pyo3 + maturin packaging layer that exposes the Rust core to Python. Defines the Python-callable surface: load dataset, declare metric spec, run, get results. Owns the Arrow/numpy zero-copy buffer convention. | rust-core                 |
+| analysis-reader | Python package that reads the output zarr (from Rust) as xarray / numpy and exposes it to downstream analysis / plotting code. Compatible with `qa4sm-reader` consumption patterns. | rust-core (output schema), convert (input schema must match), align (intermediate zarr) |
+| ref-tests       | Test harness that pins Rust metric outputs to pytesmo / `neo_qa4raster` reference values within a documented tolerance. Runs on every CI build. Must use a fixed seed corpus of synthetic + real-data fixtures. | rust-core, analysis-reader, align |
+| dist            | maturin build config, Windows + Linux wheel publishing, dev-install instructions, environment-variable contract. | rust-core, pyo3-bindings   |
+
+## Build order
+
+```
+convert          (no new code; adapter or thin fork of neo_qa4raster readers)
+   │
+   ▼
+rust-core        builds first; unit-testable in isolation with hand-crafted
+                 zarr fixtures before pyo3 exists
+   │
+   ▼
+pyo3-bindings    exposes rust-core to Python; unblocks ref-tests + analysis-reader
+   │
+   ▼
+align            consumes convert outputs, produces pair-aligned zarr
+                 unblocks ref-tests on real (reference, comparison) pairs
+   │
+   ▼
+ref-tests        pins science; gates every merge
+   │
+   ▼
+analysis-reader  downstream-consumable surface
+   │
+   ▼
+dist             packaging, last
+```
+
+Note: `align` and `rust-core` could in principle be developed in
+parallel because neither depends on the other at code-build time.
+`align` consumes `convert`'s output shape (a contract that `convert`
+and `rust-core` both need to know). In practice `rust-core` is
+authored first because its on-disk contracts constrain everything
+downstream.
+
+## Dependency direction
+
+One-way arrows only. No cycles.
+
+- `convert` is a separate tool, not a runtime dependency. The new lib
+  reads the zarr `convert` produces. No arrow back into the lib.
+- `align` consumes `convert` outputs and produces zarr that
+  `rust-core` consumes. `align` does not depend on `rust-core`; the
+  two share a contract (the per-dataset zarr shape) owned by
+  `convert`.
+- `rust-core` has zero Python deps. Testable as a standalone Rust crate.
+- `pyo3-bindings` is the only module that knows both Rust and Python.
+- `analysis-reader` reads the *output* zarr from `rust-core`. It
+  also reads `convert` and `align` outputs to set up the run, but
+  it does not embed either.
+- `ref-tests` is the only module that touches everything; it is the
+  integration gate.
+
+## Per-module spec locations
+
+Each module's full spec (Objective / Tech Stack / Commands / Project
+Structure / Code Style / Testing Strategy / Boundaries / Success
+Criteria / Open Questions) is saved as `SPEC-<module-id>.md` in this
+directory, one file per module. The map above is the index — do not
+re-derive module boundaries by reading filenames.
+
+## Per-module spec authoring order
+
+Specs are written and approved in build order, not alphabetical order.
+`convert` first (it owns the per-dataset zarr shape that everyone
+else has to consume), then `rust-core` (its on-disk contracts shape
+`align` and `analysis-reader`), then `pyo3-bindings`, then `align`,
+then `analysis-reader` and `ref-tests`, then `dist`. Specs for
+`analysis-reader` and `ref-tests` are written last because they have
+the widest blast radius and depend on the most upstream contracts.
+
+## Changelog
+
+- v1: initial capability map, 6 modules.
+- v2: added `align` module (build order 4/7). Re-opened OQ3 in
+  `SPEC-rust-core.md` — temporal matching now lives in `align`,
+  not in `convert` and not in `rust-core`. `convert` produces
+  self-contained per-dataset zarr with native time axes; `align`
+  produces pair-aligned zarr from one reference + N comparisons.
+  `rust-core` and `convert` contracts are unchanged.
