@@ -16,8 +16,14 @@
 //! [`crate::dataset::schema`]; the submodules below re-export them for
 //! ergonomic call sites (`metrics::pairwise::PairwiseMetric`). The
 //! enum themselves are `#[non_exhaustive]`.
+//!
+//! Internal helpers (hand-rolled distribution quantiles, order stats,
+//! etc.) live in [`stats`]. These are `pub(crate)` and not part of the
+//! public API surface.
 
 #![allow(clippy::module_inception)]
+
+pub(crate) mod stats;
 
 pub mod bootstrap;
 pub mod pairwise;
