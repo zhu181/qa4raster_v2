@@ -396,6 +396,30 @@ resolved by user confirmation:
    `(lower, upper)` tuple convention was confirmed at the Phase 2
    checkpoint and supersedes the flat-pair alternative.
 
+7. **Spearman / Kendall / MAD tie-handling: Rust averages,
+   PyTorch doesn't.** The committed fixtures clip to `[0, 1]`, so
+   the reference column has multiple ties near the saturation
+   limit, and most pairwise columns are even-length.
+   - Rust `spearman_r` / `kendall_tau` use scipy-style average
+     ranks (numerically correct; matches `pytesmo` semantics).
+   - `neo_qa4raster`'s `spearman_r` uses
+     `torch.argsort(torch.argsort(x))` (ordinal ranks; no tie
+     averaging) — a latent divergence from pytesmo that the
+     existing test suite misses because `_make_xy` produces
+     tie-free data.
+   - Rust `mad` uses `quantile(0.5)` (R type 7) which interpolates
+     between the two middle values for even-sized inputs.
+     `neo_qa4raster`'s `tensor.median()` returns the lower middle
+     value. Same semantic difference.
+   - Per the Phase 2 checkpoint user decision, Rust keeps the
+     scipy-style average ranks and R-type-7 median. Cross-language
+     tests in `tests/ref_smoke.rs` use a relaxed `5e-2` absolute
+     tolerance for Spearman, Kendall, and MAD regardless of
+     tie-detection, and the `1e-6 / 1e-9` tolerance from §
+     Acceptance criteria otherwise.
+   - These are known limitations; documenting here so a future
+     reader doesn't waste time chasing them.
+
 ## Handoff
 
 Downstream specs that consume this module's contract:
