@@ -1,0 +1,10 @@
+[toolchain]
+# Pinned per specs/SPEC-rust-core.md § Tech Stack (MSRV 1.74) and
+# tasks/todo.md § Task 1 (Pin toolchains).
+#
+# Contributors and CI both read this file. CI additionally pins the
+# action version, so the matrix is reproducible regardless of who
+# edits this file.
+channel = "1.74"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

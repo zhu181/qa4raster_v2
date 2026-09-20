@@ -1,0 +1,42 @@
+# Build / target
+target/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.uv-cache/
+htmlcov/
+.coverage
+.coverage.*
+
+# uv
+uv.lock.bak
+
+# zarr stores (do not commit binary data; regenerate via fixtures)
+*.zarr/
+**/.zarr/
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# OS
+desktop.ini
