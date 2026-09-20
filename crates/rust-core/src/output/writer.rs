@@ -1,1 +1,326 @@
-//! zarr-rs output writer — populated in Task 7.
+//! Atomic zarr v3 output writer — Task 7d.
+//!
+//! Consumes a [`crate::stream::RunOutputs`] and a
+//! [`crate::api::ValidationConfig`] and writes one zarr v3 group to
+//! `output_path`. The output structure (per the
+//! [`SPEC-analysis-reader.md`] contract, simplified for the v1
+//! kernel):
+//!
+//! ```text
+//! <output_path>/
+//!   zarr.json                     # group metadata
+//!   pairwise_<ci>_<metric>/       # scalar arrays, shape (n_pixels,)
+//!   tcol_<metric>/                # vec3 arrays, shape (n_pixels, 3)
+//!   stability_<metric>/           # scalar arrays, shape (n_pixels,)
+//!   .q4r/run.json                 # sidecar with RunSummary
+//! ```
+//!
+//! # Atomicity (per SPEC-rust-core.md § Always: ... atomic output)
+//!
+//! The writer stages everything in `<output_path>.tmp-<run_id>/`,
+//! then atomically renames the staged directory to `<output_path>/`
+//! on success. A mid-write crash leaves no half-written output store;
+//! the next run will treat `<output_path>/` as absent and overwrite
+//! from scratch (the path is a fresh directory either way).
+//!
+//! # Chunking
+//!
+//! Each output array is a **single chunk** (chunk shape = full pixel
+//! axis). This matches the result-buffer layout (one contiguous
+//! `Vec<f64>` per metric) and means the writer issues exactly one
+//! `store_chunk` call per array. Larger N_pixels would benefit from
+//! chunking for downstream reader performance; that is a follow-up
+//! optimisation, not a correctness requirement.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use zarrs::array::{ArrayBuilder, FillValue, data_type};
+use zarrs::filesystem::FilesystemStore;
+use zarrs::storage::WritableStorageTraits;
+
+use crate::api::{MetricSpec, ValidationConfig};
+use crate::dataset::schema::{PairwiseMetric, TcolMetric};
+use crate::error::{CoreError, CoreResult};
+use crate::stream::RunOutputs;
+
+/// Write `outputs` to `output_path` (a zarr v3 group). On success,
+/// returns the path to the freshly-written store; on error, the
+/// staged temp directory is removed before returning.
+///
+/// # Atomicity
+///
+/// Output is staged to a sibling temp directory and atomically renamed
+/// on success. See module docs.
+pub fn write(
+    output_path: &Path,
+    outputs: &RunOutputs,
+    config: &ValidationConfig,
+) -> CoreResult<PathBuf> {
+    if output_path.exists() {
+        return Err(CoreError::OutputDir {
+            path: output_path.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "output path already exists; remove it or pick a different path",
+            ),
+        });
+    }
+
+    // Stage directory: sibling of `output_path`, suffixed with the
+    // run id (cheap uniqueness; no cross-process coordination needed
+    // because `api::run` is invoked serially from the binding).
+    let stage_path = sibling_stage_path(output_path, &outputs.summary.run_id);
+    if let Err(source) = std::fs::create_dir_all(&stage_path) {
+        return Err(CoreError::OutputDir {
+            path: stage_path,
+            source,
+        });
+    }
+
+    // Build a filesystem store on the stage directory.
+    let store: Arc<dyn WritableStorageTraits> = Arc::new(
+        FilesystemStore::new(&stage_path).map_err(|e| CoreError::ZarrWrite {
+            path: stage_path.clone(),
+            source: format!("create output filesystem store: {e}").into(),
+        })?,
+    );
+
+    // Write each requested metric family.
+    let write_result: CoreResult<()> = (|| {
+        write_pairwise_arrays(&store, outputs, config)?;
+        write_tcol_arrays(&store, outputs, config)?;
+        write_stability_arrays(&store, outputs, config)?;
+        write_run_sidecar(&stage_path, outputs)?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_result {
+        // Best-effort cleanup of the stage directory on failure.
+        let _ = std::fs::remove_dir_all(&stage_path);
+        return Err(err);
+    }
+
+    // Atomic rename. On failure, clean up the stage.
+    if let Err(source) = std::fs::rename(&stage_path, output_path) {
+        let _ = std::fs::remove_dir_all(&stage_path);
+        return Err(CoreError::OutputDir {
+            path: output_path.to_path_buf(),
+            source,
+        });
+    }
+
+    Ok(output_path.to_path_buf())
+}
+
+/// Compute the stage directory path: `<output_path>.tmp-<run_id>/`.
+fn sibling_stage_path(output_path: &Path, run_id: &str) -> PathBuf {
+    let parent = output_path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = output_path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "output".to_string());
+    parent.join(format!("{file_name}.tmp-{run_id}"))
+}
+
+// ---------------------------------------------------------------------------
+// Pairwise
+// ---------------------------------------------------------------------------
+
+fn write_pairwise_arrays(
+    store: &Arc<dyn WritableStorageTraits>,
+    outputs: &RunOutputs,
+    config: &ValidationConfig,
+) -> CoreResult<()> {
+    let metrics: Vec<PairwiseMetric> = match &config.metrics {
+        MetricSpec::Pairwise(v) => v.clone(),
+        MetricSpec::All => PairwiseMetric::all().to_vec(),
+        _ => return Ok(()),
+    };
+    if metrics.is_empty() || config.comparisons.is_empty() {
+        return Ok(());
+    }
+    let n_pixels = outputs.summary.n_pixels;
+    let n_pairwise_per_pixel = outputs.n_pairwise_per_pixel;
+    if n_pairwise_per_pixel == 0 {
+        return Ok(());
+    }
+
+    for ci in 0..config.comparisons.len() {
+        let cmp_label = format!("cmp{ci}");
+        for (mi, m) in metrics.iter().enumerate() {
+            let array_name = format!("pairwise_{cmp_label}_{}", m.metric_name());
+            let col: Vec<f64> = (0..n_pixels)
+                .map(|p| outputs.pairwise[p * n_pairwise_per_pixel + ci * metrics.len() + mi])
+                .collect();
+            write_scalar_array(store, &array_name, n_pixels, &col)?;
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// TCol
+// ---------------------------------------------------------------------------
+
+fn write_tcol_arrays(
+    store: &Arc<dyn WritableStorageTraits>,
+    outputs: &RunOutputs,
+    config: &ValidationConfig,
+) -> CoreResult<()> {
+    let wants_tcol = matches!(config.metrics, MetricSpec::TCol | MetricSpec::All)
+        && config.comparisons.len() >= 2;
+    if !wants_tcol {
+        return Ok(());
+    }
+    let n_pixels = outputs.summary.n_pixels;
+    let n_tcol_per_pixel = outputs.n_tcol_per_pixel;
+    if n_tcol_per_pixel == 0 {
+        return Ok(());
+    }
+
+    for m in TcolMetric::all() {
+        let array_name = format!("tcol_{}", m.metric_name());
+        let src = match m {
+            TcolMetric::Snr => &outputs.tcol_snr,
+            TcolMetric::ErrStd => &outputs.tcol_err,
+            TcolMetric::Beta => &outputs.tcol_beta,
+        };
+        let col: Vec<f64> = (0..n_pixels)
+            .flat_map(|p| {
+                let base = p * n_tcol_per_pixel;
+                src[base..base + 3].to_vec()
+            })
+            .collect();
+        write_vec3_array(store, &array_name, n_pixels, &col)?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Stability
+// ---------------------------------------------------------------------------
+
+fn write_stability_arrays(
+    store: &Arc<dyn WritableStorageTraits>,
+    outputs: &RunOutputs,
+    config: &ValidationConfig,
+) -> CoreResult<()> {
+    let wants_stability = matches!(config.metrics, MetricSpec::Stability | MetricSpec::All);
+    if !wants_stability || outputs.stability.is_empty() {
+        return Ok(());
+    }
+    let n_pixels = outputs.summary.n_pixels;
+    let stability_keys = ["bulk|slopeR", "bulk|slopeBIAS", "bulk|slopeurmsd"];
+    for (k, key) in stability_keys.iter().enumerate() {
+        let array_name = format!("stability_{}", key.replace('|', "_"));
+        let col: Vec<f64> = (0..n_pixels).map(|p| outputs.stability[p * 3 + k]).collect();
+        write_scalar_array(store, &array_name, n_pixels, &col)?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Low-level array writers
+// ---------------------------------------------------------------------------
+
+fn write_scalar_array(
+    store: &Arc<dyn WritableStorageTraits>,
+    array_name: &str,
+    n_pixels: usize,
+    col: &[f64],
+) -> CoreResult<()> {
+    debug_assert_eq!(col.len(), n_pixels);
+    let path_str = format!("/{array_name}");
+    let path_ref: &str = &path_str;
+    let n = u64::try_from(n_pixels).map_err(|e| CoreError::Internal(format!(
+        "n_pixels {n_pixels} overflows u64: {e}"
+    )))?;
+    let array = ArrayBuilder::new(
+        vec![n],
+        vec![n],
+        data_type::float64(),
+        FillValue::from(f64::NAN),
+    )
+    .build(store.clone(), path_ref)
+    .map_err(|e| CoreError::ZarrWrite {
+        path: array_name.to_string().into(),
+        source: format!("create scalar array: {e}").into(),
+    })?;
+    array.store_metadata().map_err(|e| CoreError::ZarrWrite {
+        path: array_name.to_string().into(),
+        source: format!("store scalar array metadata: {e}").into(),
+    })?;
+    array.store_chunk(&[0], col.to_vec()).map_err(|e| {
+        CoreError::ZarrWrite {
+            path: array_name.to_string().into(),
+            source: format!("store scalar chunk: {e}").into(),
+        }
+    })?;
+    Ok(())
+}
+
+fn write_vec3_array(
+    store: &Arc<dyn WritableStorageTraits>,
+    array_name: &str,
+    n_pixels: usize,
+    col: &[f64],
+) -> CoreResult<()> {
+    debug_assert_eq!(col.len(), n_pixels * 3);
+    let path_str = format!("/{array_name}");
+    let path_ref: &str = &path_str;
+    let n = u64::try_from(n_pixels).map_err(|e| CoreError::Internal(format!(
+        "n_pixels {n_pixels} overflows u64: {e}"
+    )))?;
+    let array = ArrayBuilder::new(
+        vec![n, 3],
+        vec![n, 3],
+        data_type::float64(),
+        FillValue::from(f64::NAN),
+    )
+    .build(store.clone(), path_ref)
+    .map_err(|e| CoreError::ZarrWrite {
+        path: array_name.to_string().into(),
+        source: format!("create vec3 array: {e}").into(),
+    })?;
+    array.store_metadata().map_err(|e| CoreError::ZarrWrite {
+        path: array_name.to_string().into(),
+        source: format!("store vec3 array metadata: {e}").into(),
+    })?;
+    array.store_chunk(&[0, 0], col.to_vec()).map_err(|e| {
+        CoreError::ZarrWrite {
+            path: array_name.to_string().into(),
+            source: format!("store vec3 chunk: {e}").into(),
+        }
+    })?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Sidecar manifest
+// ---------------------------------------------------------------------------
+
+fn write_run_sidecar(stage_path: &Path, outputs: &RunOutputs) -> CoreResult<()> {
+    let sidecar_dir = stage_path.join(".q4r");
+    if let Err(source) = std::fs::create_dir_all(&sidecar_dir) {
+        return Err(CoreError::OutputDir {
+            path: sidecar_dir,
+            source,
+        });
+    }
+    let body = format!(
+        "{{\n  \"run_id\": \"{}\",\n  \"n_pixels\": {},\n  \"ok_pixels\": {},\n  \"error_pixels\": {},\n  \"duration_seconds\": {}\n}}\n",
+        outputs.summary.run_id,
+        outputs.summary.n_pixels,
+        outputs.summary.ok_pixels,
+        outputs.summary.error_pixels,
+        outputs.summary.duration_seconds,
+    );
+    std::fs::write(sidecar_dir.join("run.json"), body).map_err(|source| {
+        CoreError::OutputDir {
+            path: sidecar_dir.join("run.json"),
+            source,
+        }
+    })?;
+    Ok(())
+}
