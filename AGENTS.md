@@ -228,3 +228,19 @@ denial is on outbound credentials handle acquisition, not on file writes.
 Once crates are downloaded into `CARGO_HOME/registry/cache/`, subsequent
 builds work without elevation. CI runners don't hit this because they
 have full network by default.
+
+### `uv` cache and Python download paths
+
+The default sandbox also blocks writes to `~/AppData/Local/uv/`
+(which is `uv`'s default cache + Python install location). On a
+sandboxed agent set:
+
+```bash
+export UV_CACHE_DIR="$(pwd)/.uv-cache"
+export UV_PYTHON_DIR="$(pwd)/.uv-python"
+uv sync --extra dev
+```
+
+Both `.uv-cache/` and `.uv-python/` are git-ignored. Human terminal
+work that runs outside the sandbox can use the default paths and
+will not need these env vars.

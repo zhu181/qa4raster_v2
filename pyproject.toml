@@ -33,6 +33,11 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.6",
     "hypothesis>=6.100",
+    # Fixture generator for rust-core/tests/fixtures/build.py
+    # (Task 7c). numpy is a hard runtime dep of zarr-python and is
+    # also handy for sanity-checks inside the fixture script.
+    "numpy>=2.0",
+    "zarr>=3.0",
     # maturin is added in Task 10 when pyo3-bindings becomes a
     # real pyo3 extension. Listed here for visibility so the
     # editor knows it's coming.
