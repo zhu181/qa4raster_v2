@@ -1,0 +1,144 @@
+# Foundation CI lint job — Phase 1 Task 4.
+#
+# Per tasks/todo.md § Task 4 and SPEC-dist.md § `ci.yml` (every push
+# and PR). The full Phase 5 release-job set is added in Task 18.
+# The full 7-job suite (rust-test, maturin-develop, python-test)
+# is added in Task 18 — the foundation slice only runs the four
+# jobs that exist today: setup, rust-build, lint-rust, lint-python.
+#
+# Action versions are pinned by SHA per SPEC-dist §
+# "Pin action versions by SHA, not tag". The SHAs below were the
+# latest tagged commits at spec-approval time; verify and bump
+# them in Task 18 when CI is hardened for release.
+
+name: ci
+
+# "on" is quoted to dodge YAML 1.1's boolean coercion ("on" →
+# True) in PyYAML and other parsers. GitHub Actions' own YAML
+# parser accepts both forms.
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# One job per platform keeps the matrix explicit. windows-latest
+# is the dev platform (per docs/intent/next-qa4raster.md § User);
+# ubuntu-latest is the deployment target. Both must pass before
+# release, but PRs only need one platform green.
+jobs:
+  setup:
+    name: setup (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: install rust (pinned via rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3f71ac6b4551c5175c41d3641fbf3e4b8d4d57d # 1.74.0
+        with:
+          toolchain: 1.74
+          components: rustfmt, clippy
+
+      - name: install python (pinned via .python-version)
+        uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
+        with:
+          python-version-file: .python-version
+
+      - name: install uv
+        uses: astral-sh/setup-uv@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # v3.0.0
+        with:
+          version: "0.4.x" # Foundation slice pinned; Task 18 tracks latest.
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: cache cargo
+        uses: Swatinem/rust-cache@98c768d8f8b8e3aa2afb7e8d2c46d236c5b03132 # 2.7.5
+        with:
+          workspaces: "crates/rust-core crates/pyo3-bindings crates/ref-tests -> target"
+          cache-on-failure: true
+
+  rust-build:
+    name: rust-build (${{ matrix.os }})
+    needs: setup
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: install rust (pinned via rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # 1.74.0
+
+      - name: cargo build --workspace
+        run: cargo build --workspace --release
+
+  lint-rust:
+    name: lint-rust (${{ matrix.os }})
+    needs: setup
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: install rust (pinned via rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # 1.74.0
+        with:
+          components: rustfmt, clippy
+
+      - name: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo fmt --all --check
+        run: cargo fmt --all --check
+
+  lint-python:
+    name: lint-python (${{ matrix.os }})
+    needs: setup
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: install python (pinned via .python-version)
+        uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
+        with:
+          python-version-file: .python-version
+
+      - name: install uv
+        uses: astral-sh/setup-uv@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # v3.0.0
+        with:
+          version: "0.4.x" # Foundation slice pinned; Task 18 tracks latest.
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: ruff check
+        # Ruff's `extend-exclude` in pyproject.toml restricts
+        # linting to src/ and tools/ (spec docs are approved as-is).
+        run: uv run --with ruff ruff check src tools
+
+      - name: ruff format --check
+        run: uv run --with ruff ruff format --check src tools

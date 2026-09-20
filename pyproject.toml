@@ -73,6 +73,17 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# Spec docs (specs/) and intent docs (docs/intent/) are approved
+# as-is by the user. Ruff only lints and formats Python source
+# under `src/` and `tools/`. The spec docs contain Python-like
+# examples that would otherwise get reformatted against the
+# user's intent.
+extend-exclude = [
+    "specs",
+    "docs",
+    ".venv",
+    "crates",
+]
 
 [tool.ruff.lint]
 # Foundation defaults. Per-file overrides come later as needed.
