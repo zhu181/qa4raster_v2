@@ -63,12 +63,12 @@ pub fn open_dataset(ref_: &DatasetRef) -> CoreResult<crate::dataset::DatasetStor
 }
 
 fn open_variable_array(var_dir: &Path) -> CoreResult<(u64, u64, Array<dyn ReadableStorageTraits>)> {
-    let store: Arc<dyn ReadableStorageTraits> = Arc::new(
-        FilesystemStore::new(var_dir).map_err(|e| CoreError::ZarrRead {
+    let store: Arc<dyn ReadableStorageTraits> = Arc::new(FilesystemStore::new(var_dir).map_err(
+        |e| CoreError::ZarrRead {
             path: var_dir.to_path_buf(),
             source: format!("FilesystemStore::new failed: {e}").into(),
-        })?,
-    );
+        },
+    )?);
     let array = Array::open(store, "/").map_err(|e| CoreError::ZarrRead {
         path: var_dir.to_path_buf(),
         source: format!("open variable array: {e}").into(),
@@ -77,10 +77,7 @@ fn open_variable_array(var_dir: &Path) -> CoreResult<(u64, u64, Array<dyn Readab
     if shape.len() != 2 {
         return Err(CoreError::MissingDatasetField {
             path: var_dir.to_path_buf(),
-            field: format!(
-                "variable array must be 2-D (T, N), got shape {:?}",
-                shape
-            ),
+            field: format!("variable array must be 2-D (T, N), got shape {:?}", shape),
         });
     }
     Ok((shape[0], shape[1], array))
@@ -92,12 +89,12 @@ fn open_scalar_array(
     expected_len: u64,
 ) -> CoreResult<Array<dyn ReadableStorageTraits>> {
     let arr_dir = group_path.join(name);
-    let store: Arc<dyn ReadableStorageTraits> = Arc::new(
-        FilesystemStore::new(&arr_dir).map_err(|e| CoreError::ZarrRead {
+    let store: Arc<dyn ReadableStorageTraits> = Arc::new(FilesystemStore::new(&arr_dir).map_err(
+        |e| CoreError::ZarrRead {
             path: arr_dir.clone(),
             source: format!("FilesystemStore::new({name}) failed: {e}").into(),
-        })?,
-    );
+        },
+    )?);
     let array = Array::open(store, "/").map_err(|e| CoreError::ZarrRead {
         path: arr_dir.clone(),
         source: format!("open {name} array: {e}").into(),
@@ -118,7 +115,11 @@ fn full_subset(array: &Array<dyn ReadableStorageTraits>) -> ArraySubset {
     ArraySubset::new_with_shape(array.shape().to_vec())
 }
 
-fn read_int64(array: &Array<dyn ReadableStorageTraits>, n: u64, name: &str) -> CoreResult<Vec<i64>> {
+fn read_int64(
+    array: &Array<dyn ReadableStorageTraits>,
+    n: u64,
+    name: &str,
+) -> CoreResult<Vec<i64>> {
     let bytes = array
         .retrieve_array_subset(&full_subset(array))
         .map_err(|e| CoreError::ZarrRead {

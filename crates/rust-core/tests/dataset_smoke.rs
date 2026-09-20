@@ -5,8 +5,8 @@
 
 use std::path::PathBuf;
 
-use rust_core::dataset::reader::open_dataset;
 use rust_core::api::DatasetRef;
+use rust_core::dataset::reader::open_dataset;
 
 fn fixture(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -36,9 +36,7 @@ fn read_full_pixel_tiny_matches_python() {
         variable: "soil_moisture".to_string(),
     })
     .expect("open tiny/ref");
-    let col = store
-        .read_full_pixel(0, None)
-        .expect("read pixel 0");
+    let col = store.read_full_pixel(0, None).expect("read pixel 0");
     assert_eq!(col.len(), 100);
     // Deterministic seed=42: first sample ≈ 0.2 (sinusoid + drift,
     // clipped to [0, 1]).

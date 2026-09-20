@@ -100,13 +100,12 @@ impl DatasetStore {
             source: format!("build subset: {e}").into(),
         })?;
 
-        let bytes = self
-            .var_array
-            .retrieve_array_subset(&subset)
-            .map_err(|e| crate::error::CoreError::ZarrRead {
+        let bytes = self.var_array.retrieve_array_subset(&subset).map_err(|e| {
+            crate::error::CoreError::ZarrRead {
                 path: path_to_buf(self.var_array.path()),
                 source: format!("retrieve pixel: {e}").into(),
-            })?;
+            }
+        })?;
 
         let n = row_indices.len();
         let mut out = vec![0.0_f64; n];
@@ -118,13 +117,12 @@ impl DatasetStore {
     /// `T * N`, row-major (time-major).
     pub fn read_full(&self) -> Result<Vec<f64>, crate::error::CoreError> {
         let subset = ArraySubset::new_with_shape(self.var_array.shape().to_vec());
-        let bytes = self
-            .var_array
-            .retrieve_array_subset(&subset)
-            .map_err(|e| crate::error::CoreError::ZarrRead {
+        let bytes = self.var_array.retrieve_array_subset(&subset).map_err(|e| {
+            crate::error::CoreError::ZarrRead {
                 path: path_to_buf(self.var_array.path()),
                 source: format!("retrieve full: {e}").into(),
-            })?;
+            }
+        })?;
         let n = (self.n_timesteps * self.n_pixels) as usize;
         let mut out = vec![0.0_f64; n];
         reader::copy_bytes(&bytes, &mut out)?;
@@ -147,12 +145,13 @@ impl DatasetStore {
         let chunks_per_n = chunk_grid_shape[1];
         // For a regular chunk grid, every chunk has the same shape —
         // query the [0, 0] chunk to get it.
-        let chunk_size = self.var_array.chunk_shape(&[0, 0]).map_err(|e| {
-            crate::error::CoreError::ZarrRead {
-                path: path_to_buf(self.var_array.path()),
-                source: format!("chunk_shape: {e}").into(),
-            }
-        })?;
+        let chunk_size =
+            self.var_array
+                .chunk_shape(&[0, 0])
+                .map_err(|e| crate::error::CoreError::ZarrRead {
+                    path: path_to_buf(self.var_array.path()),
+                    source: format!("chunk_shape: {e}").into(),
+                })?;
         let chunk_t_size = chunk_size[0].get();
         let chunk_n_size = chunk_size[1].get();
         for tci in 0..chunks_per_t {
@@ -169,13 +168,12 @@ impl DatasetStore {
                     path: path_to_buf(self.var_array.path()),
                     source: format!("chunk subset: {e}").into(),
                 })?;
-                let bytes = self
-                    .var_array
-                    .retrieve_array_subset(&subset)
-                    .map_err(|e| crate::error::CoreError::ZarrRead {
+                let bytes = self.var_array.retrieve_array_subset(&subset).map_err(|e| {
+                    crate::error::CoreError::ZarrRead {
                         path: path_to_buf(self.var_array.path()),
                         source: format!("retrieve chunk: {e}").into(),
-                    })?;
+                    }
+                })?;
                 let row_count = (t_end - t_start) as usize;
                 let col_count = (n_end - n_start) as usize;
                 let n_elements = row_count * col_count;
@@ -185,5 +183,40 @@ impl DatasetStore {
             }
         }
         Ok(())
+    }
+
+    /// Read one time-aligned chunk of the variable array: the
+    /// `chunk_rows` time-slices starting at `t_start`, across the
+    /// full pixel range. Returns a `Vec<f64>` of length
+    /// `chunk_rows * n_pixels` (row-major, time-major).
+    ///
+    /// Used by the streaming runner to fetch comparison chunks
+    /// aligned with the reference chunk currently in memory.
+    pub fn read_pixel_column_chunk(
+        &self,
+        t_start: u64,
+        chunk_rows: usize,
+    ) -> Result<Vec<f64>, crate::error::CoreError> {
+        let t_end_inclusive = t_start + chunk_rows as u64 - 1;
+        let n_pix_minus_1 = self.n_pixels.saturating_sub(1);
+        let subset = ArraySubset::new_with_start_end_inc(
+            vec![t_start, 0],
+            vec![t_end_inclusive, n_pix_minus_1],
+        )
+        .map_err(|e| crate::error::CoreError::ZarrRead {
+            path: path_to_buf(self.var_array.path()),
+            source: format!("pixel column chunk subset: {e}").into(),
+        })?;
+        let bytes = self
+            .var_array
+            .retrieve_array_subset(&subset)
+            .map_err(|e| crate::error::CoreError::ZarrRead {
+                path: path_to_buf(self.var_array.path()),
+                source: format!("retrieve pixel column chunk: {e}").into(),
+            })?;
+        let n_elements = chunk_rows * self.n_pixels as usize;
+        let mut buf = vec![0.0_f64; n_elements];
+        reader::copy_bytes(&bytes, &mut buf)?;
+        Ok(buf)
     }
 }
