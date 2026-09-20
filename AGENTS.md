@@ -159,6 +159,62 @@ chain is:
 5. `test-driven-development` — every metric, every schema entry, every
    public surface element gets a test before the implementation merges.
 
+### Per-module skill cheat-sheet
+
+The repo's work decomposes cleanly into these modules, each with
+a stable skill profile. A new agent should pick the matching profile
+before starting, not improvise:
+
+| Module           | Primary skills                                                                                  | Notes |
+|------------------|-------------------------------------------------------------------------------------------------|-------|
+| spec authoring   | `interview-me` → `spec-driven-development` → `documentation-and-adrs`                           | Produces `SPEC-<module-id>.md`. Always update the `Status:` line and `Changelog` when a decision changes. |
+| task breakdown   | `planning-and-task-breakdown`                                                                   | Produces `tasks/plan.md` and `tasks/todo.md`. Phases are checkpoints, not gatekeeping — a task is "ready" when its deps land. |
+| implementation   | `incremental-implementation` + `test-driven-development` + `code-review-and-quality`             | One task per thin slice; TDD per public surface element. Re-read the spec before every commit. |
+| ref-tests / pinning | `test-driven-development` + `constraint-driven-development` + `doubt-driven-development`   | This is where pytesmo semantics get locked in. When in doubt, cross-check `neo_qa4raster/src/neo_qa4raster/io/schema.py` at test time. |
+| packaging / CI   | `ci-cd-and-automation` + `shipping-and-launch`                                                  | Only relevant to Phase 5 (Tasks 18–19). Don't add CI configuration before `SPEC-dist.md` is approved. |
+| doc refresh      | `documentation-and-adrs`                                                                       | When updating status or fixing stale references, also fix dependent specs (`SPEC-<module-id>.md`, README, CI). |
+
+### Multi-agent collaboration protocol
+
+This repo is worked on by **multiple agents in parallel** (human
+session + delegated subagents on Phase 3+ modules). To avoid
+stale state and conflicting edits, every agent follows:
+
+1. **Read AGENTS.md first.** Then `docs/intent/next-qa4raster.md`,
+   `specs/SPEC.md`, and the spec(s) for the module you'll touch.
+   Do not skip cross-references.
+2. **Refresh task status before starting work.** Update
+   `tasks/todo.md` so the next human/agent reading it sees current
+   state. Mark the task heading `[IN-PROGRESS]` and add a
+   one-line "Owner: <agent-id / human>" tag.
+3. **One task per thin slice.** Each delegated agent takes
+   exactly one numbered task from `tasks/todo.md`. Do not split,
+   merge, or skip tasks in flight — file a new task under
+   `tasks/todo.md` if scope drifts.
+4. **Commit messages must reference specs.** Per the "Always" rule
+   above. Example footer: `Implements SPEC-rust-core § Public Rust API
+   and SPEC-pyo3-bindings § Public Python Surface.`
+5. **Update status before exiting.** Mark the task `[DONE]` in
+   `tasks/todo.md`, flip the relevant acceptance-checkboxes to
+   `[x]`, and update the corresponding spec's `Status:` line if a
+   decision changed. Then commit. A pull-request or session-end
+   summary should be one paragraph: what changed, what tests
+   prove it, what's next.
+6. **Use subagents for bounded, parallelisable work; workflow
+   tools only for true fan-out** (e.g. cross-format compatibility
+   audits over many fixtures). A 1–2-delegation job is fine in
+   the foreground; fan out only when the work is genuinely
+   independent.
+7. **Shared workspace is the durable memory.** Every commit is a
+   checkpoint. Every `tasks/todo.md` update is a checkpoint. Do
+   not rely on chat history — the next agent starts cold and
+   reads only what's in the working tree.
+8. **Conflicts are resolved by the spec, not the latest commit.**
+   If two agents disagree, the relevant `SPEC-<module-id>.md`
+   wins; if the spec is silent, write an ADR-style note into
+   the spec's Changelog and re-refer. Per AGENTS.md "Always":
+   update the spec before changing the code.
+
 ## What you don't need to do
 
 - Don't write a README yet. The user-facing README will be written

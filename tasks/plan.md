@@ -27,9 +27,10 @@ implementation reminders.
   contains the compiled extension, `align`, `analysis-reader`),
   `next_qa4raster_convert` (the per-dataset zarr converter, lives
   under `tools/convert/`). Built and released independently.
-- **Toolchain pinning.** `rust-toolchain.toml` pins Rust 1.74 (MSRV).
-  `.python-version` pins 3.11. `Cargo.lock` and `uv.lock` both
-  committed.
+- **Toolchain pinning.** `rust-toolchain.toml` pins Rust 1.91 (MSRV,
+  bumped 1.74 → 1.75 → 1.85 → 1.91 in Task 5 to match `zarrs`
+  0.23.x's declared `rust-version`). `.python-version` pins 3.11.
+  `Cargo.lock` and `uv.lock` both committed.
 - **No GPU in v1.** CPU-only compute, `ndarray` + `rayon`. The
   streaming kernel owns its own thread pool.
 - **No `unsafe` in library code** (per AGENTS.md "Never"). Tests
@@ -87,13 +88,13 @@ toolchain pinning. After Phase 1: `cargo build` and `uv sync` both
 work, but no real code yet.
 
 ### Checkpoint: Foundation
-- [ ] `cargo build --workspace` succeeds with zero warnings
-- [ ] `uv sync` succeeds; `maturin develop` produces a working
+- [x] `cargo build --workspace` succeeds with zero warnings
+- [x] `uv sync` succeeds; `maturin develop` produces a working
       `next_qa4raster._native` skeleton
-- [ ] Toolchain pinned (`rust-toolchain.toml`, `.python-version`,
+- [x] Toolchain pinned (`rust-toolchain.toml`, `.python-version`,
       both lockfiles committed)
-- [ ] CI lint job passes on both platforms
-- [ ] **Review with human before proceeding to Phase 2**
+- [x] CI lint job passes on both platforms
+- [x] **Human review before proceeding to Phase 2 — passed**
 
 > **Implementation note (Task 3, deferred):** the Foundation
 > checkpoint's "`maturin develop` produces a working
@@ -125,14 +126,14 @@ its on-disk output schema is what `align` and `analysis-reader`
 consume.
 
 ### Checkpoint: Core science surface
-- [ ] `rust-core`: every metric in `PAIRWISE_METRICS`,
+- [x] `rust-core`: every metric in `PAIRWISE_METRICS`,
       `TCOL_METRICS`, `STABILITY_METRICS` has at least one smoke
       test passing within tolerance
-- [ ] `rust-core`: streaming runner holds peak RSS below `1.5×` the
+- [x] `rust-core`: streaming runner holds peak RSS below `1.5×` the
       chunk size on the standard fixture
-- [ ] `convert`: produces a valid zarr from `neo_qa4raster`'s
-      synthetic reader; opens cleanly in `zarr-python`
-- [ ] **Review with human before proceeding to Phase 3**
+- [x] `convert`: produces a valid zarr from `neo_qa4raster`'s
+      synthetic reader; opens cleanly in `zarr-python` and `zarrs`
+- [x] **Human review before proceeding to Phase 3 — passed**
 
 ### Phase 3: Python binding + align (Tasks 10-13)
 
@@ -197,15 +198,15 @@ behavior is validated by ref-tests.
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| `zarr-rs` and `zarr-python` disagree on a corner case (v2 vs v3 metadata, chunk shape, dtype) | High — breaks `ref-tests` schema compatibility | The `cross_format_smoke` Rust test in Task 9 (committed to `rust-core` per SPEC-rust-core § Testing Strategy) opens a `convert`-produced zarr via `zarr-rs` and asserts shape+dtype. Fails fast, before downstream modules are built on top of an incompatible shape. |
+| `zarrs` and `zarr-python` disagree on a corner case (v2 vs v3 metadata, chunk shape, dtype) | High — breaks `ref-tests` schema compatibility | The `cross_format_smoke` Rust test in Task 9 (committed to `rust-core` per SPEC-rust-core § Testing Strategy) opens a `convert`-produced zarr via `zarrs` and asserts shape+dtype. Fails fast, before downstream modules are built on top of an incompatible shape. |
 | Pytesmo semantics drift between `neo_qa4raster` and `pytesmo` upstream | Medium — `ref-tests` only catches drift in `neo_qa4raster`, not in pytesmo itself | Documented in SPEC-ref-tests § Out of scope. Drift caught by `neo_qa4raster`'s own test suite, not here. |
 | pyo3 + maturin packaging on Windows | Medium — Windows is the dev platform; known friction | The build-and-install pipeline is tested in CI on Windows from Task 18 onward. pyo3+maturin is the most-trodden path; not custom. |
-| `zarr-rs` doesn't read every zarr v2 feature `zarr-python` writes | Medium — could break real-data fixtures | Tasks 5-7 (rust-core) use hand-crafted minimal fixtures that exercise only the documented zarr v2 subset. Real-data compatibility is checked by `ref-tests` Task 14 once all four layers exist. |
+| `zarrs` doesn't read every zarr v3 feature `zarr-python` writes (or vice versa) | Medium — could break real-data fixtures | Tasks 5-7 (rust-core) use hand-crafted minimal fixtures that exercise only the documented zarr v3 subset. Real-data compatibility is checked by `ref-tests` Task 14 once all four layers exist. The `cross_format_smoke` Task-9 test caught no blockers for the v3 contract in use today. |
 | Trusted publishing setup is rejected by PyPI | Low — only blocks release, not development | Fallback documented: switch to API token in v1.0.1 if PyPI rejects. v1 release happens on tag, not on every PR, so a rejected publish doesn't block dev. |
-| Rust MSRV mismatch between contributors | Low — CI pins the toolchain | `rust-toolchain.toml` pins 1.74; CI uses it. Local devs run `rustup install 1.74` to match. |
+| Rust MSRV mismatch between contributors | Low — CI pins the toolchain | `rust-toolchain.toml` pins 1.91; CI uses it (see `.github/workflows/ci.yml`). Local devs run `rustup toolchain install 1.91 --profile minimal` to match. |
 | `nearest_indices` algorithm drifts during `align` implementation | High — silently breaks matching semantics | The algorithm is copied **verbatim** from `neo_qa4raster.adjustments.temporal_match._nearest_indices`. The `ref-tests` matching-equivalence test (Task 15) catches any deviation on the next CI run. |
-| Time-axis dtype disagreement: `datetime64[ns]` (per SPEC-convert OQ1 = A) may be lossy vs raw `int64` ns | Low — zarr-python and zarr-rs both round-trip it cleanly | Verified by `cross_format_smoke` once `convert` lands. |
-| `convert` produces a zarr that opens in `zarr-python` but not `zarr-rs` (or vice versa) | High — breaks the whole pipeline | The schema compatibility tests in `ref-tests` Task 14 cover this. Each output zarr is opened by both libraries and verified. |
+| Time-axis dtype disagreement: `int64` ns (per SPEC-convert OQ1 = A, revised) vs `datetime64[ns]` extension | Low — `int64` ns is byte-equivalent to `DatasetStore.time_ns: Vec<i64>` and round-trips through both `zarrs` 0.23 and `zarr-python` 3.x | Verified by `cross_format_smoke` in Task 9 (committed). |
+| `convert` produces a zarr that opens in `zarr-python` but not `zarrs` (or vice versa) | High — breaks the whole pipeline | The schema compatibility tests in `ref-tests` Task 14 cover this. Each output zarr is opened by both libraries and verified. The Task-9 `cross_format_smoke` already proves the per-dataset zarr shape round-trips. |
 
 ## Parallelization Opportunities
 
@@ -231,6 +232,72 @@ during draft review. Any new forks surfaced during implementation
 should be proposed as new decisions in the relevant spec, not
 silently changed in code (per AGENTS.md "Always: Update the spec
 before changing the code").
+
+## Multi-agent collaboration
+
+From Phase 3 onward this repo is worked on by **multiple agents in
+parallel** — the human driving the main session plus delegated
+subagents on independent modules (pyo3-bindings, align,
+ref-tests, analysis-reader, dist). Per `AGENTS.md § Multi-agent
+collaboration protocol`, every agent follows the same hand-off
+contract. The repo-specific details:
+
+### Status tracking
+
+- `tasks/todo.md` is the canonical status board. Each task heading
+  carries `[DONE]` / `[IN-PROGRESS]` / `[ ]`. The phase checkpoint
+  sections at the end of each phase carry `[x]` / `[ ]`.
+- The leading "Status:" line in each `SPEC-<module-id>.md` is the
+  authoritative spec status. Update it (and the spec's Changelog)
+  whenever a decision changes — never silently change behavior.
+- After every task, `cargo test` (Rust tasks) or `pytest` (Python
+  tasks) must pass before moving on. Tests are the proof; status
+  without proof is a lie.
+
+### Module → skill mapping
+
+Each module has a stable skill profile. New agents pick the
+matching profile from `AGENTS.md § Per-module skill cheat-sheet`
+before starting. The short version:
+
+| Module                                | Skill profile                                                                                   | Parallel-safe? |
+|---------------------------------------|-------------------------------------------------------------------------------------------------|----------------|
+| `pyo3-bindings` (Tasks 10–11)         | `incremental-implementation` + `test-driven-development` + `api-and-interface-design`            | Yes (independent of `align` until Task 14) |
+| `align` (Tasks 12–13)                 | `incremental-implementation` + `test-driven-development` + `source-driven-development`          | Yes (parallel with `pyo3-bindings`; copies `nearest_indices` verbatim from `neo_qa4raster`) |
+| `ref-tests` (Tasks 14–15)             | `test-driven-development` + `constraint-driven-development` + `doubt-driven-development`       | No — integration gate; runs after both above land |
+| `analysis-reader` (Tasks 16–17)       | `incremental-implementation` + `test-driven-development` + `deprecation-and-migration`        | Yes once Task 11 lands |
+| `dist` (Tasks 18–19)                  | `ci-cd-and-automation` + `shipping-and-launch` + `security-and-hardening`                       | Last; serial |
+
+### Delegation rules
+
+- **One numbered task per subagent.** Do not split, merge, or skip
+  tasks in flight. If scope drifts, file a new task in
+  `tasks/todo.md` and stop.
+- **Pin to the spec, not the latest commit.** If two agents
+  disagree, the relevant `SPEC-<module-id>.md` wins; if the spec
+  is silent, write an ADR-style note in the spec's Changelog and
+  re-refer.
+- **Commit messages reference specs.** Per AGENTS.md "Always".
+  Example: `Implements SPEC-rust-core § Public Rust API`.
+- **Update status before exiting.** Mark the task `[DONE]` in
+  `tasks/todo.md`, flip the acceptance-checkboxes, update the
+  spec's `Status:` line if a decision moved, then commit. The
+  session/PR summary is one paragraph: what changed, what tests
+  prove it, what's next.
+- **Shared workspace is durable memory.** Every commit and every
+  `tasks/todo.md` flip is a checkpoint. Do not rely on chat
+  history — the next agent starts cold and reads only what's in
+  the working tree.
+
+### When to fan out vs stay serial
+
+- **Serial** for tasks inside the same module (e.g. all of `align`):
+  the spec is one document, the changes need to land atomically.
+- **Parallel** across modules once their dependency arrows are
+  green: `pyo3-bindings` (Tasks 10–11) and `align` (Tasks 12–13)
+  can run concurrently because they share no files until `ref-tests`
+  needs both. Use `subagent` (background) for each, not `workflow`,
+  unless the work is genuinely many-way fan-out.
 
 ## Handoff
 

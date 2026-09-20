@@ -74,7 +74,7 @@ next_qa4raster/
 ├── uv.lock
 ├── Cargo.toml                         ← workspace root, declares all Rust crates
 ├── Cargo.lock
-├── rust-toolchain.toml                ← pinned Rust version (MSRV 1.74)
+├── rust-toolchain.toml                ← pinned Rust version (MSRV 1.91)
 ├── .python-version                    ← pinned Python 3.11
 ├── crates/
 │   ├── rust-core/                     ← from SPEC-rust-core.md

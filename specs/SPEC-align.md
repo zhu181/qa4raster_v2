@@ -41,7 +41,7 @@ does not match (it operates on pre-aligned `(T, N)` tensors).
   behavior). Numerical equivalence with that function is a
   `ref-tests` requirement.
 - The pair-aligned zarr opens cleanly in both `zarr-python` and
-  `zarr-rs` (cross-format smoke test, same as `convert`).
+  `zarrs` (cross-format smoke test, same as `convert`).
 
 ### Out of scope (for this module)
 
@@ -333,7 +333,7 @@ Conventions:
 | Unit | `nearest_indices` against a battery of edge cases (empty other, all-out-of-window, exact match, ties) | `tests/align/test_nearest_indices.py` | `pytest` |
 | Property | Matching is reference-driven — for any (ref, comp) the output length equals the reference length | `tests/align/test_properties.py` (hypothesis) | `pytest` |
 | Integration | Align two synthetic convert-produced zarr; verify output shape and that `n_matched_rows + n_unmatched_rows == T_reference` | `tests/align/test_integration.py` | `pytest` |
-| Cross-tool | The aligned zarr opens cleanly in `zarr-rs` via a tiny Rust test | `crates/rust-core/tests/cross_format_smoke.rs` | `cargo test` |
+| Cross-tool | The aligned zarr opens cleanly in `zarrs` via a tiny Rust test | `crates/rust-core/tests/cross_format_smoke.rs` | `cargo test` |
 | Numerical equivalence | `nearest_indices` produces identical output to `neo_qa4raster.adjustments.temporal_match._nearest_indices` on a shared fixture | `crates/ref-tests/test_align_equivalence.py` | CI |
 
 Fixtures:
@@ -391,7 +391,7 @@ The module is "done for v1" when:
    ISMN-derived comparison and produces a valid pair-aligned
    zarr.
 2. The output zarr opens cleanly in `zarr-python` (verified by a
-   `pytest`) and in `zarr-rs` (verified by `cross_format_smoke`).
+   `pytest`) and in `zarrs` (verified by `cross_format_smoke`).
 3. `n_matched_rows + n_unmatched_rows == T_reference` for every
    pair (verified by integration test).
 4. `ref-tests` confirms `nearest_indices` produces identical

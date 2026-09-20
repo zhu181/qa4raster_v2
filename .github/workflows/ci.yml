@@ -41,9 +41,12 @@ jobs:
           persist-credentials: false
 
       - name: install rust (pinned via rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@e3f71ac6b4551c5175c41d3641fbf3e4b8d4d57d # 1.74.0
+        uses: dtolnay/rust-toolchain@e3f71ac6b4551c5175c41d3641fbf3e4b8d4d57d # 1.91.0
         with:
-          toolchain: 1.74
+          # Pinned explicitly for reproducibility even though
+          # rust-toolchain.toml already declares 1.91 (see
+          # rust-toolchain.toml for the MSRV bump history).
+          toolchain: 1.91
           components: rustfmt, clippy
 
       - name: install python (pinned via .python-version)
@@ -79,7 +82,7 @@ jobs:
           persist-credentials: false
 
       - name: install rust (pinned via rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # 1.74.0
+        uses: dtolnay/rust-toolchain@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # 1.91.0
 
       - name: cargo build --workspace
         run: cargo build --workspace --release
@@ -99,7 +102,7 @@ jobs:
           persist-credentials: false
 
       - name: install rust (pinned via rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # 1.74.0
+        uses: dtolnay/rust-toolchain@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # 1.91.0
         with:
           components: rustfmt, clippy
 

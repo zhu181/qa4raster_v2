@@ -22,7 +22,7 @@ equivalence contracts are enforced, each backed by a test category:
    on the same input.
 3. **Schema compatibility.** Zarr stores produced by `convert`,
    `align`, and `rust-core` open cleanly in both `zarr-python` and
-   `zarr-rs`.
+   `zarrs`.
 
 `ref-tests` is not a runtime module. It lives under `crates/ref-tests/`
 as a workspace member, runs in CI on every commit, and gates merges.
@@ -87,7 +87,7 @@ crates/ref-tests/                ← workspace member, depends on rust-core + py
 ├── tests/                        # integration tests
 │   ├── metric_equivalence.rs     # one test per PAIRWISE / TCOL / STABILITY metric
 │   ├── matching_equivalence.rs   # _nearest_indices vs neo_qa4raster
-│   ├── schema_compatibility.rs   # every output zarr opens in zarr-rs and zarr-python
+│   ├── schema_compatibility.rs   # every output zarr opens in zarrs and zarr-python
 │   └── end_to_end.rs             # full pipeline on a real-data fixture
 ├── python/                       # Python tests that drive the end-to-end pipeline
 │   ├── test_pipeline_e2e.py
@@ -226,7 +226,7 @@ without updating both `align` and `neo_qa4raster`.
 ### 3. Schema compatibility (Rust + Python, per-output)
 
 Every zarr store this library produces must open in both
-`zarr-python` and `zarr-rs`:
+`zarr-python` and `zarrs`:
 
 ```rust
 // crates/ref-tests/tests/schema_compatibility.rs
@@ -234,9 +234,9 @@ Every zarr store this library produces must open in both
 #[test]
 fn convert_output_opens_in_zarr_python() {
     let zarr = fixtures::convert_output("smap_one_year.zarr");
-    // Open with zarr-rs
-    let store = zarr_rs::storage::ReadableStorage::new(&zarr).unwrap();
-    let g = zarr_rs::Group::open(store).unwrap();
+    // Open with zarrs
+    let store = zarrs::storage::ReadableStorage::new(&zarr).unwrap();
+    let g = zarrs::Group::open(store).unwrap();
     assert!(g.array("time").is_ok());
     assert!(g.array("soil_moisture").is_ok());
     // ... verify shape, dtype

@@ -45,8 +45,8 @@ The science side is pinned: metric definitions and output shapes match
 
 | Layer | Choice | Reason |
 |---|---|---|
-| Language | Rust (edition 2021, MSRV 1.91) | User decision; fits Windows + Linux + CPU-first + zarr-rs story. **MSRV was bumped 1.74 → 1.75 → 1.85 → 1.91 in Task 5** because (a) every `zarrs` release on crates.io (0.14 onward) requires Rust ≥ 1.75, (b) many of `zarrs`'s transitive deps moved to `edition = "2024"` (which Cargo only stabilises in 1.78 and most require ≥ 1.85 for), and (c) `zarrs 0.23.x` itself sets `rust-version = "1.91"`. Bumping straight to 1.91 lets us use the latest `zarrs` release with no transitive-dep pinning. The original 1.74 floor was an oversight — `zarr-rs` was never in the 1.74-compatible set. |
-| zarr I/O | `zarr-rs` (latest stable, currently `0.23.x`) | Only actively-maintained pure-Rust zarr v2/v3 reader+writer. |
+| Language | Rust (edition 2021, MSRV 1.91) | User decision; fits Windows + Linux + CPU-first + `zarrs` story. **MSRV was bumped 1.74 → 1.75 → 1.85 → 1.91 in Task 5** because (a) every `zarrs` release on crates.io (0.14 onward) requires Rust ≥ 1.75, (b) many of `zarrs`'s transitive deps moved to `edition = "2024"` (which Cargo only stabilises in 1.78 and most require ≥ 1.85 for), and (c) `zarrs 0.23.x` itself sets `rust-version = "1.91"`. Bumping straight to 1.91 lets us use the latest `zarrs` release with no transitive-dep pinning. The original 1.74 floor was an oversight — `zarr-rs` was never in the 1.74-compatible set. |
+| zarr I/O | `zarrs` (latest stable, currently `0.23.x`; formerly published as `zarr-rs`) | Only actively-maintained pure-Rust zarr v2/v3 reader+writer. The crate was renamed `zarr-rs` → `zarrs` upstream; we track `zarrs`. |
 | Numeric arrays | `ndarray` + `rayon` | Idiomatic for `(T, N)` tensors; rayon for parallel iterators over pixel chunks. |
 | Parallelism | `rayon` thread pool, sized to physical cores | Predictable; no async runtime needed for compute-bound work. |
 | Errors | `thiserror` for library errors, `anyhow` only in `main` / examples | Stable error surface across the FFI boundary. |
@@ -90,7 +90,7 @@ crates/rust-core/
 │   ├── api.rs              # the stable surface pyo3-bindings consumes
 │   ├── dataset/
 │   │   ├── mod.rs          # DatasetStore: typed handle over a zarr group
-│   │   ├── reader.rs       # zarr-rs read of a single dataset
+│   │   ├── reader.rs       # zarrs read of a single dataset
 │   │   └── schema.rs       # metric schema (mirrors neo_qa4raster/io/schema.py)
 │   ├── metrics/
 │   │   ├── mod.rs
@@ -103,7 +103,7 @@ crates/rust-core/
 │   │   └── plan.rs         # job graph: which (dataset_pair, metric) tuples to compute
 │   └── output/
 │       ├── mod.rs          # ResultStore: write outputs to zarr
-│       └── writer.rs       # the actual zarr-rs writes
+│       └── writer.rs       # the actual zarrs writes
 └── tests/
     ├── fixtures/           # tiny hand-crafted zarr fixtures (committed)
     ├── pairwise_smoke.rs   # one test per pairwise metric against a fixture
@@ -315,7 +315,7 @@ The module is "done for v1" when:
    × T_total × 8` bytes) on the standard fixture, independent of
    `N_pixels`. Verified by the `streaming_smoke` property test.
 5. The output zarr store, opened by `analysis-reader` (or directly
-   via `zarr-rs` / `zarr-python`), contains arrays at the paths and
+   via `zarrs` / `zarr-python`), contains arrays at the paths and
    shapes documented in `neo_qa4raster/io/schema.py`.
 6. `ref-tests` passes the cross-crate equivalence checks against
    `neo_qa4raster` on the standard fixture set.

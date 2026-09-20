@@ -75,7 +75,7 @@ Three-layer shape:
                            ▼
 ┌────────────────────────────────────────────────────────────┐
 │  Layer 2: Rust core                                        │
-│           - zarr-rs: read / write chunked arrays            │
+│           - zarrs: read / write chunked arrays            │
 │           - streaming loop: chunk in, metrics out          │
 │           - pairwise / tcol / bootstrap CIs                │
 │           - pyo3 bindings for the Python surface           │
