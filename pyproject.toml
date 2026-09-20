@@ -1,0 +1,84 @@
+[project]
+# Foundation slice (Task 3). Runtime deps are minimal here; the
+# real dependency surface is added by Phase 3+ tasks that
+# actually need them. Per AGENTS.md "Ask first", adding runtime
+# dependencies is a deliberate act and lives at the task that
+# needs them, not in the foundation slice.
+name = "next_qa4raster"
+version = "0.1.0-dev"
+description = "Soil-moisture cross-validation library (Rust kernel + Python surface)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "next_qa4raster contributors" },
+]
+keywords = ["soil-moisture", "validation", "zarr", "remote-sensing"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Scientific/Engineering :: Hydrology",
+]
+
+dependencies = [
+    # Populated in Phase 3+ (pyo3-bindings brings in the compiled
+    # extension; analysis-reader brings in pydantic, xarray, etc.).
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+    "hypothesis>=6.100",
+    # maturin is added in Task 10 when pyo3-bindings becomes a
+    # real pyo3 extension. Listed here for visibility so the
+    # editor knows it's coming.
+]
+
+[build-system]
+# Foundation slice (Task 3) uses hatchling as the build backend
+# because the compiled extension does not exist yet. In Task 10
+# (pyo3-bindings scaffold), this is switched to maturin:
+#   requires = ["maturin>=1.7"]
+#   build-backend = "maturin"
+#   [tool.maturin]
+#   manifest-path = "crates/pyo3-bindings/Cargo.toml"
+#   module-name = "next_qa4raster._native"
+# At that point `cargo build -p pyo3-bindings` produces the
+# `_native` extension module.
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/next_qa4raster"]
+
+[tool.hatch.build.targets.sdist]
+# When the extension lands, switch to:
+#   include = ["src", "Cargo.toml", "crates/pyo3-bindings"]
+# For now the sdist only carries pure Python.
+include = ["src"]
+
+[tool.uv]
+package = true
+
+[tool.pytest.ini_options]
+# Test discovery: pytest collects from `tests/` and from each
+# member crate's `tests/` directory (mapped via rootdir).
+testpaths = ["tests", "crates/ref-tests/python", "crates/pyo3-bindings/tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+# Foundation defaults. Per-file overrides come later as needed.
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+# Tests are allowed to assert, raise, and import in any order.
+"tests/**/*.py" = ["E402"]

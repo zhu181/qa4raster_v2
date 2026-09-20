@@ -1,0 +1,68 @@
+[project]
+# `next_qa4raster_convert` — the one-off per-dataset zarr
+# converter. Reuses ``neo_qa4raster`` readers to consume raw
+# HDF5 / NetCDF / ISMN files and writes self-contained per-dataset
+# zarr (with native time axes) that the rest of the pipeline
+# consumes.
+#
+# Lives at ``tools/convert/`` per ``tasks/plan.md`` § Architecture
+# Decisions and is released independently from
+# ``next_qa4raster``. Not imported by the library at runtime; it
+# only writes zarr that downstream modules read.
+name = "next_qa4raster_convert"
+version = "0.1.0-dev"
+description = "Per-dataset zarr converter for next_qa4raster."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "next_qa4raster contributors" },
+]
+
+dependencies = [
+    # The reader adapter delegates to neo_qa4raster's reader
+    # registry. Path-pinned to the sibling source tree per
+    # `docs/intent/next-qa4raster.md` ("Reuses neo_qa4raster's
+    # reader code unchanged"). When neo_qa4raster ships a PyPI
+    # release, swap to a versioned dep here.
+    "neo_qa4raster",
+    # zarr-python owns the per-dataset zarr shape that convert
+    # writes. Both zarr-rs (rust-core) and zarr-python (everything
+    # else) round-trip it.
+    "zarr>=2.16",
+    "numpy",
+    "pyyaml",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+]
+
+[project.scripts]
+# CLI entry point added in Task 8 (convert scaffold + reader
+# adapter). Empty for the foundation slice so `pip install` does
+# not require a not-yet-existing entry point module.
+
+[build-system]
+# Pure-Python package; no compiled extension.
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.uv.sources]
+# Path source for the sibling neo_qa4raster project. uv reads
+# this when resolving `neo_qa4raster` from `tools/convert/`.
+# Plain `pip install` ignores this section — for pip, install
+# neo_qa4raster separately first or document the path in
+# SPEC-dist.md (Task 18/19). Cross-platform: works on Windows
+# and Linux as long as the source tree is checked out at the
+# expected sibling location.
+neo_qa4raster = { path = "../../../neo_qa4raster", editable = true }
