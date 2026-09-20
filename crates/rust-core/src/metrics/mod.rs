@@ -1,18 +1,21 @@
 //! Metric kernels: pairwise, triple collocation, stability, and
 //! bootstrap confidence intervals.
 //!
-//! Submodule population (per `tasks/todo.md`):
+//! Per `specs/SPEC-rust-core.md` § Project Structure:
 //!
-//! - [`pairwise`] — populated in Task 7 (PAIRWISE_METRICS).
-//! - [`tcol`] — populated in Task 7 (TCOL_METRICS).
-//! - [`stability`] — populated in Task 7 (STABILITY_METRICS).
-//! - [`bootstrap`] — populated in Task 7.
+//! - [`pairwise`] — re-export of [`crate::dataset::schema::PairwiseMetric`]
+//!   plus the per-metric kernels (Task 7).
+//! - [`tcol`] — re-export of [`crate::dataset::schema::TcolMetric`]
+//!   plus the SNR / err_std / beta kernels (Task 7).
+//! - [`stability`] — re-export of
+//!   [`crate::dataset::schema::StabilityMetric`] plus the Theil-Sen
+//!   kernels (Task 7).
+//! - [`bootstrap`] — percentile / basic / BCa confidence intervals (Task 7).
 //!
-//! This file declares the `PairwiseMetric` enum stub that the
-//! public API ([`crate::api::MetricSpec::Pairwise`]) references.
-//! It is marked `#[non_exhaustive]` so Task 6 can add variants
-//! without breaking the API contract. The `serde` derives (used by
-//! the binding layer) land with Task 6.
+//! The canonical metric enum definitions live in
+//! [`crate::dataset::schema`]; the submodules below re-export them for
+//! ergonomic call sites (`metrics::pairwise::PairwiseMetric`). The
+//! enum themselves are `#[non_exhaustive]`.
 
 #![allow(clippy::module_inception)]
 
@@ -21,17 +24,9 @@ pub mod pairwise;
 pub mod stability;
 pub mod tcol;
 
-/// One pairwise metric, named to match the keys in
-/// `neo_qa4raster/src/neo_qa4raster/io/schema.py::PAIRWISE_METRICS`.
+/// Re-export of the canonical pairwise metric enum.
 ///
-/// `#[non_exhaustive]` lets Task 6 add new entries without breaking
-/// downstream pattern matches. External crates must add a `_` arm.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum PairwiseMetric {
-    /// Placeholder until Task 6 mirrors the Python schema. The
-    /// real variants (`PearsonR`, `SpearmanR`, `RMSD`, …) land in
-    /// [`pairwise`].
-    #[doc(hidden)]
-    _Unspecified,
-}
+/// New code should prefer importing from [`crate::dataset::schema`] so
+/// the schema home stays unambiguous. This alias exists for
+/// convenience and for back-compat with Task 5 callers.
+pub use crate::dataset::schema::PairwiseMetric;

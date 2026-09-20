@@ -13,8 +13,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::dataset::schema::PairwiseMetric;
 use crate::error::{CoreError, CoreResult};
-use crate::metrics::PairwiseMetric;
 
 // ---------------------------------------------------------------------------
 // Configuration
