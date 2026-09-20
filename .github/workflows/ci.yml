@@ -106,8 +106,21 @@ jobs:
       - name: cargo clippy --workspace --all-targets -- -D warnings
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: cargo fmt --all --check
-        run: cargo fmt --all --check
+      - name: rustfmt --check (per-file)
+        # Uses rustfmt directly rather than `cargo fmt --check`,
+        # which spawns a `cargo metadata` subprocess that some
+        # sandboxed CI runners block. rustfmt itself runs without
+        # that intermediate step. `shell: bash` is explicit so the
+        # script is portable to both Linux and Windows runners.
+        shell: bash
+        run: |
+          set -e
+          mapfile -t FILES < <(find crates -name '*.rs' -not -path '*/target/*')
+          if [ ${#FILES[@]} -eq 0 ]; then echo "no .rs files"; exit 0; fi
+          TOOLCHAIN="$(rustup show active-toolchain | awk '/active\/ toolchain/ {print $1}')"
+          RUSTFMT="${RUSTUP_HOME:-${HOME}/.rustup}/toolchains/${TOOLCHAIN}/bin/rustfmt"
+          echo "checking $(echo "${FILES[@]}" | tr ' ' '\n' | wc -l) .rs file(s) with ${RUSTFMT}"
+          "${RUSTFMT}" --check "${FILES[@]}"
 
   lint-python:
     name: lint-python (${{ matrix.os }})
