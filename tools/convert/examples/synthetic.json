@@ -1,0 +1,13 @@
+{
+  "dataset": {
+    "short_name": "synthetic_demo",
+    "reader": "synthetic",
+    "storage_path": "synthetic://ignore",
+    "variable": { "short_name": "soil_moisture" },
+    "bbox": [-90.0, -180.0, 90.0, 180.0]
+  },
+  "time_range": ["2020-01-01", "2020-01-10"],
+  "chunk_hint_pixels": 256,
+  "idempotency": "mtime",
+  "output": "F:/DATA/zarr/synthetic_demo.zarr"
+}
