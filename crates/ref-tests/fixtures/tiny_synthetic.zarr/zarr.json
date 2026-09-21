@@ -1,0 +1,9 @@
+{
+  "attributes": {
+    "q4r_role": "align-pair",
+    "q4r_n_timesteps": 30,
+    "q4r_n_pixels": 4
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

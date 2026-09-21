@@ -6,10 +6,49 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# No dependencies yet — populated in Task 14 (ref-tests scaffold +
-# fixtures + tolerance). Keeping this crate empty for Task 2
-# means the workspace build verifies the skeleton compiles on its
-# own.
+# Task 14 (ref-tests scaffold + fixtures + tolerance) — declares
+# the dependencies for the integration-gate test harness per
+# `specs/SPEC-ref-tests.md` § Tech Stack.
+#
+# We deliberately depend on `rust-core` (the metric kernel) and
+# `zarrs` / `ndarray` (for opening + decoding the committed
+# fixtures), but **not** on `pyo3-bindings` — the Python glue lives
+# in `crates/ref-tests/python/` and is exercised by `pytest`, not by
+# `cargo test`. Keeping the dependency surface minimal here also
+# means the harness builds on systems without a Python
+# interpreter available.
+#
+# Why each dep:
+#
+# - `rust-core`: every per-metric equivalence test calls into
+#   `rust_core::metrics::pairwise::*` (and the matching tcol /
+#   stability kernels) on the committed fixture's per-pixel
+#   columns and compares against the committed reference arrays.
+# - `zarrs`: needed to open the committed `fixtures/tiny_synthetic.zarr/`
+#   group at test time. The schema-compatibility tests in Task 15
+#   will share this.
+# - `ndarray`: aligned-zarr decoding from `zarrs`'s byte buffers
+#   into the `&[f64]` slices the metric kernels consume. Same path
+#   the streaming runner uses (Task 7d).
+# - `approx`: idiomatic `assert_relative_eq!` / `assert_abs_diff_eq!`
+#   for the per-metric tolerance check; matches the existing
+#   rust-core test style.
+# - `tempfile`: scoped scratch dirs for the end-to-end Task 15
+#   pipeline runs (Task 14 doesn't need it yet, but it's part of
+#   the published contract so we wire it now to avoid a
+#   `Cargo.toml` churn mid-Phase-4).
+
+[dependencies]
+rust-core = { path = "../rust-core" }
+zarrs = "0.23"
+ndarray = "0.16"
+approx = "0.5"
+tempfile = "3"
+# `thiserror` powers the diagnostic enums in `src/error.rs`.
+# Picked over a hand-rolled `impl std::error::Error` so the
+# `#[source]` chaining reads cleanly in the failure modes
+# `AlignedFixture::open` reports.
+thiserror = "2"
 
 [lib]
 name = "ref_tests"

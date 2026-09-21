@@ -1,0 +1,13 @@
+{
+  "aligned_at": "2026-09-21T04:30:53+00:00",
+  "aligner_version": "next_qa4raster 0.1.0-dev",
+  "comparison": "D:\\1_Sources\\next_qa4raster\\target\\test-output\\ref-tests-fixture-build\\597100946fbc4665b6cd29b342df9e79\\comparison.zarr",
+  "n_comparison_timesteps": 30,
+  "n_matched_rows": 30,
+  "n_reference_timesteps": 30,
+  "n_unmatched_rows": 0,
+  "reference": "D:\\1_Sources\\next_qa4raster\\target\\test-output\\ref-tests-fixture-build\\597100946fbc4665b6cd29b342df9e79\\reference.zarr",
+  "variable": "soil_moisture",
+  "version": 1,
+  "window_hours": 12.0
+}

@@ -13,6 +13,35 @@ pub use crate::dataset::schema::StabilityMetric;
 
 use super::stats;
 
+/// Theil-Sen slope-per-decade. Public re-export of the
+/// kernel that backs [`stability_slopes`] and the streaming
+/// runner's stability block. Per `specs/SPEC-ref-tests.md` §
+/// "1. Metric equivalence" the per-metric equivalence test
+/// calls this directly on per-pixel series; making it public
+/// avoids a parallel implementation in the test harness.
+///
+/// Returns `slope * 10` — same convention as
+/// `neo_qa4raster.indicators.stability.theil_sen_per_decade`.
+/// Returns `NaN` for series with fewer than 2 valid pairs.
+#[must_use]
+pub fn theil_sen_per_decade(values: &[f64], years: &[f64]) -> f64 {
+    stats::theil_sen_per_decade(values, years)
+}
+
+/// Mean of a series. Public re-export of the
+/// `stats::mean` helper used by the streaming runner's
+/// stability block (specifically the unbiased-RMSD baseline
+/// computation). Per `SPEC-ref-tests.md` § "1. Metric
+/// equivalence" the per-metric equivalence test calls this
+/// directly so it can build the same per-pixel `urmsd`
+/// series the streaming runner uses.
+///
+/// Returns `NaN` on empty input.
+#[must_use]
+pub fn mean(values: &[f64]) -> f64 {
+    stats::mean(values)
+}
+
 /// Theil-Sen slope-per-decade for a `metric_by_year` mapping.
 ///
 /// Mirrors `neo_qa4raster.indicators.stability.stability_slopes`: for
@@ -51,7 +80,7 @@ where
                 "urmsd" => "bulk|slopeurmsd",
                 _ => unreachable!(),
             },
-            stats::theil_sen_per_decade(&values, &years),
+            theil_sen_per_decade(&values, &years),
         );
     }
     out

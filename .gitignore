@@ -38,6 +38,16 @@ uv.lock.bak
 # zarr stores (do not commit binary data; regenerate via fixtures)
 *.zarr/
 **/.zarr/
+# EXCEPTION (SPEC-ref-tests.md § Acceptance criteria: "Fixture
+# corpus is committed to the repo"): the ref-tests fixture corpus
+# IS committed — it is the integration gate's pin against
+# neo_qa4raster, and regenerating it requires the full
+# convert + align pipeline. The committed stores are tiny
+# (a few KB each, one bbox / one year) so the binary-blob
+# concern behind the *.zarr/ rule above is minimal here.
+# Negating the directory pattern is required: git cannot
+# re-include a file whose parent directory is excluded.
+!crates/ref-tests/fixtures/*.zarr/
 
 # IDE / editor
 .idea/
