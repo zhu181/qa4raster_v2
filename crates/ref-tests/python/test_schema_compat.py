@@ -154,7 +154,12 @@ def test_rust_core_result_opens_in_zarr_python(tmp_path):
     )}
     tcol_names = {"tcol_snr", "tcol_err_std", "tcol_beta"}
     stability_names = {"stability_bulk_slopeR", "stability_bulk_slopeBIAS", "stability_bulk_slopeurmsd"}
-    assert set(g.array_keys()) == pairwise_names | tcol_names | stability_names
+    # Task 17 — the writer copies the reference grid's auxiliary
+    # coordinate arrays into the result store so the analysis-reader
+    # can attach them as xarray coords (SPEC-analysis-reader.md §
+    # Resolved Decisions OQ3 = A).
+    aux_names = {"lat", "lon", "gpi"}
+    assert set(g.array_keys()) == pairwise_names | tcol_names | stability_names | aux_names
 
     for name in pairwise_names | stability_names:
         assert g[name].dtype == np.float64, name
@@ -162,6 +167,18 @@ def test_rust_core_result_opens_in_zarr_python(tmp_path):
     for name in tcol_names:
         assert g[name].dtype == np.float64, name
         assert g[name].shape == (4, 3), name
+    # Aux coordinates: lat/lon (N,) f64, gpi (N,) int64 — copied
+    # verbatim from the reference store.
+    assert g["lat"].dtype == np.float64, "lat"
+    assert g["lon"].dtype == np.float64, "lon"
+    assert g["gpi"].dtype == np.int64, "gpi"
+    assert g["lat"].shape == (4,), "lat"
+    assert g["lon"].shape == (4,), "lon"
+    assert g["gpi"].shape == (4,), "gpi"
+    # The aux values match the committed fixture's reference grid.
+    assert bool(np.array_equal(g["lat"][:], lat)), "lat values copied verbatim"
+    assert bool(np.array_equal(g["lon"][:], lon)), "lon values copied verbatim"
+    assert bool(np.array_equal(g["gpi"][:], gpi)), "gpi values copied verbatim"
 
     # The run sidecar parses and carries the summary counts.
     run_json = json.loads((Path(g.store.root) / ".q4r" / "run.json").read_text(encoding="utf-8"))

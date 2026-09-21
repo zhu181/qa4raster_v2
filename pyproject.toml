@@ -39,6 +39,17 @@ dependencies = [
     # `next_qa4raster.config`; pydantic is the documented choice
     # in the spec.
     "pydantic>=2.6",
+    # Task 17 (analysis-reader `ResultReader`) consumes the
+    # `rust-core` output zarr via xarray so downstream analysis
+    # code (plotting, sweeps) can read it without knowing zarr
+    # exists (SPEC-analysis-reader.md § Public Python Surface
+    # `as_xarray`). `to_netcdf` is the qa4sm-reader-compatible
+    # export; netCDF4 is the canonical writer chosen for the
+    # v1 surface (asked the user about this; netCDF4 ships
+    # unconditionally so the documented public surface works
+    # out of the box).
+    "xarray>=2024.1",
+    "netCDF4>=1.6",
 ]
 
 [project.optional-dependencies]

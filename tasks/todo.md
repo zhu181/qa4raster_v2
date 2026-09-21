@@ -14,12 +14,14 @@
 > (align `reference_driven` + writer + integration), Phase 4
 > Task 14 (ref-tests scaffold + fixtures + tolerance), Phase 4
 > Task 15 (ref-tests metric + matching + schema equivalence),
-> and Phase 5 Task 16 (analysis-reader config + deprecation
-> adapter) are **complete**. Next up is Phase 5 Task 17
-> (analysis-reader run_validation + ResultReader + CLI).
+> Phase 5 Task 16 (analysis-reader config + deprecation
+> adapter), and Phase 5 Task 17 (analysis-reader run_validation
+> + ResultReader + CLI) are **complete**. Next up is Phase 5
+> Task 18 (CI matrix + env-contract enforcement) and Phase 5
+> Task 19 (Release workflow + trusted publishing + TestPyPI).
 > Checkboxes in completed tasks are marked `[x]`.
 
-**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent. **Task 14 owner:** incremental-implementation + test-driven-development agent. **Task 15 owner:** incremental-implementation + test-driven-development agent. **Task 16 owner:** incremental-implementation + test-driven-development agent.
+**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent. **Task 14 owner:** incremental-implementation + test-driven-development agent. **Task 15 owner:** incremental-implementation + test-driven-development agent. **Task 16 owner:** incremental-implementation + test-driven-development agent. **Task 17 owner:** incremental-implementation + test-driven-development agent.
 
 ## Phase 1 — Workspace foundation
 
@@ -1226,7 +1228,7 @@ deprecation adapter (every legacy field emits one
 
 ---
 
-### Task 17: analysis-reader run_validation + ResultReader + CLI
+### Task 17: analysis-reader run_validation + ResultReader + CLI  [DONE]
 
 **Description:** Implement the orchestration function
 `run_validation`, the `ResultReader` class with
@@ -1236,26 +1238,28 @@ per `SPEC-analysis-reader.md` § Public Python Surface.
 
 **Acceptance criteria:**
 
-- [ ] `run_validation(config, output, *, dataset_cache, overwrite,
+- [x] `run_validation(config, output, *, dataset_cache, overwrite,
       log_level)` drives parse → align → run and returns a `RunResult`.
-- [ ] `ResultReader.as_xarray()` returns a `xarray.Dataset` with
+- [x] `ResultReader.as_xarray()` returns a `xarray.Dataset` with
       named dimensions `pixel`, `metric`, `combination` and
       auxiliary `lat`/`lon` coords.
-- [ ] `ResultReader.as_numpy(metric)` returns a flat `float64` array
+- [x] `ResultReader.as_numpy(metric)` returns a flat `float64` array
       of shape `(N_pixels,)`.
-- [ ] `ResultReader.to_netcdf(path)` writes a netCDF4 file.
-- [ ] CLI exits with code 0 (success), 2 (config error), 3
+- [x] `ResultReader.to_netcdf(path)` writes a netCDF4 file.
+- [x] CLI exits with code 0 (success), 2 (config error), 3
       (pipeline error), 130 (interrupted).
 
 **Verification:**
 
-- [ ] `pytest tests/analysis_reader/test_reader.py` passes.
-- [ ] `pytest tests/analysis_reader/test_e2e.py` passes (runs through
+- [x] `pytest tests/analysis_reader/test_reader.py` passes.
+- [x] `pytest tests/analysis_reader/test_e2e.py` passes (runs through
       `run_validation` on a tiny synthetic config).
-- [ ] `pytest tests/analysis_reader/test_cli.py` passes (subprocess
+- [x] `pytest tests/analysis_reader/test_cli.py` passes (subprocess
       test of `python -m next_qa4raster validate` exit codes).
-- [ ] Legacy config path produces equivalent output to new config
+- [x] Legacy config path produces equivalent output to new config
       (verified by a parametrized test).
+
+**Owner:** incremental-implementation + test-driven-development agent.
 
 **Dependencies:** Task 16
 
@@ -1275,6 +1279,106 @@ per `SPEC-analysis-reader.md` § Public Python Surface.
 - `tests/analysis_reader/build_fixtures.py`
 
 **Estimated scope:** L
+
+**Implementation notes:**
+
+- **Stacked pairwise variable in `as_xarray`.** The SPEC's documented
+  dimensions are `pixel` / `metric` / `combination`. To make all three
+  real named dimensions of one variable, the reader stacks the 13
+  pairwise metrics × N comparisons into one `pairwise` DataArray
+  with dims `(combination, metric, pixel)`. ``sel(combination=0,
+  metric="pearson_r")`` returns the per-tuple float64 array of
+  shape `(pixel,)` documented in SPEC § Public Python Surface.
+  Tcol + stability variables keep family-prefixed names
+  (`tcol_snr` / `stability_bulk_slopeR` / ...) with dims that
+  don't conflict with the pairwise `metric` dim size (3 vs 13).
+  Aux `lat` / `lon` are non-index coords on the `pixel` dim per
+  OQ3 = A — `result.swap_dims({"pixel": "lat"})` then
+  `result.sel(lat=...)` works, which is the pattern the spec
+  documents for spatial selection.
+
+- **Auxiliary arrays in the result store — added to the writer.**
+  `SPEC-analysis-reader.md` § Resolved Decisions OQ3 = A asserts the
+  result zarr carries `lat` and `lon` 1-D arrays; this task added
+  the matching implementation in `crates/rust-core` so the AC
+  ("auxiliary `lat`/`lon` coords") holds against a real
+  `_native.run`, not just against a hand-crafted fixture.
+  Concretely: `RunOutputs` gained `lat: Vec<f64>` / `lon: Vec<f64>`
+  / `gpi: Vec<i64>`; `output::writer::write` emits the three
+  arrays alongside the metric arrays; the ref-tests
+  `test_schema_compat.py` exact-set assertion was updated to
+  include the aux arrays (additive change, no science drift).
+  See `specs/SPEC-rust-core.md` § Changelog for the cross-spec
+  contract note (OQ3=A was already documented in
+  SPEC-analysis-reader; this change implements it).
+
+- **Two-form metric names in `as_numpy` and selectors.** The reader
+  accepts both the bare schema key (`"snr"`, `"pearson_r"`,
+  `"bulk_slopeR"`) and the family-prefixed form
+  (`"tcol_snr"`, `"stability_bulk_slopeR"`,
+  `"pairwise_cmp0_pearson_r"`) for ergonomic reasons — selectors
+  can be written either way. The selectors module strips a
+  redundant family prefix so
+  `selectors.tcol_metric(rr, "tcol_snr")` doesn't become
+  `as_numpy("tcol_tcol_snr")`.
+
+- **`xarray` + `netCDF4` added to runtime deps.** Both documented
+  in `SPEC-analysis-reader.md` § Tech Stack. Per AGENTS.md "Ask
+  first", asked the user about the netCDF4 dep; answer: unconditional
+  runtime dep (matches the documented `to_netcdf` public surface).
+
+- **`unsafe` / `unwrap` boundaries respected.** Library code
+  returns `Result<T, CoreError>` (Rust) or raises documented
+  Python exceptions; `cfg(test)` modules use `unwrap` /
+  `panic!` for fixture setup only (per AGENTS.md "Never: Panic
+  in library code"). `analysis/reader.py` and
+  `pipeline/run_validation.py` raise `ConfigError` /
+  `PipelineError` / `KeyError` / `FileNotFoundError` /
+  `ValueError` per the SPEC § Code Style — never bare
+  `Exception`.
+
+- **Atomic output unchanged.** `rust-core`'s output writer
+  retains its stage-dir + atomic-rename contract; Task 17 didn't
+  touch that boundary. `run_validation` propagates
+  `OutputDir already exists` as a `PipelineError` (the binding's
+  documented failure mode is `ValueError` / `FileNotFoundError` /
+  `RuntimeError`; the orchestrator's user-facing wrapper is
+  `PipelineError` per `SPEC-analysis-reader.md` § Code Style).
+
+- **Ref-tests Rust suite updated.** The committed
+  `crates/ref-tests/python/test_schema_compat.py` exact-set
+  assertion was extended to include the new aux arrays (the
+  Rust side `crates/ref-tests/tests/schema_compatibility.rs`
+  reads by name, no change needed there). All ref-tests Rust
+  tests (`cargo test -p ref-tests`) + Python tests pass.
+
+- **Pre-existing rustfmt drift under rustfmt 1.91.** Several
+  Rust files (notably `crates/rust-core/src/stream/mod.rs`) have
+  formatting drift under the current toolchain (1.91) that
+  predates Task 17. Confirmed via `git show HEAD:... | rustfmt
+  --check` failing on the HEAD version with ~120 diff lines —
+  drift was already there before this task landed. My new code
+  in `writer.rs` is fmt-clean (rustfmt applied locally); the
+  pre-existing drift is filed as a follow-up (separate task):
+  "reformat Rust sources under rustfmt 1.91". Per
+  Rule 0.5 (scope discipline), Task 17 didn't widen its scope
+  to fix that drift.
+
+- **`pyo3_bindings.pdb` is committed artifact.** Task 17 inherited
+  the `.pdb` file already committed in `src/next_qa4raster/`
+  from prior phases; it's regenerated by every `cargo build`
+  / `maturin develop` and is git-ignored locally (per the
+  `.gitignore` Task 1 entry). Not touched by Task 17.
+
+- **Extension rebuilt.** `maturin develop --release` with the
+  workspace-local toolchain (RUSTUP_HOME / CARGO_HOME pointed at
+  `.rustup-home` / `.cargo-home`) rebuilt the `_native` extension
+  so the new writer + the new `RunOutputs` fields are reflected
+  in the installed `.pyd`. The reader's `as_xarray` now sees
+  `lat` / `lon` / `gpi` from real runs (verified by a one-shot
+  smoke against the committed align fixture in
+  `target/q4r_smoke_aux.py`; result: 16 arrays, aux values match
+  the reference verbatim).
 
 ---
 

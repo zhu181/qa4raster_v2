@@ -9,13 +9,24 @@
 //! ```text
 //! <output_path>/
 //!   zarr.json                              # group metadata
+//!   lat/                                   # aux coordinate, shape (n_pixels,) float64
+//!   lon/                                   # aux coordinate, shape (n_pixels,) float64
+//!   gpi/                                   # aux coordinate, shape (n_pixels,) int64
 //!   pairwise_<ci>_<metric>/                # scalar arrays, shape (n_pixels,)
 //!   pairwise_<ci>_<metric>_ci/             # CI arrays, shape (n_pixels, 2) — only when bootstrap enabled
 //!   tcol_<metric>/                         # vec3 arrays, shape (n_pixels, 3)
 //!   tcol_<metric>_ci/                      # CI arrays, shape (n_pixels, 3, 2) — only when bootstrap enabled
-//!   stability_<metric>/                    # scalar arrays, shape (n_pixels,) — no CI in v1
+//!   stability_<metric>/                     # scalar arrays, shape (n_pixels,) — no CI in v1
 //!   .q4r/run.json                          # sidecar with RunSummary
 //! ```
+//!
+//! The `lat` / `lon` / `gpi` arrays are copied from the reference
+//! dataset so `analysis-reader` can attach them as auxiliary
+//! coordinates without re-opening the input store
+//! (SPEC-analysis-reader.md § Resolved Decisions OQ3 = A: "The
+//! result zarr already carries `lat` and `lon` 1-D arrays of
+//! length N_pixels; the reader attaches them as auxiliary
+//! coords").
 //!
 //! CI arrays follow the "tuple for metrics with CI" convention
 //! agreed at the Phase 2 checkpoint: each metric's output gains a
@@ -120,6 +131,7 @@ pub fn write(
 
     // Write each requested metric family.
     let write_result: CoreResult<()> = (|| {
+        write_aux_arrays(&store, outputs)?;
         write_pairwise_arrays(&store, outputs, config)?;
         write_pairwise_ci_arrays(&store, outputs, config)?;
         write_tcol_arrays(&store, outputs, config)?;
@@ -155,6 +167,29 @@ fn sibling_stage_path(output_path: &Path, run_id: &str) -> PathBuf {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "output".to_string());
     parent.join(format!("{file_name}.tmp-{run_id}"))
+}
+
+// ---------------------------------------------------------------------------
+// Auxiliary coordinate arrays (lat / lon / gpi)
+// ---------------------------------------------------------------------------
+
+/// Write the `lat` / `lon` / `gpi` auxiliary coordinate arrays
+/// copied from the reference dataset (see `RunOutputs` field docs).
+/// `analysis-reader` attaches these as xarray coords
+/// (SPEC-analysis-reader.md § Resolved Decisions OQ3 = A).
+fn write_aux_arrays(
+    store: &Arc<dyn WritableStorageTraits>,
+    outputs: &RunOutputs,
+) -> CoreResult<()> {
+    let n_pixels = outputs.summary.n_pixels;
+    debug_assert_eq!(outputs.lat.len(), n_pixels);
+    debug_assert_eq!(outputs.lon.len(), n_pixels);
+    debug_assert_eq!(outputs.gpi.len(), n_pixels);
+
+    write_scalar_array(store, "lat", n_pixels, &outputs.lat)?;
+    write_scalar_array(store, "lon", n_pixels, &outputs.lon)?;
+    write_scalar_array_i64(store, "gpi", n_pixels, &outputs.gpi)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -468,6 +503,39 @@ fn write_scalar_ci_array(
         .map_err(|e| CoreError::ZarrWrite {
             path: array_name.to_string().into(),
             source: format!("store scalar_ci chunk: {e}").into(),
+        })?;
+    Ok(())
+}
+
+/// 1-D int64 array writer for the `gpi` auxiliary coordinate.
+/// Mirrors [`write_scalar_array`] with the int64 dtype and a `0`
+/// fill value (gpi ids are never NaN-able).
+fn write_scalar_array_i64(
+    store: &Arc<dyn WritableStorageTraits>,
+    array_name: &str,
+    n_pixels: usize,
+    col: &[i64],
+) -> CoreResult<()> {
+    debug_assert_eq!(col.len(), n_pixels);
+    let path_str = format!("/{array_name}");
+    let path_ref: &str = &path_str;
+    let n = u64::try_from(n_pixels)
+        .map_err(|e| CoreError::Internal(format!("n_pixels {n_pixels} overflows u64: {e}")))?;
+    let array = ArrayBuilder::new(vec![n], vec![n], data_type::int64(), FillValue::from(0_i64))
+        .build(store.clone(), path_ref)
+        .map_err(|e| CoreError::ZarrWrite {
+            path: array_name.to_string().into(),
+            source: format!("create scalar i64 array: {e}").into(),
+        })?;
+    array.store_metadata().map_err(|e| CoreError::ZarrWrite {
+        path: array_name.to_string().into(),
+        source: format!("store scalar i64 array metadata: {e}").into(),
+    })?;
+    array
+        .store_chunk(&[0], col.to_vec())
+        .map_err(|e| CoreError::ZarrWrite {
+            path: array_name.to_string().into(),
+            source: format!("store scalar i64 chunk: {e}").into(),
         })?;
     Ok(())
 }

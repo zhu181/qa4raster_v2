@@ -466,3 +466,24 @@ next, since it directly consumes the `api.rs` surface, then
 pre-aligned-time-axis contract), then `analysis-reader` and
 `ref-tests`, then `dist`. Task-level breakdown for each module
 follows its own spec approval.
+
+## Changelog
+
+- v1 (initial, OQ1=C, OQ2=B): initial approved spec.
+- v2 (OQ3 revised): temporal matching moved out of `rust-core`
+  into the `align` module; `rust-core` operates on pre-aligned
+  `(T, N)` tensors and no longer owns window semantics.
+- Task 17 (2025): the output writer now emits auxiliary
+  coordinate arrays — `lat` (N,) f64, `lon` (N,) f64, `gpi` (N,)
+  int64 — copied from the reference dataset store into the result
+  zarr. This implements the cross-spec contract asserted by
+  `specs/SPEC-analysis-reader.md` § Resolved Decisions OQ3 = A
+  ("The result zarr already carries `lat` and `lon` 1-D arrays of
+  length N_pixels; the reader attaches them as auxiliary
+  coords"): the analysis-reader cannot attach aux coords unless
+  the kernel writes them, so `RunOutputs` now carries
+  `lat` / `lon` / `gpi` and `output::writer::write` emits them
+  alongside the metric arrays. No metric semantics changed; the
+  result schema gains three additive 1-D arrays (the ref-tests
+  schema-compatibility exact-set assertion was updated in the
+  same change).

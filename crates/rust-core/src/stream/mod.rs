@@ -93,6 +93,19 @@ pub struct RunOutputs {
     pub n_pairwise_ci_per_pixel: usize,
     /// Floats per pixel in `tcol_*_ci`. 0 when no bootstrap.
     pub n_tcol_ci_per_pixel: usize,
+    /// Per-pixel latitude of the reference grid, length `N`.
+    /// Copied from the reference store so the output writer can
+    /// emit the auxiliary coordinate arrays the analysis-reader
+    /// attaches as xarray coords (SPEC-analysis-reader.md §
+    /// Resolved Decisions OQ3 = A: "The result zarr already
+    /// carries `lat` and `lon` 1-D arrays of length N_pixels").
+    pub lat: Vec<f64>,
+    /// Per-pixel longitude of the reference grid, length `N`.
+    pub lon: Vec<f64>,
+    /// Per-pixel grid-point identifier, length `N`. Written to the
+    /// result store so downstream readers can join results back
+    /// onto the source grid's pixel ids.
+    pub gpi: Vec<i64>,
 }
 
 /// Per-pixel, per-chunk owned result produced inside a rayon worker.
@@ -553,6 +566,9 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
         n_tcol_per_pixel: tcol_per_pixel,
         n_pairwise_ci_per_pixel: pairwise_ci_per_pixel,
         n_tcol_ci_per_pixel: tcol_ci_per_pixel,
+        lat: ref_store.lat.clone(),
+        lon: ref_store.lon.clone(),
+        gpi: ref_store.gpi.clone(),
     })
 }
 
