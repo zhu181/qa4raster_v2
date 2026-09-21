@@ -12,13 +12,14 @@
 > config adapter + GIL release + error mapping), Phase 3 Task 12
 > (align scaffold + matching algorithm), Phase 3 Task 13
 > (align `reference_driven` + writer + integration), Phase 4
-> Task 14 (ref-tests scaffold + fixtures + tolerance), and
-> Phase 4 Task 15 (ref-tests metric + matching + schema
-> equivalence) are **complete**. Next up is Phase 5 Task 16
-> (analysis-reader config + deprecation adapter). Checkboxes in
-> completed tasks are marked `[x]`.
+> Task 14 (ref-tests scaffold + fixtures + tolerance), Phase 4
+> Task 15 (ref-tests metric + matching + schema equivalence),
+> and Phase 5 Task 16 (analysis-reader config + deprecation
+> adapter) are **complete**. Next up is Phase 5 Task 17
+> (analysis-reader run_validation + ResultReader + CLI).
+> Checkboxes in completed tasks are marked `[x]`.
 
-**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent. **Task 14 owner:** incremental-implementation + test-driven-development agent. **Task 15 owner:** incremental-implementation + test-driven-development agent.
+**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent. **Task 14 owner:** incremental-implementation + test-driven-development agent. **Task 15 owner:** incremental-implementation + test-driven-development agent. **Task 16 owner:** incremental-implementation + test-driven-development agent.
 
 ## Phase 1 — Workspace foundation
 
@@ -1091,7 +1092,10 @@ Python), end-to-end pipeline (Python).
 
 ---
 
-### Task 16: analysis-reader config + deprecation adapter
+### Task 16: analysis-reader config + deprecation adapter  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development
+agent.
 
 **Description:** Scaffold `src/next_qa4raster/config/` and
 `src/next_qa4raster/pipeline/` per `SPEC-analysis-reader.md` §
@@ -1102,32 +1106,123 @@ deprecation adapter (every legacy field emits one
 
 **Acceptance criteria:**
 
-- [ ] `config/schema.py` declares pydantic models for the new schema
+- [x] `config/schema.py` declares pydantic models for the new schema
       with per-field validators.
-- [ ] `config/load.py` parses both JSON paths and dicts, and emits
+- [x] `config/load.py` parses both JSON paths and dicts, and emits
       one `DeprecationWarning` per legacy field encountered.
-- [ ] `config/deprecations.py` holds the legacy → new mapping table
+- [x] `config/deprecations.py` holds the legacy → new mapping table
       with stacklevel-2 warnings.
-- [ ] `tests/analysis_reader/test_config.py` passes:
+- [x] `tests/analysis_reader/test_config.py` passes:
       one test per field type, one per legacy field.
 
 **Verification:**
 
-- [ ] `pytest tests/analysis_reader/test_config.py` passes.
-- [ ] A legacy-shape config loads without exception and emits exactly
-      one warning per legacy field across the session.
+- [x] `pytest tests/analysis_reader/test_config.py` passes (29
+      tests).
+- [x] A legacy-shape config loads without exception and emits
+      exactly one warning per legacy field across the session
+      (covered by the per-legacy-field tests and the
+      `test_parse_config_dispatches_to_adapter_and_loads_legacy_field`
+      end-to-end test).
 
 **Dependencies:** Task 11
 
 **Files likely touched:**
 
-- `src/next_qa4raster/config/__init__.py`
-- `src/next_qa4raster/config/schema.py`
-- `src/next_qa4raster/config/load.py`
-- `src/next_qa4raster/config/deprecations.py`
-- `tests/analysis_reader/test_config.py`
+- `pyproject.toml` — added `pydantic>=2.6` to runtime deps
+  (SPEC-analysis-reader.md § Tech Stack mandates pydantic v2
+  as the JSON parser; the runtime dep keeps `next_qa4raster`
+  users from needing a separate `uv sync` to use the config
+  layer).
+- `src/next_qa4raster/errors.py` — top-level
+  `NextQ4RasterError` + `ConfigError` (parse / validation
+  failures). `PipelineError` is declared in the same module so
+  Task 17 can raise it without adding a new file.
+- `src/next_qa4raster/config/__init__.py` — re-exports the
+  pydantic models + `adapt_legacy_to_new` + `parse_config`
+  for the public surface (per `SPEC-analysis-reader.md` §
+  Public Python Surface).
+- `src/next_qa4raster/config/schema.py` — pydantic v2 models
+  for the new JSON schema (`ConfigDict`, `DatasetConfig`,
+  `ComparisonConfig`, `BBoxConfig`, `MetricsConfig`,
+  `BootstrapConfig`); `time_range` is modelled as
+  `tuple[date, date] | None` to match the spec JSON shape
+  `["2017-01-01", "2021-12-31"]`; all models use
+  `extra="forbid"` to refuse silently-accepted fields.
+- `src/next_qa4raster/config/deprecations.py` — `adapt_legacy_to_new`
+  translates a `neo_qa4raster` `validation_run` shape to the
+  new schema and emits one `DeprecationWarning` per legacy
+  field with `stacklevel=2`. Supports every legacy field
+  listed in `SPEC-analysis-reader.md` § "v1
+  backwards-compatibility" plus unknown legacy keys (warn-and-
+  ignore, not hard error, so v1.0 users with custom
+  neo_qa4raster extensions do not break on load).
+- `src/next_qa4raster/config/load.py` — `parse_config(Path | dict)`
+  is the single entry point: read JSON, adapt, validate, wrap
+  `pydantic.ValidationError` as `next_qa4raster.errors.ConfigError`.
+- `tests/analysis_reader/__init__.py` — empty marker so the
+  test dir is a Python package (future tests in the same dir
+  will share the conftest).
+- `tests/analysis_reader/conftest.py` — sandbox-safe
+  `tmp_path` override + `cleanup_dead_symlinks` disable, same
+  pattern as `tests/align/conftest.py`.
+- `tests/analysis_reader/test_config.py` — 29 tests (14
+  schema / per-field + 11 per-legacy-field + 4 e2e /
+  passthrough / error-class).
 
 **Estimated scope:** M
+
+**Implementation notes:**
+
+- **`time_range` as `tuple[date, date]` to match the spec JSON
+  shape.** Pydantic v2 coerces ISO date strings inside the
+  tuple. The spec documents `"time_range":
+  ["2017-01-01", "2021-12-31"]` exactly (a 2-tuple of ISO
+  date strings), and modelling it as `tuple[date, date]` lets
+  callers construct `ConfigDict(...)` directly with date
+  objects in Python while the JSON shape stays a flat array.
+- **Two-form `metrics` field.** The legacy `metrics` field is
+  a list of strings; the new `metrics` field is a dict with
+  `scope` / `pairwise` / `tcol` / `stability` / `bootstrap`.
+  `_is_new_shape` distinguishes by `isinstance(..., list)` so
+  a `metrics=[...]` payload routes through the legacy
+  translator (with a warning) and a `metrics={...}` payload is
+  treated as new-shape (no warning). Mixed-shape payloads
+  (new-shape + any legacy key) also route through the legacy
+  translator so the user gets one warning per legacy key.
+- **One warning per legacy field, not per mapping.** The
+  `_LEGACY_FIELD_WARNINGS` table holds the warning message for
+  every recognised legacy field; the translator functions
+  emit one `warnings.warn(stacklevel=2)` per legacy key
+  encountered. Unknown legacy keys fall back to a generic
+  "'X' is a legacy field with no equivalent in next_qa4raster
+  v1" message (still one warning, still stacklevel=2).
+- **`extra="forbid"` everywhere.** Per SPEC § Boundaries
+  "Always: All JSON config field names use the new canonical
+  schema in v1+1." A pydantic model with `extra="forbid"`
+  raises `ValidationError` on any unknown field, which the
+  loader wraps as `ConfigError`. This is the assertion that
+  user typos do not silently round-trip into `None` fields.
+- **`ConfigError` is the only public parse-failure signal.**
+  Per SPEC § Code Style, every parse / validation failure
+  raises `ConfigError` (the documented public exception) and
+  never bare `Exception`. The tests pin this with
+  `pytest.raises(ConfigError, ...)` on the parse paths and
+  `pytest.raises(ValidationError, ...)` only on direct model
+  instantiation (the raw model layer).
+- **PipelineError declared in `errors.py` but unused by
+  Task 16.** Task 17's `run_validation` raises it; the class
+  is here so the family hierarchy is in one place.
+- **`uv pip install` requires `danger-full-access`**
+  sandbox permission because pydantic isn't in the local
+  uv cache and the sandbox blocks pyo3-style credential
+  acquisition (same note as Tasks 11 / 14 / 15). The
+  extension rebuild for `_native` was NOT needed for Task 16
+  (no Rust changes).
+- **No `pipeline/` dir created in Task 16.** Task 17 owns
+  that dir per `SPEC-analysis-reader.md` § Workspace
+  location. The `pipeline/run_validation.py` orchestration
+  function consumes `ConfigDict` as its input.
 
 ---
 
