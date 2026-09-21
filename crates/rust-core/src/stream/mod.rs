@@ -199,8 +199,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                 path: config.comparisons[i].path.clone(),
                 field: format!(
                     "comparison {i} has n_pixels={} != reference n_pixels={}",
-                    cs.n_pixels,
-                    ref_store.n_pixels
+                    cs.n_pixels, ref_store.n_pixels
                 ),
             });
         }
@@ -209,8 +208,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                 path: config.comparisons[i].path.clone(),
                 field: format!(
                     "comparison {i} has n_timesteps={} != reference n_timesteps={}",
-                    cs.n_timesteps,
-                    ref_store.n_timesteps
+                    cs.n_timesteps, ref_store.n_timesteps
                 ),
             });
         }
@@ -235,12 +233,9 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
         _ => Vec::new(),
     };
     let n_pairwise = pairwise_metrics.len();
-    let wants_tcol = matches!(config.metrics, MetricSpec::TCol | MetricSpec::All)
-        && n_comparisons >= 2;
-    let wants_stability = matches!(
-        config.metrics,
-        MetricSpec::Stability | MetricSpec::All
-    );
+    let wants_tcol =
+        matches!(config.metrics, MetricSpec::TCol | MetricSpec::All) && n_comparisons >= 2;
+    let wants_stability = matches!(config.metrics, MetricSpec::Stability | MetricSpec::All);
 
     let n_tcol_pairs = if n_comparisons >= 2 {
         n_comparisons - 1
@@ -371,9 +366,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
 
                 // Pairwise
                 if n_pairwise > 0 && n_comparisons > 0 {
-                    for (ci, comp_cols) in
-                        cmp_columns.iter().enumerate().take(n_comparisons)
-                    {
+                    for (ci, comp_cols) in cmp_columns.iter().enumerate().take(n_comparisons) {
                         let comp_col = &comp_cols[p_in_batch];
                         for (mi, m) in pairwise_metrics.iter().enumerate() {
                             let v = pairwise_kernel(*m, ref_col, comp_col);
@@ -393,9 +386,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                                     n_resamples,
                                     0.05,
                                     ci_method,
-                                    ci_seed.wrapping_add(
-                                        (batch_start + p_in_batch) as u64,
-                                    ),
+                                    ci_seed.wrapping_add((batch_start + p_in_batch) as u64),
                                     30,
                                 );
                                 let slot = ci * n_pairwise * 2 + mi * 2;
@@ -432,9 +423,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                                 n_resamples,
                                 0.05,
                                 ci_method,
-                                ci_seed.wrapping_add(
-                                    (batch_start + p_in_batch) as u64,
-                                ),
+                                ci_seed.wrapping_add((batch_start + p_in_batch) as u64),
                                 30,
                                 0,
                             );
@@ -504,15 +493,14 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                 tcol_beta[tc_base + k] = *v;
             }
             if pairwise_ci_per_pixel > 0 {
-                let pw_ci_base = batch_start * pairwise_ci_per_pixel
-                    + p_in_batch * pairwise_ci_per_pixel;
+                let pw_ci_base =
+                    batch_start * pairwise_ci_per_pixel + p_in_batch * pairwise_ci_per_pixel;
                 for (k, v) in res.pairwise_ci.iter().enumerate() {
                     pairwise_ci[pw_ci_base + k] = *v;
                 }
             }
             if tcol_ci_per_pixel > 0 {
-                let tc_ci_base = batch_start * tcol_ci_per_pixel
-                    + p_in_batch * tcol_ci_per_pixel;
+                let tc_ci_base = batch_start * tcol_ci_per_pixel + p_in_batch * tcol_ci_per_pixel;
                 for (k, v) in res.tcol_snr_ci.iter().enumerate() {
                     tcol_snr_ci[tc_ci_base + k] = *v;
                 }
@@ -659,8 +647,16 @@ mod tests {
         assert_eq!(out.summary.n_pixels, 100);
         assert_eq!(out.pairwise.len(), 100 * 2);
         for chunk in out.pairwise.chunks(2) {
-            assert!(chunk[0].is_finite(), "Pearson should be finite, got {}", chunk[0]);
-            assert!(chunk[1].is_finite(), "RMSD should be finite, got {}", chunk[1]);
+            assert!(
+                chunk[0].is_finite(),
+                "Pearson should be finite, got {}",
+                chunk[0]
+            );
+            assert!(
+                chunk[1].is_finite(),
+                "RMSD should be finite, got {}",
+                chunk[1]
+            );
         }
     }
 
@@ -701,10 +697,7 @@ mod tests {
 
     #[test]
     fn run_summary_records_ok_and_error_pixels() {
-        let cfg = fixture_cfg(
-            MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]),
-            1,
-        );
+        let cfg = fixture_cfg(MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]), 1);
         let out = run(&cfg).expect("run");
         // Deterministic fixture: all 100 pixels should compute
         // finite Pearson (sinusoid + drift, no zero-variance).

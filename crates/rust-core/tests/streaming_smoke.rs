@@ -139,8 +139,11 @@ fn bounded_batch_size_does_not_grow_with_n_pixels() {
     // ~100x more memory than the tiny-fixture run and likely OOM.
     // Both runs returning `Ok` is the structural assertion that
     // peak working set is bounded independently of N_pixels.
-    let tiny = run(&tiny_cfg(MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]), 1))
-        .expect("tiny run");
+    let tiny = run(&tiny_cfg(
+        MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]),
+        1,
+    ))
+    .expect("tiny run");
     let standard = run(&standard_cfg(
         MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]),
         1,
@@ -163,8 +166,11 @@ fn result_buffer_size_scales_linearly_with_n_pixels() {
     // The bounded-memory claim is about the per-pixel column reads,
     // not the result buffer. This test pins the buffer-size
     // contract.
-    let n1 = run(&tiny_cfg(MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]), 1))
-        .expect("n=1");
+    let n1 = run(&tiny_cfg(
+        MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]),
+        1,
+    ))
+    .expect("n=1");
     let n100 = run(&standard_cfg(
         MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]),
         1,

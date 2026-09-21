@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use rust_core::api::DatasetRef;
 use rust_core::dataset::reader::open_dataset;
-use zarrs::array::{ArrayBuilder, FillValue, data_type};
+use zarrs::array::{data_type, ArrayBuilder, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::WritableStorageTraits;
 
@@ -63,8 +63,11 @@ fn write_convert_style_store(group: &std::path::Path) {
         br#"{"version":1,"pixels_per_chunk":64,"rationale":"x","overrides":{}}"#,
     )
     .expect("write chunk_hint.json");
-    std::fs::write(q4r.join("source.json"), br#"{"version":1,"short_name":"x"}"#)
-        .expect("write source.json");
+    std::fs::write(
+        q4r.join("source.json"),
+        br#"{"version":1,"short_name":"x"}"#,
+    )
+    .expect("write source.json");
 }
 
 fn write_f64(
@@ -74,12 +77,19 @@ fn write_f64(
     chunks: &[u64],
     data: &[f64],
 ) {
-    let array = ArrayBuilder::new(shape.to_vec(), chunks.to_vec(), data_type::float64(), FillValue::from(f64::NAN))
-        .build(store.clone(), path)
-        .expect("build array");
+    let array = ArrayBuilder::new(
+        shape.to_vec(),
+        chunks.to_vec(),
+        data_type::float64(),
+        FillValue::from(f64::NAN),
+    )
+    .build(store.clone(), path)
+    .expect("build array");
     array.store_metadata().expect("store metadata");
     let offset = vec![0_u64; shape.len()];
-    array.store_chunk(&offset, data.to_vec()).expect("store chunk");
+    array
+        .store_chunk(&offset, data.to_vec())
+        .expect("store chunk");
 }
 
 fn write_i64(
@@ -89,12 +99,19 @@ fn write_i64(
     chunks: &[u64],
     data: &[i64],
 ) {
-    let array = ArrayBuilder::new(shape.to_vec(), chunks.to_vec(), data_type::int64(), FillValue::from(0_i64))
-        .build(store.clone(), path)
-        .expect("build array");
+    let array = ArrayBuilder::new(
+        shape.to_vec(),
+        chunks.to_vec(),
+        data_type::int64(),
+        FillValue::from(0_i64),
+    )
+    .build(store.clone(), path)
+    .expect("build array");
     array.store_metadata().expect("store metadata");
     let offset = vec![0_u64; shape.len()];
-    array.store_chunk(&offset, data.to_vec()).expect("store chunk");
+    array
+        .store_chunk(&offset, data.to_vec())
+        .expect("store chunk");
 }
 
 #[test]

@@ -152,10 +152,7 @@ fn api_run_rejects_inverted_time_range() {
     };
     let out_dir = temp_dir("inverted-time-range");
     let err = api_run(cfg, &out_dir).unwrap_err();
-    assert!(matches!(
-        err,
-        rust_core::error::CoreError::InvalidFilter(_)
-    ));
+    assert!(matches!(err, rust_core::error::CoreError::InvalidFilter(_)));
     let _ = std::fs::remove_dir_all(&out_dir);
 }
 
@@ -174,7 +171,10 @@ fn api_run_rejects_zero_comparisons() {
     };
     let out_dir = temp_dir("zero-comparisons");
     let err = api_run(cfg, &out_dir).unwrap_err();
-    assert!(matches!(err, rust_core::error::CoreError::InvalidMetricSpec(_)));
+    assert!(matches!(
+        err,
+        rust_core::error::CoreError::InvalidMetricSpec(_)
+    ));
     let _ = std::fs::remove_dir_all(&out_dir);
 }
 

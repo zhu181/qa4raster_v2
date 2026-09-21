@@ -101,9 +101,7 @@ fn parse_float_at(src: &str, key: &str) -> f64 {
     let needle = format!("\"{key}\":");
     let start = src.find(&needle).expect(key) + needle.len();
     let tail = src[start..].trim_start();
-    let end = tail
-        .find([',', '}', '\n'])
-        .unwrap_or(tail.len());
+    let end = tail.find([',', '}', '\n']).unwrap_or(tail.len());
     tail[..end].trim().parse().expect("float")
 }
 
@@ -161,10 +159,7 @@ fn pairwise_matches_neo_qa4raster_on_standard_fixture() {
     let src = std::fs::read_to_string(expected("standard_pairwise_ref_vs_cmp.json"))
         .expect("expected json");
     assert_eq!(out.summary.n_pixels, parse_n_pixels(&src));
-    let metrics_block = src
-        .find("\"metrics\": {")
-        .expect("metrics")
-        + "\"metrics\": {".len();
+    let metrics_block = src.find("\"metrics\": {").expect("metrics") + "\"metrics\": {".len();
     for (mi, m) in PairwiseMetric::all().iter().enumerate() {
         let name = m.metric_name();
         let needle = format!("\"{name}\": [");
@@ -172,8 +167,8 @@ fn pairwise_matches_neo_qa4raster_on_standard_fixture() {
         if start == usize::MAX {
             continue;
         }
-        let expected_vals = parse_flat_f64_array(&src[start..], name)
-            .unwrap_or_else(|_| panic!("parse {name}"));
+        let expected_vals =
+            parse_flat_f64_array(&src[start..], name).unwrap_or_else(|_| panic!("parse {name}"));
         assert_eq!(expected_vals.len(), out.summary.n_pixels);
         for (p, &exp) in expected_vals.iter().enumerate() {
             let got = out.pairwise[p * out.n_pairwise_per_pixel + mi];
@@ -185,9 +180,7 @@ fn pairwise_matches_neo_qa4raster_on_standard_fixture() {
             // (see SPEC-rust-core.md resolved decision #7).
             let matches = if matches!(
                 m,
-                PairwiseMetric::SpearmanR
-                    | PairwiseMetric::KendallTau
-                    | PairwiseMetric::MAD
+                PairwiseMetric::SpearmanR | PairwiseMetric::KendallTau | PairwiseMetric::MAD
             ) {
                 close_enough_relaxed(got, exp)
             } else {
@@ -218,13 +211,10 @@ fn pairwise_matches_neo_qa4raster_on_tiny_fixture() {
         bootstrap: None,
     };
     let out = run(&cfg).expect("run");
-    let src = std::fs::read_to_string(expected("tiny_pairwise_ref_vs_cmp.json"))
-        .expect("expected json");
+    let src =
+        std::fs::read_to_string(expected("tiny_pairwise_ref_vs_cmp.json")).expect("expected json");
     assert_eq!(out.summary.n_pixels, parse_n_pixels(&src));
-    let metrics_block = src
-        .find("\"metrics\": {")
-        .expect("metrics")
-        + "\"metrics\": {".len();
+    let metrics_block = src.find("\"metrics\": {").expect("metrics") + "\"metrics\": {".len();
     for (mi, m) in PairwiseMetric::all().iter().enumerate() {
         let name = m.metric_name();
         let needle = format!("\"{name}\": [");
@@ -233,8 +223,8 @@ fn pairwise_matches_neo_qa4raster_on_tiny_fixture() {
             Some(off) => metrics_block + off,
             None => continue,
         };
-        let expected_vals = parse_flat_f64_array(&src[start..], name)
-            .unwrap_or_else(|_| panic!("parse {name}"));
+        let expected_vals =
+            parse_flat_f64_array(&src[start..], name).unwrap_or_else(|_| panic!("parse {name}"));
         assert_eq!(expected_vals.len(), out.summary.n_pixels);
         for (p, &exp) in expected_vals.iter().enumerate() {
             let got = out.pairwise[p * out.n_pairwise_per_pixel + mi];
@@ -243,9 +233,7 @@ fn pairwise_matches_neo_qa4raster_on_tiny_fixture() {
             }
             let matches = if matches!(
                 m,
-                PairwiseMetric::SpearmanR
-                    | PairwiseMetric::KendallTau
-                    | PairwiseMetric::MAD
+                PairwiseMetric::SpearmanR | PairwiseMetric::KendallTau | PairwiseMetric::MAD
             ) {
                 close_enough_relaxed(got, exp)
             } else {
@@ -316,12 +304,20 @@ fn tcol_matches_neo_qa4raster_on_standard_fixture() {
                 .split(',')
                 .filter_map(|s| {
                     let t = s.trim();
-                    if t.is_empty() { None } else { t.parse().ok() }
+                    if t.is_empty() {
+                        None
+                    } else {
+                        t.parse().ok()
+                    }
                 })
                 .collect();
             dataset_arrays.push(vals);
         }
-        assert_eq!(dataset_arrays.len(), 3, "expected 3 dataset arrays for {key}");
+        assert_eq!(
+            dataset_arrays.len(),
+            3,
+            "expected 3 dataset arrays for {key}"
+        );
         let out_buf = out_buffers[k_idx];
         for (d, ds_arr) in dataset_arrays.iter().enumerate() {
             for (p, &exp) in ds_arr.iter().enumerate() {

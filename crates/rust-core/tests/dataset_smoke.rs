@@ -135,11 +135,7 @@ fn decode_years_handles_2020_daily() {
     // First sample (2020-01-01) should decode to a year within 0.01
     // of 2020.0 (the 365.25-day approximation drifts by ~12h over
     // 50 years).
-    assert!(
-        (years[0] - 2020.0).abs() < 0.01,
-        "years[0] = {}",
-        years[0]
-    );
+    assert!((years[0] - 2020.0).abs() < 0.01, "years[0] = {}", years[0]);
     // Last sample (99 days later) should be exactly 99 / 365.25
     // years later than the first sample.
     assert!(

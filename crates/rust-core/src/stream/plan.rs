@@ -142,7 +142,10 @@ mod tests {
 
     #[test]
     fn pairwise_emits_one_job_per_pixel() {
-        let c = cfg(MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR, PairwiseMetric::Rmsd]), 1);
+        let c = cfg(
+            MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR, PairwiseMetric::Rmsd]),
+            1,
+        );
         let jobs = build_jobs(&c, 5);
         assert_eq!(jobs.len(), 5);
         for j in &jobs {

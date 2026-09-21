@@ -277,13 +277,12 @@ impl DatasetStore {
             path: path_to_buf(self.var_array.path()),
             source: format!("pixel column chunk subset: {e}").into(),
         })?;
-        let bytes = self
-            .var_array
-            .retrieve_array_subset(&subset)
-            .map_err(|e| crate::error::CoreError::ZarrRead {
+        let bytes = self.var_array.retrieve_array_subset(&subset).map_err(|e| {
+            crate::error::CoreError::ZarrRead {
                 path: path_to_buf(self.var_array.path()),
                 source: format!("retrieve pixel column chunk: {e}").into(),
-            })?;
+            }
+        })?;
         let n_elements = chunk_rows * self.n_pixels as usize;
         let mut buf = vec![0.0_f64; n_elements];
         reader::copy_bytes(&bytes, &mut buf)?;
