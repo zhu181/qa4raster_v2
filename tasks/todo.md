@@ -9,12 +9,14 @@
 >
 > **Status:** Phase 1 (Tasks 1–4), Phase 2 (Tasks 5–9), Phase 3
 > Task 10 (pyo3-bindings scaffold), Phase 3 Task 11 (pyo3-bindings
-> config adapter + GIL release + error mapping), and Phase 3 Task 12
-> (align scaffold + matching algorithm) are **complete**. Task 13
-> (align `reference_driven` + writer + integration) is **in-progress**.
-> Checkboxes in completed tasks are marked `[x]`.
+> config adapter + GIL release + error mapping), Phase 3 Task 12
+> (align scaffold + matching algorithm), and Phase 3 Task 13
+> (align `reference_driven` + writer + integration) are
+> **complete**. Next up is Phase 4 Task 14 (ref-tests scaffold +
+> fixtures + tolerance). Checkboxes in completed tasks are
+> marked `[x]`.
 
-**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent (in-progress).
+**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent.
 
 ## Phase 1 — Workspace foundation
 
@@ -640,7 +642,7 @@ agent.
 
 ---
 
-### Task 13: align `reference_driven` + writer + integration
+### Task 13: align `reference_driven` + writer + integration  [DONE]
 
 **Description:** Implement the public `reference_driven` function
 per `SPEC-align.md` § Public Python Surface, plus the pair-aligned
@@ -649,34 +651,82 @@ zarr writer that writes the documented arrays and `.q4r/` sidecars
 
 **Acceptance criteria:**
 
-- [ ] `reference_driven(pairs, overwrite=False)` produces a
+- [x] `reference_driven(pairs, overwrite=False)` produces a
       pair-aligned zarr per pair, atomic (tmp + rename).
-- [ ] Each output contains `time`, `lat`, `lon`, `gpi`, `reference`,
+- [x] Each output contains `time`, `lat`, `lon`, `gpi`, `reference`,
       `comparison`, optional `comparison_flag`, `.q4r/alignment.json`,
       `.q4r/inherits-from/{reference,comparison}.txt`.
-- [ ] `n_matched_rows + n_unmatched_rows == T_reference` (invariant).
-- [ ] Skip-if-exists unless `overwrite=True`.
-- [ ] Partial-success: on failure mid-list, returns the written
+- [x] `n_matched_rows + n_unmatched_rows == T_reference` (invariant).
+- [x] Skip-if-exists unless `overwrite=True`.
+- [x] Partial-success: on failure mid-list, returns the written
       outputs and raises with `partial_outputs` attached.
 
 **Verification:**
 
-- [ ] `pytest tests/align/test_integration.py` passes.
-- [ ] `pytest tests/align/test_partial_success.py` passes.
-- [ ] `cargo test -p rust-core --test cross_format_smoke` still passes
+- [x] `pytest tests/align/test_integration.py` passes (12/12).
+- [x] `pytest tests/align/test_partial_success.py` passes (4/4).
+- [x] `cargo test -p rust-core --test cross_format_smoke` still passes
       (the aligned zarr also opens in `zarrs`).
+
+**Notes on the implementation:**
+
+- Factored the per-pair zarr-writing helper out of `core.py` into
+  a new `align/writer.py` module exposing `write_aligned_pair`.
+  `core.py:align_one_pair` is now a thin wrapper for backward
+  compatibility with Task 12's tests; new callers should go to
+  `writer.write_aligned_pair` directly. Per `SPEC-align.md` §
+  Workspace Location the module layout is `align/{__init__,
+  core, writer, _nearest_indices}.py`.
+- Partial-success wraps every write-side failure as
+  `RuntimeError(partial_outputs=[...])` with the original
+  `ValueError` / `FileNotFoundError` chained via `__cause__`. The
+  spec's § Public Python Surface lists both as documented failure
+  modes; the wrapper gives callers one uniform exception type
+  while preserving the underlying cause for debuggability.
+  `partial_outputs` is empty for single-pair failures (no prior
+  outputs existed).
+- `_open_zarr_pair` does an explicit `Path.exists()` check
+  before `zarr.open_group(...)` so the `FileNotFoundError` raised
+  is the spec-listed contract (rather than `zarr.errors.*`,
+  which is implementation-specific).
+- `writer.py` reuses the same `_publish` atomic-write helper
+  pattern (`*.tmp` rename; Windows `*.old` shuffle) that
+  `tools/convert/writer.py` established in Task 9 — same env,
+  same Windows sandbox constraints, same fix.
+- `__all__` updated on the package: `AlignedPair`,
+  `align_one_pair`, `nearest_indices`, `reference_driven`. The
+  internal `writer` module is intentionally not re-exported (the
+  spec lists only the public surface in § Public Python Surface).
+- Integration tests cover: 3-pair ordering, skip-if-exists,
+  `overwrite=True` rewrite, missing-reference `__cause__`,
+  grid-mismatch `__cause__`, invariant
+  `n_matched + n_unmatched == T_reference`, and pair-ordering
+  preservation (input order = output order regardless of
+  alphabetical or insertion order).
+- Partial-success tests cover: 2-pair mid-list failure (1
+  written, 1 failed); first-pair-fails (empty partials); third-
+  pair-fails (2 written, 1 failed); skip-if-exists followed by a
+  fresh write (no failure, both in returned list).
+- Test fixture bug discovered & fixed: the original
+  `_make_cmp_with_lat` helper hardcoded `tmp_path / "cmp.zarr"`
+  which collided with the path used by `build_tiny_synthetic`,
+  silently overwriting the good comparison zarr with the bad
+  one and confusing the grid-mismatch tests. Fixed by adding a
+  `suffix` parameter to namespace the path.
 
 **Dependencies:** Task 12
 
-**Files likely touched:**
+**Dependencies:** Task 12
+
+**Files touched:**
 
 - `src/next_qa4raster/align/__init__.py`
-- `src/next_qa4raster/align/writer.py`
-- `tests/align/test_integration.py`
-- `tests/align/test_partial_success.py`
-- `tests/align/fixtures/tiny_synthetic.zarr/`
+- `src/next_qa4raster/align/core.py`
+- `src/next_qa4raster/align/writer.py` (new — pair-aligned zarr writer)
+- `tests/align/test_integration.py` (new — 12 tests)
+- `tests/align/test_partial_success.py` (new — 4 tests)
 
-**Estimated scope:** M
+**Estimated scope:** M (actual)
 
 ---
 
