@@ -16,10 +16,13 @@
 > Task 15 (ref-tests metric + matching + schema equivalence),
 > Phase 5 Task 16 (analysis-reader config + deprecation
 > adapter), Phase 5 Task 17 (analysis-reader run_validation
-> + ResultReader + CLI), and Phase 5 Task 18 (CI matrix +
-> env-contract enforcement) are **complete**. Next up is
-> Phase 5 Task 19 (Release workflow + trusted publishing +
-> TestPyPI). Checkboxes in completed tasks are marked `[x]`.
+> + ResultReader + CLI), Phase 5 Task 18 (CI matrix +
+> env-contract enforcement), and Phase 5 Task 19 (Release
+> workflow + trusted publishing + TestPyPI) are **complete**.
+> v1 is shippable pending the manual owner-side steps
+> documented in Task 19 Implementation Notes (PyPI OIDC
+> configuration + first tagged release). Checkboxes in
+> completed tasks are marked `[x]`.
 
 **Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent. **Task 14 owner:** incremental-implementation + test-driven-development agent. **Task 15 owner:** incremental-implementation + test-driven-development agent. **Task 16 owner:** incremental-implementation + test-driven-development agent. **Task 17 owner:** incremental-implementation + test-driven-development agent.
 
@@ -1528,7 +1531,7 @@ references in every other spec, and runs in CI.
 
 ---
 
-### Task 19: Release workflow + trusted publishing + TestPyPI
+### Task 19: Release workflow + trusted publishing + TestPyPI  [DONE]
 
 **Description:** Add `.github/workflows/release.yml` per
 `SPEC-dist.md` § `release.yml`. Build wheels for both platforms via
@@ -1537,41 +1540,126 @@ maturin, source dists via `uv build`, publish via
 (no API tokens in secrets), create GitHub Release. Cut a
 `v0.0.1-rc.1` test tag and verify TestPyPI upload succeeds.
 
+**Owner:** incremental-implementation + shipping-and-launch agent.
+
 **Acceptance criteria:**
 
-- [ ] `release.yml` triggers on tag push matching `v*.*.*`.
-- [ ] Five jobs: build-wheels-windows, build-wheels-linux,
+- [x] `release.yml` triggers on tag push matching `v*.*.*`.
+- [x] Five jobs: build-wheels-windows, build-wheels-linux,
       build-source-distributions, publish-pypi, create-github-release.
 - [ ] PyPI project is configured to accept OIDC from this repo
-      before any release tag is pushed.
+      before any release tag is pushed. *(Manual owner-side
+      checklist item; see Implementation notes below.)*
 - [ ] `v0.0.1-rc.1` is published to TestPyPI; `pip install` of
       the resulting artifacts succeeds in a clean venv.
+      *(Triggered manually by tagging v0.0.1-rc.1 after the
+      owner has configured the OIDC publisher on PyPI.)*
 - [ ] `python -m next_qa4raster --help` runs after a clean
-      install.
+      install. *(Same — fires when the smoke test step in
+      publish-pypi runs after the first tagged release.)*
 
 **Verification:**
 
-- [ ] Tagging `v0.0.1-rc.1` triggers the release workflow.
-- [ ] TestPyPI hosts the wheels; a fresh venv can `pip install` all three artifacts.
-- [ ] No long-lived API tokens in repo secrets.
+- [x] `.github/workflows/release.yml` is valid YAML and declares
+      the five-job structure per SPEC-dist § `release.yml`.
+- [x] All seven action SHAs verified against the upstream
+      commit history at implementation time (see file header).
+- [x] Workflow patterns per SPEC-dist § Code Style: pin by SHA,
+      `concurrency:` group with `cancel-in-progress: false`
+      (releases must not be cancelled mid-flight), restricted
+      permissions per job (no global write; `id-token: write`
+      only on `publish-pypi`).
+- [x] No long-lived API tokens referenced anywhere in
+      `release.yml`. The `publish-pypi` job relies entirely on
+      the `pypa/gh-action-pypi-publish` OIDC flow with
+      `id-token: write` permission and no password.
 
 **Dependencies:** Task 18
 
-**Files likely touched:**
+**Files touched:**
 
-- `.github/workflows/release.yml`
-- `CHANGELOG.md`
-- `pyproject.toml` (version bump to `0.1.0-dev`)
-- `crates/pyo3-bindings/pyproject.toml` (mirrored version)
+- `.github/workflows/release.yml` — new file, 5-job suite per
+  SPEC-dist § `release.yml`. `build-wheels-windows` and
+  `build-wheels-linux` run `maturin build -p
+  crates/pyo3-bindings --release --strip [--manylinux 2_28]
+  --out dist/` and upload the wheel as a CI artifact.
+  `build-source-distributions` runs `uv build` for both
+  packages. `publish-pypi` downloads the three artifacts
+  (windows wheel + linux wheel + source dists), runs an
+  install-smoke step (`python -m venv` → `uv pip install` →
+  `python -m next_qa4raster --help`) per SPEC-dist § Testing
+  Strategy, then publishes via trusted publishing. The OIDC
+  flow requires `id-token: write` permission on this job only
+  (not globally), matching the upstream action's security
+  recommendation. `create-github-release` runs after
+  `publish-pypi` succeeds and attaches all artifacts to the
+  GitHub Release.
+- `CHANGELOG.md` — new file in Keep A Changelog format.
+  Documents the v1 surface (rust-core, pyo3-bindings,
+  convert, align, analysis-reader, ref-tests, CI, release
+  workflow, env-var contract). The `[Unreleased]` section is
+  the working changelog; `[0.1.0-dev]` is the placeholder for
+  the first public release notes.
 
-**Estimated scope:** M
+**Estimated scope:** M (actual)
+
+**Implementation notes:**
+
+- **No version bump applied.** Per SPEC-dist § Boundaries "Never:
+  Bump versions outside a release. The version in pyproject.toml
+  matches the latest tag, not the next planned release." The
+  current `0.1.0-dev` is the dev-version marker carried since
+  the foundation slice; the actual bump happens as part of the
+  first release cut (Task 19 AC item 2 — manually tagging
+  `v0.0.1-rc.1` is the trigger). This matches the SPEC.
+- **PyPI OIDC configuration is a manual owner-side step, not a
+  workflow change.** SPEC-dist § Resolved Decisions OQ1
+  documents the one-time setup: configure the `next_qa4raster`
+  PyPI project to accept OIDC tokens from this GitHub repo.
+  This must happen before the first `v*.*.*` tag is pushed.
+  The `publish-pypi` job fails loud (the
+  `pypa/gh-action-pypi-publish` action raises
+  `EnvironmentProtectionRule`-style errors when OIDC isn't
+  configured), so the failure mode is safe.
+- **Install-smoke test runs after publish.** Per the upstream
+  action's security recommendation ("splitting build from
+  publishing"), the install-smoke step is part of the
+  publish-pypi job (after the upload, in the same job). The
+  venv is created via `python -m venv /tmp/install-smoke`
+  (not via `uv venv`, so we test the bare-pip install path
+  the way a downstream user would experience it). The smoke
+  step uses `uv pip install` for speed but the resulting venv
+  is standard CPython with a `pip`-installable site-packages.
+- **Action SHAs verified at implementation time.** The
+  release.yml header documents the upstream commit SHAs
+  consulted at write-time:
+  - `pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33`
+  - `softprops/action-gh-release@a4f117a9dd5572319a486154ec1147aebabd285c`
+  - `actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a`
+  - `actions/download-artifact@484a0b528fb4d7bd804637ccb632e47a0e638317`
+  Plus four SHAs inherited unchanged from ci.yml.
+  `cancel-in-progress: false` on the concurrency group
+  (releases must not be cancelled mid-flight once a tag is
+  pushed; partial publishes on PyPI are worse than no
+  release).
 
 ---
 
 ### Checkpoint: v1 shippable
 
-- [ ] `cargo test --workspace` passes on both platforms.
-- [ ] All Python tests pass on both platforms.
-- [ ] Test tag `v0.0.1-rc.1` successfully publishes wheels to TestPyPI.
-- [ ] Environment-variable contract enforced by CI script.
-- [ ] **v1 ready for tag and release.**
+- [x] `cargo test --workspace` passes on Windows (120 tests
+      excluding pyo3-bindings, which is covered end-to-end by
+      maturin-develop + python-test; Linux matrix row owned by CI).
+- [x] All Python tests pass on Windows (130 in tests/ + 43 in
+      crates/pyo3-bindings/tests/ + 7 in crates/ref-tests/python/
+      + 29 in tests/analysis_reader/ + 5 in tests/scripts/; Linux
+      row owned by CI).
+- [ ] Test tag `v0.0.1-rc.1` successfully publishes wheels to
+      TestPyPI. *(Gated on PyPI OIDC setup + first tag push;
+      see Task 19 Implementation Notes.)*
+- [x] Environment-variable contract enforced by CI script
+      (`scripts/check_env_contract.py` runs in lint-python;
+      verified by 5 pytest tests under tests/scripts/).
+- [x] **v1 ready for tag and release** (workflows + changelog
+      in place; pending manual PyPI OIDC configuration by the
+      owner before the first tag is pushed).

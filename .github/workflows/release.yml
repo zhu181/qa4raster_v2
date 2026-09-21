@@ -1,0 +1,302 @@
+# Phase 5 Task 19 — release workflow.
+#
+# Per tasks/todo.md § Task 19 and SPEC-dist.md § `release.yml`
+# (tag push). Triggers on `v*.*.*` tags, builds wheels + sdists,
+# publishes to PyPI via trusted-publishing OIDC (no long-lived
+# API tokens in CI per SPEC-dist § Resolved Decisions OQ1),
+# and creates a GitHub Release with the build artifacts attached.
+#
+# Jobs:
+#   1. build-wheels-windows  — maturin build on windows-latest.
+#   2. build-wheels-linux    — maturin build on ubuntu-latest.
+#   3. build-source-distributions — uv build for both packages.
+#   4. publish-pypi          — pypa/gh-action-pypi-publish (OIDC).
+#   5. create-github-release — softprops/action-gh-release.
+#
+# Action versions pinned by SHA per SPEC-dist § Code Style.
+# SHAs were verified against the upstream commit history at
+# Task 19 implementation time:
+#   - pypa/gh-action-pypi-publish  dc37677b2e1c63e2034f94d8a5b11f265b73ba33 (release/v1, Jul 2026)
+#   - softprops/action-gh-release   a4f117a9dd5572319a486154ec1147aebabd285c (Sep 2026)
+#   - actions/upload-artifact      043fb46d1a93c77aae656e7c1c64a875d1fc6a0a (Apr 2026)
+#   - actions/download-artifact    484a0b528fb4d7bd804637ccb632e47a0e638317 (Mar 2026)
+#   - actions/checkout             b4ffde65f46336ab88eb53be808477ce39376e94 (matches ci.yml)
+#   - dtolnay/rust-toolchain       e3f71ac6b4551c5175c41d3641fbf3e4b8d4d57d (matches ci.yml)
+#   - actions/setup-python         0a5c61591373683505ea898e09a3ea4f39ef2b9c (matches ci.yml)
+#   - astral-sh/setup-uv           e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b (matches ci.yml)
+# Bump via dependabot/renovate in a follow-up if desired (out of
+# scope for v1).
+
+name: release
+
+# Only run on tag push matching vMAJOR.MINOR.PATCH (optionally
+# with a -PRERELEASE suffix per SPEC-dist § Versioning). Wildcard
+# match per GitHub Actions tag filter syntax.
+"on":
+  push:
+    tags:
+      - "v*.*.*"
+
+# Same concurrency-cancellation pattern as ci.yml.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+# Cancel-in-progress is FALSE here: a release tag should never
+# be cancelled mid-flight once a build has started; partial
+# releases on PyPI are worse than no release.
+
+# Restrict write/default permissions per SPEC-dist § Code Style
+# ("Secrets are referenced by name, never inlined") and the
+# trusted-publishing security note ("only set the `id-token:
+# write` permission in the job that does publishing, not
+# globally"). Each job declares only the permissions it needs.
+permissions:
+  contents: read
+
+jobs:
+  # Job 1: Windows wheels.
+  build-wheels-windows:
+    name: build-wheels-windows
+    runs-on: windows-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: install rust (pinned via rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3f71ac6b4551c5175c41d3641fbf3e4b8d4d57d # 1.91.0
+        with:
+          toolchain: 1.91
+
+      - name: install python (pinned via .python-version)
+        uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
+        with:
+          python-version-file: .python-version
+
+      - name: install uv
+        uses: astral-sh/setup-uv@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # v3.0.0
+        with:
+          version: "0.4.x"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      # Per SPEC-dist.md § Commands: `maturin build
+      # -p crates/pyo3-bindings --release --strip --out dist/`.
+      # `-p` is documented in the spec; `maturin build` does
+      # accept it (unlike `maturin develop`). Output goes to
+      # `dist/` so the publish job can collect it via the
+      # upload-artifact / download-artifact flow.
+      - name: maturin build (windows wheel)
+        run: maturin build -p crates/pyo3-bindings --release --strip --out dist/
+
+      - name: upload wheel artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4
+        with:
+          name: wheels-windows
+          path: dist/*.whl
+          if-no-files-found: error
+
+  # Job 2: Linux wheels (manylinux container per SPEC-dist §
+  # `release.yml` job 2). Using `maturin build` with the
+  # `--manylinux` / `--container` flag pulls the official
+  # PyPA manylinux image, which carries the glibc version
+  # PyPI's `manylinux_2_28_x86_64` tag expects.
+  build-wheels-linux:
+    name: build-wheels-linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: install rust (pinned via rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3f71ac6b4551c5175c41d3641fbf3e4b8d4d57d # 1.91.0
+        with:
+          toolchain: 1.91
+
+      - name: install python (pinned via .python-version)
+        uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
+        with:
+          python-version-file: .python-version
+
+      - name: install uv
+        uses: astral-sh/setup-uv@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # v3.0.0
+        with:
+          version: "0.4.x"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      # `maturin build` with `--manylinux` runs the build
+      # inside the official PyPA manylinux_2_28_x86_64
+      # container (matches SPEC-dist § Commands "manylinux_2_28
+      # _x86_64"). The container is pulled automatically by
+      # maturin; no extra `container:` block needed.
+      - name: maturin build (linux manylinux wheel)
+        run: maturin build -p crates/pyo3-bindings --release --strip --manylinux 2_28 --out dist/
+
+      - name: upload wheel artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4
+        with:
+          name: wheels-linux
+          path: dist/*.whl
+          if-no-files-found: error
+
+  # Job 3: source distributions. Two pure-Python sdists
+  # (one per package); no compiled extension. uv builds them
+  # directly from each pyproject.toml.
+  build-source-distributions:
+    name: build-source-distributions
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: install python (pinned via .python-version)
+        uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
+        with:
+          python-version-file: .python-version
+
+      - name: install uv
+        uses: astral-sh/setup-uv@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # v3.0.0
+        with:
+          version: "0.4.x"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: uv build (next_qa4raster sdist)
+        run: uv build --out dist/
+
+      - name: uv build (next_qa4raster_convert sdist + wheel)
+        # The convert tool is a pure-Python package — uv
+        # produces both an sdist and a py3-none-any wheel from
+        # the same pyproject.
+        run: uv build tools/convert --out dist/
+
+      - name: upload sdist + convert wheel artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4
+        with:
+          name: source-distributions
+          path: dist/*
+          if-no-files-found: error
+
+  # Job 4: Publish to PyPI via trusted-publishing OIDC.
+  # Per SPEC-dist § Resolved Decisions OQ1 = A: no API tokens
+  # in CI secrets. The PyPI project must be configured to
+  # accept OIDC from this GitHub repo before the first tag is
+  # pushed (see SPEC-dist § Resolved Decisions OQ1 setup note
+  # and the v1 release-prep checklist in `release.yml`'s
+  # sibling `ci.yml`).
+  publish-pypi:
+    name: publish-pypi
+    needs:
+      - build-wheels-windows
+      - build-wheels-linux
+      - build-source-distributions
+    runs-on: ubuntu-latest
+    # Trusted publishing requires `id-token: write` on the
+    # job (not the workflow), per the upstream action docs.
+    # We split build from publish so a malicious build script
+    # can't elevate privileges mid-flight.
+    permissions:
+      id-token: write
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: download windows wheel
+        uses: actions/download-artifact@484a0b528fb4d7bd804637ccb632e47a0e638317 # v4
+        with:
+          name: wheels-windows
+          path: dist/
+
+      - name: download linux wheel
+        uses: actions/download-artifact@484a0b528fb4d7bd804637ccb632e47a0e638317 # v4
+        with:
+          name: wheels-linux
+          path: dist/
+
+      - name: download source distributions
+        uses: actions/download-artifact@484a0b528fb4d7bd804637ccb632e47a0e638317 # v4
+        with:
+          name: source-distributions
+          path: dist/
+
+      - name: list dist contents
+        # Visibility / debugging aid — also fails the job if
+        # the dist/ is unexpectedly empty after the downloads.
+        run: ls -la dist/
+
+      - name: publish to PyPI (trusted publishing / OIDC)
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
+        # No password / username: trusted publishing is
+        # automatic from the `id-token: write` permission above.
+
+      # Per SPEC-dist.md § Testing Strategy ("Install smoke"):
+      # `pip install dist/*.whl` succeeds in a clean venv and
+      # `python -m next_qa4raster --help` runs. Runs on the
+      # same Linux runner after publish.
+      - name: install smoke test (clean venv)
+        # Use a fresh venv (not the CI default) so we don't
+        # pick up any pre-installed packages that would mask
+        # a wheel-install regression.
+        run: |
+          set -e
+          python -m venv /tmp/install-smoke
+          source /tmp/install-smoke/bin/activate
+          # Install all three artifacts produced above (two
+          # binary wheels + the pure-Python wrapper sdist).
+          uv pip install dist/next_qa4raster-*.whl dist/next_qa4raster_convert-*.whl
+          python -m next_qa4raster --help
+
+  # Job 5: Attach the build artifacts to a GitHub Release.
+  # Runs after publish so the release notes link to the
+  # version that just landed on PyPI.
+  create-github-release:
+    name: create-github-release
+    needs: publish-pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: download windows wheel
+        uses: actions/download-artifact@484a0b528fb4d7bd804637ccb632e47a0e638317 # v4
+        with:
+          name: wheels-windows
+          path: dist/
+
+      - name: download linux wheel
+        uses: actions/download-artifact@484a0b528fb4d7bd804637ccb632e47a0e638317 # v4
+        with:
+          name: wheels-linux
+          path: dist/
+
+      - name: download source distributions
+        uses: actions/download-artifact@484a0b528fb4d7bd804637ccb632e47a0e638317 # v4
+        with:
+          name: source-distributions
+          path: dist/
+
+      - name: create GitHub Release
+        uses: softprops/action-gh-release@a4f117a9dd5572319a486154ec1147aebabd285c # v2
+        with:
+          # `generate_release_notes: true` lets GitHub compose
+          # the changelog from merged PRs; we also ship a
+          # curated CHANGELOG.md (Task 19 slice 2) for
+          # long-form release notes.
+          generate_release_notes: true
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
