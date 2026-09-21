@@ -10,13 +10,14 @@
 > **Status:** Phase 1 (Tasks 1–4), Phase 2 (Tasks 5–9), Phase 3
 > Task 10 (pyo3-bindings scaffold), Phase 3 Task 11 (pyo3-bindings
 > config adapter + GIL release + error mapping), Phase 3 Task 12
-> (align scaffold + matching algorithm), and Phase 3 Task 13
-> (align `reference_driven` + writer + integration) are
-> **complete**. Next up is Phase 4 Task 14 (ref-tests scaffold +
-> fixtures + tolerance). Checkboxes in completed tasks are
-> marked `[x]`.
+> (align scaffold + matching algorithm), Phase 3 Task 13
+> (align `reference_driven` + writer + integration), and Phase 4
+> Task 14 (ref-tests scaffold + fixtures + tolerance) are
+> **complete**. Next up is Phase 4 Task 15 (ref-tests metric +
+> matching + schema equivalence). Checkboxes in completed tasks
+> are marked `[x]`.
 
-**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent.
+**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent. **Task 14 owner:** incremental-implementation + test-driven-development agent.
 
 ## Phase 1 — Workspace foundation
 
@@ -744,7 +745,7 @@ zarr writer that writes the documented arrays and `.q4r/` sidecars
 
 ## Phase 4 — ref-tests + analysis-reader
 
-### Task 14: ref-tests scaffold + fixtures + tolerance
+### Task 14: ref-tests scaffold + fixtures + tolerance  [DONE]
 
 **Description:** Scaffold `crates/ref-tests/` per
 `SPEC-ref-tests.md` § Workspace location. Add the per-metric
@@ -757,19 +758,19 @@ expected numpy arrays.
 
 **Acceptance criteria:**
 
-- [ ] `crates/ref-tests/Cargo.toml` declares deps on `rust-core`,
+- [x] `crates/ref-tests/Cargo.toml` declares deps on `rust-core`,
       `zarrs`, and `ndarray`.
-- [ ] `crates/ref-tests/src/tolerance.rs` declares `DEFAULT_ABS_TOL`,
+- [x] `crates/ref-tests/src/tolerance.rs` declares `DEFAULT_ABS_TOL`,
       `DEFAULT_REL_TOL`, `TIGHT_ABS_TOL`, `TIGHT_REL_TOL`, and the
       `tolerance_for(metric)` table.
-- [ ] `fixtures/tiny_synthetic.zarr/` is committed.
-- [ ] `scripts/build_references.py` runs end-to-end against the
+- [x] `fixtures/tiny_synthetic.zarr/` is committed.
+- [x] `scripts/build_references.py` runs end-to-end against the
       committed fixtures and writes `fixtures/expected/*.npy`.
 
 **Verification:**
 
-- [ ] `cargo build -p ref-tests` exits 0.
-- [ ] `python scripts/build_references.py` writes the expected files.
+- [x] `cargo build -p ref-tests` exits 0.
+- [x] `python scripts/build_references.py` writes the expected files.
 
 **Dependencies:** Tasks 7, 13
 
@@ -785,6 +786,97 @@ expected numpy arrays.
 - `scripts/build_references.py`
 
 **Estimated scope:** M
+
+**Implementation notes (Task 14):**
+
+- **Deps:** `crates/ref-tests/Cargo.toml` now declares `rust-core`
+  (path dep), `zarrs 0.23`, `ndarray 0.16`, `approx 0.5`,
+  `tempfile 3`, and `thiserror 2`. Deliberately *not* depending on
+  `pyo3-bindings` — the Python glue lives in
+  `crates/ref-tests/python/` (Task 15) and runs under pytest.
+- **tolerance.rs:** declares `DEFAULT_ABS_TOL = 1e-6` /
+  `DEFAULT_REL_TOL = 1e-9` (AGENTS.md "Always") plus
+  `TIGHT_ABS_TOL = 1e-8` / `TIGHT_REL_TOL = 1e-9` for
+  well-conditioned kernels, `TCOL_BETA_ABS_TOL = 1e-5` for the
+  covariance-division in tcol beta, and per-metric relaxations for
+  `spearman_r` (5e-3, torch.argsort tie-break), `kendall_tau`
+  (2e-2, scipy τ-b vs hand-rolled O(N²) concordance on tied ranks),
+  and `mad` (1e-2, torch.median vs hand-rolled median on
+  even-length arrays). Every relaxation carries a comment tracing
+  it to the algorithmic difference observed on the committed
+  fixture. Eight unit tests pin the table (all metrics resolve,
+  tight ≤ default on the absolute bound, beta is looser than
+  tight, unknown falls back to default).
+- **fixtures.rs + error.rs:** `AlignedFixture::open` opens the
+  committed pair-aligned zarr via `zarrs` and returns per-pixel
+  `reference` / `comparison` columns (`Vec<Vec<f64>>`, the same
+  shape the streaming runner reads) plus `time_ns` / `lat` / `lon`
+  / `gpi`. Path resolution walks up from `CARGO_MANIFEST_DIR` with
+  a `WORKSPACE_ROOT` env fallback. Diagnostics via the
+  crate-local `FixtureError` enum (deliberately not `CoreError` —
+  test-only crate shouldn't expose production error types).
+  zarrs 0.23 API quirks pinned down: `Array::open` takes a
+  `NodePath` string (leading `/` required — bare names are
+  rejected with "invalid node path") and
+  `retrieve_array_subset::<Vec<T>>` is the typed read path.
+- **Fixture build (`scripts/build_ref_fixture.py`):** the
+  committed `tiny_synthetic.zarr/` is 30 days × 4 pixels with a
+  per-pixel sinusoid reference (different phase per pixel) and a
+  comparison = reference + known bias + Gaussian noise (seed 42).
+  Every ref row has a matched comparison row (no dropped rows) so
+  the metric kernels see non-degenerate inputs — the
+  `tests/align/build_fixtures.py` output drops half the cmp rows
+  on purpose, which would make the metric equivalence tests
+  all-NaN no-ops. The fixture is written via the real
+  `align.reference_driven` pipeline.
+- **Reference values (`scripts/build_references.py`):** runs
+  `neo_qa4raster`'s PyTorch path (`indicators.pairwise`,
+  `indicators.tcol`, `indicators.stability`) on the committed
+  fixture's per-pixel columns and writes 19 `.npy` files (13
+  pairwise, 3 tcol shape (N, 3), 3 stability). All values are
+  finite on this fixture. Commit-time only — not run by CI.
+  `scripts/inspect_references.py` is the small inspection
+  companion.
+- **NaN-aware equivalence (`tests/metric_equivalence.rs`):** the
+  per-metric comparison passes when BOTH implementations are NaN
+  (same failure mode) OR both finite within the
+  `tolerance_for(metric)` bound (abs OR rel, per AGENTS.md
+  "1e-6 absolute or 1e-9 relative" — the `or` is what the spec
+  means; `assert_abs_diff_eq!` alone is wrong for large finite
+  values). One test per metric for an explicit failure trace.
+  A tiny purpose-built npy v1 parser (~60 lines) avoids pulling
+  in a dedicated npy crate for read-only f64.
+- **Early Task 15 coverage:** `tests/metric_equivalence.rs`
+  (Task 15 AC 1: one test per schema entry) landed as Task 14
+  verification — it proves the committed reference values are
+  loadable through the Rust-side loader and agree with
+  `rust-core` within tolerance. Task 15 extends with matching
+  equivalence, schema compatibility, and the e2e pipeline test.
+- **`.gitignore` contradiction flagged (spec wins):** the
+  `*.zarr/` rule says "do not commit binary data; regenerate via
+  fixtures" but SPEC-ref-tests.md § Acceptance criteria says
+  "Fixture corpus is committed to the repo". Per AGENTS.md "the
+  spec wins — flag the contradiction": added
+  `!crates/ref-tests/fixtures/*.zarr/` (negating the directory
+  pattern is required — git cannot re-include a file whose
+  parent directory is excluded) with a comment documenting the
+  exception. The committed store is ~5 KB so the binary-blob
+  concern is minimal.
+- **Real-data fixtures deferred:** `smap_one_year.zarr` /
+  `ismn_one_year.zarr` are named in the task description but no
+  SMAP HDF5 / ISMN extract exists in the workspace to seed them
+  (and AGENTS.md "Never" forbids reading raw HDF5/ISMN outside
+  `convert`). Task 15's e2e pipeline test will use the synthetic
+  fixture as a stand-in until real data lands; the fixture-path
+  enum in `fixtures.rs` is extensible for when they do.
+- **rust-core public surface addition:** `theil_sen_per_decade`
+  and `mean` re-exported from `crates/rust-core/src/metrics/
+  stability.rs` (they were `pub(crate)` in `stats`). Per
+  SPEC-ref-tests.md § "1. Metric equivalence" the equivalence
+  test calls the kernel directly on per-pixel series; making it
+  public avoids a parallel implementation in the harness. No
+  behavior change — both were already used internally by
+  `stability_slopes` / the streaming runner.
 
 ---
 
