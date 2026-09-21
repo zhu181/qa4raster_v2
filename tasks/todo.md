@@ -10,11 +10,11 @@
 > **Status:** Phase 1 (Tasks 1–4), Phase 2 (Tasks 5–9), Phase 3
 > Task 10 (pyo3-bindings scaffold), Phase 3 Task 11 (pyo3-bindings
 > config adapter + GIL release + error mapping), and Phase 3 Task 12
-> (align scaffold + matching algorithm) are **complete**. Next up
-> is Phase 3 Task 13 (align `reference_driven` + writer +
-> integration). Checkboxes in completed tasks are marked `[x]`.
+> (align scaffold + matching algorithm) are **complete**. Task 13
+> (align `reference_driven` + writer + integration) is **in-progress**.
+> Checkboxes in completed tasks are marked `[x]`.
 
-**Task 12 owner:** incremental-implementation + test-driven-development agent.
+**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent (in-progress).
 
 ## Phase 1 — Workspace foundation
 
