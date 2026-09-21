@@ -23,6 +23,7 @@ build/
 dist/
 .pytest_cache/
 .pytest_basetemp_*/
+.pytest-tmp/
 pytest-cache-files-*/
 .mypy_cache/
 .ruff_cache/

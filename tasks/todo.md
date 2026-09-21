@@ -7,11 +7,13 @@
 > Every task references the spec section it implements. Per AGENTS.md
 > "Always", commit messages must include the spec reference.
 >
-> **Status:** Phase 1 (Tasks 1–4), Phase 2 (Tasks 5–9), and Phase 3
-> Task 10 (pyo3-bindings scaffold) are **complete**. Next up is
-> Phase 3 Task 11 (pyo3-bindings config adapter + GIL release +
-> error mapping), then Task 12 (align scaffold + matching algorithm).
+> **Status:** Phase 1 (Tasks 1–4), Phase 2 (Tasks 5–9), Phase 3
+> Task 10 (pyo3-bindings scaffold), and Phase 3 Task 11 (pyo3-bindings
+> config adapter + GIL release + error mapping) are **complete**.
+> Next up is Phase 3 Task 12 (align scaffold + matching algorithm).
 > Checkboxes in completed tasks are marked `[x]`.
+
+**Task 11 owner:** incremental-implementation + test-driven-development agent.
 
 ## Phase 1 — Workspace foundation
 
@@ -477,7 +479,7 @@ agent.
 
 ---
 
-### Task 11: pyo3-bindings config adapter + GIL release + error mapping
+### Task 11: pyo3-bindings config adapter + GIL release + error mapping  [DONE]
 
 **Description:** Implement `build_rust_config` from `SPEC-pyo3-bindings.md`
 § Code Style. Implement `parse_metric_spec`, `parse_dataset_ref`,
@@ -488,24 +490,37 @@ mapping table exhaustively.
 
 **Acceptance criteria:**
 
-- [ ] `ValidationConfig`, `DatasetRef`, `BootstrapConfig`,
+- [x] `ValidationConfig`, `DatasetRef`, `BootstrapConfig`,
       `MetricScope`, `PairwiseMetric`, `BootstrapMethod`, `RunSummary`
       are all reachable from Python with correct types.
-- [ ] `time_range` ISO parsing raises `ValueError` before crossing
+- [x] `time_range` ISO parsing raises `ValueError` before crossing
       the FFI boundary (OQ1 = A).
-- [ ] `bbox` is parsed as `(south, west, north, east)` (OQ2 = B).
-- [ ] `bootstrap.seed: int | None` raises `OverflowError` for out-of-range `u64` (OQ3 = A).
-- [ ] The `tracing` bridge writes to the `next_qa4raster._native` logger.
-- [ ] Every `CoreError` variant maps to the documented Python exception.
+- [x] `bbox` is parsed as `(south, west, north, east)` (OQ2 = B).
+- [x] `bootstrap.seed: int | None` raises `OverflowError` for out-of-range `u64` (OQ3 = A).
+- [x] The `tracing` bridge writes to the `next_qa4raster._native` logger.
+- [x] Every `CoreError` variant maps to the documented Python exception.
 
 **Verification:**
 
-- [ ] `cargo test -p pyo3-bindings` passes.
-- [ ] `pytest crates/pyo3-bindings/tests/python_smoke.py` passes
+- [x] `cargo test -p pyo3-bindings` passes (42 Rust unit tests).
+- [x] `pytest crates/pyo3-bindings/tests/test_python_smoke.py` passes
       (one test per public surface element).
-- [ ] `pytest crates/pyo3-bindings/tests/concurrency_smoke.py` passes
+- [x] `pytest crates/pyo3-bindings/tests/test_concurrency_smoke.py` passes
       (GIL released during `run`).
-- [ ] `pytest crates/pyo3-bindings/tests/error_mapping.py` passes.
+- [x] `pytest crates/pyo3-bindings/tests/test_error_mapping.py` passes.
+
+Note: the Python test files were renamed during Task 11
+(`python_smoke.py` → `test_python_smoke.py`, `concurrency_smoke.py` →
+`test_concurrency_smoke.py`, `error_mapping.py` → `test_error_mapping.py`)
+so pytest's default `test_*.py` discovery picks them up when the whole
+suite runs via `pytest` from the repo root. The spec's § Project
+Structure and § Testing Strategy were updated in the same commit.
+Task 11 also widened the `CoreError → PyErr` mapping to the actual
+`CoreError` variants (`ZarrRead`/`ZarrWrite`/`MissingDatasetField`/
+`InvalidMetricSpec`/`InvalidBootstrapConfig`/`InvalidFilter`/
+`OutputDir`/`Numerical`/`Internal`) — the spec's § Error Mapping
+table was updated first (per AGENTS.md "Always") with a Changelog
+entry.
 
 **Dependencies:** Task 10
 

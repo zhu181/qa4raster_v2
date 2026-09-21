@@ -8,26 +8,17 @@
 //!   name is fixed by `crates/pyo3-bindings/pyproject.toml`).
 //! - Public Python surface (enums, dataclasses, the `run` function)
 //!   is declared in this file.
-//! - The actual Python ↔ Rust config-adapter logic lives in
-//!   `config.rs` (Task 11); the per-pixel streaming runner is in
-//!   `rust-core::api::run` and is invoked through `python_run`
-//!   below.
-//!
-//! `lib.rs` is intentionally narrow in the scaffold slice (Task 10):
-//! it declares the surface element types as `#[pyclass]` /
-//! `#[pyfunction]` shells and re-exports them through the module.
-//! The bodies of the dataclass fields and `run` are populated by
-//! Task 11; the existing `Default` constructors here are placeholders
-//! that compile and are reachable from Python.
+//! - The Python ↔ Rust config-adapter logic lives in `config.rs`.
+//! - The per-pixel streaming runner is in `rust-core::api::run`
+//!   and is invoked through `python_run` below; the GIL is
+//!   released around it via `pyo3::Python::allow_threads`.
 //!
 //! Conventions (per SPEC-pyo3-bindings.md § Code Style):
 //! - `snake_case` for Python-visible functions; `PascalCase` for
 //!   Python dataclasses and enums; `SCREAMING_SNAKE_CASE` for
 //!   constants.
 //! - No `unwrap()` in binding code; every fallible operation goes
-//!   through `error::MapToPyErr` (added in Task 11). For the
-//!   scaffold slice, fallibility is limited to the constructor
-//!   `new` methods, all of which return `PyResult<Self>`.
+//!   through `error::MapToPyErr`.
 //! - All public Python items have a corresponding entry in the
 //!   `.pyi` type stub at `src/next_qa4raster/_native.pyi`.
 
@@ -35,7 +26,6 @@ use std::hash::Hash;
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
-use rust_core::api::{self as rust_api, BootstrapMethod as RustBootstrapMethod};
 
 // ---------------------------------------------------------------------------
 // Module entry — `#[pymodule] _native` with the canonical name
@@ -56,6 +46,7 @@ fn _native(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyValidationConfig>()?;
     m.add_class::<PyRunSummary>()?;
     m.add_function(wrap_pyfunction!(python_run, m)?)?;
+    m.add_function(wrap_pyfunction!(log_bridge::install_py, m)?)?;
     Ok(())
 }
 
@@ -64,13 +55,11 @@ fn _native(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 //
 // This is the FFI crossing point. The GIL is released for the
 // duration of the streaming compute loop via
-// `pyo3::Python::allow_threads`. The actual conversion from the
-// Python `PyValidationConfig` to `rust_api::ValidationConfig` lives
-// in `config::build_rust_config` (Task 11); for the scaffold slice
-// the conversion is a thin shim that constructs an empty default
-// config and triggers the "at least one comparison" validation
-// error from the Rust side, which exercises the FFI surface and
-// confirms `Python::allow_threads` wiring is reachable.
+// `pyo3::Python::allow_threads`. The conversion from the Python
+// `PyValidationConfig` to `rust_core::api::ValidationConfig` lives
+// in `config::build_rust_config`; the single conversion error path
+// goes through `error::MapToPyErr` to map `CoreError` to the
+// documented Python exception.
 // ---------------------------------------------------------------------------
 
 /// Compute the requested metrics on every (reference, comparison)
@@ -90,32 +79,21 @@ fn python_run<'py>(
     config: &Bound<'py, PyValidationConfig>,
     output: PathBuf,
 ) -> PyResult<PyRunSummary> {
-    // Task 11 replaces this stub with `config::build_rust_config`
-    // — for the scaffold we wire the *plumbing*: GIL release,
-    // error mapping through `error::MapToPyErr`, and a placeholder
-    // `RunSummary` so the function has the correct return type.
-    //
-    // The placeholder deliberately returns an
-    // `InvalidMetricSpec("at least one comparison dataset is
-    // required")` error so anyone calling `python_run` from Python
-    // before Task 11 lands sees the documented Rust-side error
-    // (per `specs/SPEC-rust-core.md` § `run`).
-    let rust_config = rust_api::ValidationConfig {
-        reference: rust_api::DatasetRef {
-            path: PathBuf::new(),
-            variable: String::new(),
-        },
-        comparisons: Vec::new(),
-        metrics: rust_api::MetricSpec::Pairwise(Vec::new()),
-        time_range: None,
-        bbox: None,
-        bootstrap: None,
-    };
+    // Extract the inner PyValidationConfig without holding the GIL
+    // during the run. `try_borrow` is the recommended pyo3 pattern
+    // here: we want to fail fast on the (impossible) case of a
+    // concurrent mutating borrow.
+    let cfg = config.try_borrow()?;
+    let rust_config =
+        config::build_rust_config(&cfg).map_err(crate::error::MapToPyErr::to_py_err)?;
+    drop(cfg);
 
-    let rust_output = output;
-    let result = py.allow_threads(|| rust_api::run(rust_config, &rust_output));
+    // Release the GIL for the streaming compute loop. The kernel
+    // does not touch any Python state; this is the whole point of
+    // the Rust layer (parallel compute while Python threads run
+    // their own work).
+    let result = py.allow_threads(|| rust_core::api::run(rust_config, &output));
 
-    let _ = config; // unused in the scaffold; Task 11 reads it.
     result
         .map(|summary| summary::summary_to_py(&summary))
         .map_err(crate::error::MapToPyErr::to_py_err)
@@ -128,9 +106,8 @@ fn python_run<'py>(
 /// One zarr dataset, identified by on-disk path and the array name
 /// holding the variable of interest.
 ///
-/// Mirrors `rust_core::api::DatasetRef`. Task 11 replaces the
-/// manual `new` constructor with the spec's `parse_dataset_ref`
-/// adapter; the scaffold accepts any `(path, variable)` pair.
+/// Mirrors `rust_core::api::DatasetRef`. The Python-side wire
+/// shape accepts both `str` and `pathlib.Path` for `path`.
 #[pyclass(name = "DatasetRef", module = "next_qa4raster._native")]
 #[derive(Debug, Clone)]
 pub struct PyDatasetRef {
@@ -198,8 +175,9 @@ impl PyDatasetRef {
 /// Bootstrap CI configuration.
 ///
 /// Mirrors `rust_core::api::BootstrapConfig`. `seed is None` means
-/// "use `DEFAULT_BOOTSTRAP_SEED`". Task 11 wires the seed's `u64`
-/// overflow → `OverflowError` mapping documented in
+/// "use `DEFAULT_BOOTSTRAP_SEED`". The seed field is `int | None`
+/// on the Python side; pyo3 converts to `Option<u64>` and surfaces
+/// `OverflowError` for negative or out-of-range values, per
 /// `specs/SPEC-pyo3-bindings.md` § Resolved Decisions OQ3=A.
 #[pyclass(name = "BootstrapConfig", module = "next_qa4raster._native")]
 #[derive(Debug, Clone, Copy)]
@@ -213,14 +191,7 @@ pub struct PyBootstrapConfig {
 ///
 /// Mirrors `rust_core::api::PairwiseMetric`. The canonical
 /// schema-key string (`metric_name()`) is exposed as the Python
-/// `__str__` and as the `value` classmethod; the variant name is
-/// exposed as `name()`. Task 11 cross-references this enum
-/// against `neo_qa4raster/io/schema.py::PAIRWISE_METRICS` in a
-/// fixture-driven test (see `specs/SPEC-ref-tests.md`).
-///
-/// `#[non_exhaustive]` is **not** applied here because the FFI
-/// surface is the canonical list; adding a new variant is a
-/// spec-level change (see AGENTS.md "Ask first").
+/// `__str__` and as the `value` classmethod.
 ///
 /// `rename_all = "SCREAMING_SNAKE_CASE"` so Python sees
 /// `PairwiseMetric.PEARSON_R` rather than `PearsonR` (matching
@@ -257,7 +228,7 @@ impl PyPairwiseMetric {
     #[staticmethod]
     fn variants() -> Vec<Self> {
         // Returns all variants in schema-stable order. Used by
-        // Task 11's Python smoke test to assert the Rust enum and
+        // the Python smoke test to assert the Rust enum and
         // the `neo_qa4raster` schema agree on the full list.
         vec![
             Self::PearsonR,
@@ -361,6 +332,21 @@ impl PyMetricScope {
     }
 }
 
+impl PyMetricScope {
+    /// Translate to the `rust_core::api::MetricSpec` discriminant.
+    /// Used by `config::parse_metric_spec`. Returns the
+    /// family-level variant; the `pairwise` subset, when
+    /// `self == Pairwise`, is filled in by the caller.
+    pub(crate) fn to_rust(self) -> rust_core::api::MetricSpec {
+        match self {
+            Self::Pairwise => rust_core::api::MetricSpec::Pairwise(Vec::new()),
+            Self::TCol => rust_core::api::MetricSpec::TCol,
+            Self::Stability => rust_core::api::MetricSpec::Stability,
+            Self::All => rust_core::api::MetricSpec::All,
+        }
+    }
+}
+
 /// Bootstrap CI method.
 ///
 /// Mirrors `rust_core::api::BootstrapMethod`. Same `(str, enum.Enum)`
@@ -407,19 +393,6 @@ impl PyBootstrapMethod {
     }
 }
 
-impl PyBootstrapMethod {
-    /// Translate to the `rust_core` representation. Task 11 will
-    /// mirror this in reverse for the Python-string → Rust path.
-    #[allow(dead_code)] // Scaffold — wired up by Task 11's config adapter.
-    fn to_rust(self) -> RustBootstrapMethod {
-        match self {
-            Self::Percentile => RustBootstrapMethod::Percentile,
-            Self::Basic => RustBootstrapMethod::Basic,
-            Self::Bca => RustBootstrapMethod::BCa,
-        }
-    }
-}
-
 #[pymethods]
 impl PyBootstrapConfig {
     #[new]
@@ -463,19 +436,26 @@ impl PyBootstrapConfig {
 
 /// Top-level run configuration.
 ///
-/// Mirrors `rust_core::api::ValidationConfig`. Task 11 wires the
-/// `time_range` ISO-string validation, `bbox` `(south, west,
-/// north, east)` parsing, and the `bootstrap.seed` `u64` overflow
-/// handling (see `specs/SPEC-pyo3-bindings.md` § Resolved
-/// Decisions OQ1=A, OQ2=B, OQ3=A).
+/// Mirrors `rust_core::api::ValidationConfig`. The binding layer
+/// validates `time_range` (ISO date strings), `bbox` (south /
+/// west / north / east), and `bootstrap.seed` (must fit `u64`)
+/// before crossing the FFI boundary. See
+/// `specs/SPEC-pyo3-bindings.md` § Resolved Decisions OQ1=A,
+/// OQ2=B, OQ3=A.
 #[pyclass(name = "ValidationConfig", module = "next_qa4raster._native")]
 #[derive(Debug, Clone)]
 pub struct PyValidationConfig {
     pub reference: PyDatasetRef,
     pub comparisons: Vec<PyDatasetRef>,
-    pub scope: String, // metric scope string; Task 11 narrows to a real enum on the Python side
-    pub pairwise: Option<Vec<String>>,
+    /// The metric scope enum. Always a `MetricScope` instance on the
+    /// wire (validated by pyo3's `FromPyObject`).
+    pub scope: PyMetricScope,
+    /// Optional subset of pairwise metrics to compute. Ignored
+    /// unless `scope == MetricScope.PAIRWISE`.
+    pub pairwise: Option<Vec<PyPairwiseMetric>>,
+    /// Optional inclusive time-range filter as `(start_iso, end_iso)`.
     pub time_range: Option<(String, String)>,
+    /// Optional geographic bbox as `(south, west, north, east)`.
     pub bbox: Option<(f64, f64, f64, f64)>,
     pub bootstrap: Option<PyBootstrapConfig>,
 }
@@ -483,12 +463,20 @@ pub struct PyValidationConfig {
 #[pymethods]
 impl PyValidationConfig {
     #[new]
-    #[pyo3(signature = (reference, comparisons, scope = "pairwise", pairwise = None, time_range = None, bbox = None, bootstrap = None))]
+    #[pyo3(signature = (
+        reference,
+        comparisons,
+        scope = PyMetricScope::Pairwise,
+        pairwise = None,
+        time_range = None,
+        bbox = None,
+        bootstrap = None
+    ))]
     fn new(
         reference: PyDatasetRef,
         comparisons: Vec<PyDatasetRef>,
-        scope: &str,
-        pairwise: Option<Vec<String>>,
+        scope: PyMetricScope,
+        pairwise: Option<Vec<PyPairwiseMetric>>,
         time_range: Option<(String, String)>,
         bbox: Option<(f64, f64, f64, f64)>,
         bootstrap: Option<PyBootstrapConfig>,
@@ -496,7 +484,7 @@ impl PyValidationConfig {
         Self {
             reference,
             comparisons,
-            scope: scope.to_string(),
+            scope,
             pairwise,
             time_range,
             bbox,
@@ -515,12 +503,12 @@ impl PyValidationConfig {
     }
 
     #[getter]
-    fn scope(&self) -> String {
-        self.scope.clone()
+    fn scope(&self) -> PyMetricScope {
+        self.scope
     }
 
     #[getter]
-    fn pairwise(&self) -> Option<Vec<String>> {
+    fn pairwise(&self) -> Option<Vec<PyPairwiseMetric>> {
         self.pairwise.clone()
     }
 
@@ -541,10 +529,10 @@ impl PyValidationConfig {
 
     fn __repr__(&self) -> String {
         format!(
-            "ValidationConfig(reference={}, comparisons={}, scope={:?}, ...)",
+            "ValidationConfig(reference={}, comparisons={}, scope={}, ...)",
             self.reference.__repr__(),
             self.comparisons.len(),
-            self.scope,
+            self.scope.__repr__(),
         )
     }
 }
@@ -623,7 +611,7 @@ impl PyRunSummary {
 
 // ---------------------------------------------------------------------------
 // Submodules — declared here so the task-11 work has a fixed
-// location. Each is `pub` so its tests can sit next to the code.
+// location. Each is `mod` so its tests can sit next to the code.
 // ---------------------------------------------------------------------------
 
 mod config;

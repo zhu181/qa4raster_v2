@@ -5,8 +5,8 @@
 > Parent capability map: `specs/SPEC.md`
 > Depends on: `specs/SPEC-rust-core.md`
 > Status: approved (open questions resolved: Q1=A, Q2=B, Q3=A; JSON parsing=A)
-> Implementation: Task 10 (scaffold) done; Task 11 (config adapter +
-> GIL release + error mapping) pending.
+> Implementation: Task 10 (scaffold) and Task 11 (config adapter +
+> GIL release + error mapping) done.
 
 ## Objective
 
@@ -80,7 +80,10 @@ maturin build --release --strip --manifest-path crates/pyo3-bindings/Cargo.toml
 
 # Test
 cargo test -p pyo3-bindings
-maturin develop --release && pytest tests/
+# Python suite: test files are named `test_*.py` so pytest's
+# default discovery picks them up. Run from the repository root
+# (the root pyproject's testpaths includes the crate's tests dir):
+pytest crates/pyo3-bindings/tests/
 
 # Lint
 cargo clippy -p pyo3-bindings --all-targets -- -D warnings
@@ -100,9 +103,9 @@ crates/pyo3-bindings/
 │   ├── log_bridge.rs       # tracing -> Python logging adapter
 │   └── error.rs            # CoreError -> PyErr mapping
 └── tests/
-    ├── python_smoke.py     # one test per public surface, called from pytest
-    ├── concurrency_smoke.py# GIL-release test: a non-compute thread stays responsive
-    └── error_mapping.py    # every documented CoreError variant maps to a documented Python exception
+    ├── test_python_smoke.py      # one test per public surface, called from pytest
+    ├── test_concurrency_smoke.py # GIL-release test: a non-compute thread stays responsive
+    └── test_error_mapping.py     # every documented CoreError variant maps to a documented Python exception
 ```
 
 ## Public Python Surface
@@ -271,29 +274,44 @@ user is never silently blind to Rust-side errors.
 
 Every `CoreError` variant in `rust-core` maps to a documented Python
 exception. The mapping table lives in `src/error.rs` and is tested
-exhaustively in `tests/error_mapping.py`.
+exhaustively in `tests/test_error_mapping.py`.
 
 | `CoreError` variant | Python exception |
 |---|---|
-| `IoError` (path not found, etc.) | `FileNotFoundError` |
-| `SchemaMismatch` | `ValueError` |
-| `InvalidConfig` | `ValueError` |
-| `ZarrError` | `RuntimeError` |
-| `MetricFailed { gpi, cause }` | logged at WARNING; the run continues; the affected pixel is counted in `error_pixels` |
-| `Panic` (should never happen) | wraps to `RuntimeError` with backtrace |
+| `ZarrRead { path, .. }` (path not found, malformed zarr, missing array) | `FileNotFoundError` when the path itself is missing on disk; `RuntimeError` for everything else |
+| `ZarrWrite { path, .. }` | `RuntimeError` |
+| `MissingDatasetField { path, field }` (e.g. `time` / `lat` / `lon` missing) | `ValueError` |
+| `InvalidMetricSpec(_)` (unknown metric name, duplicate selection, empty comparisons, etc.) | `ValueError` |
+| `InvalidBootstrapConfig(_)` (`n_resamples == 0`, etc.) | `ValueError` |
+| `InvalidFilter(_)` (inverted time range, inverted bbox, non-finite bbox, malformed ISO date) | `ValueError` |
+| `OutputDir { path, .. }` (atomic rename failed, parent dir not writable) | `RuntimeError` |
+| `Numerical { metric, pixel, .. }` | logged at WARNING; the run continues; the affected pixel is counted in `error_pixels`. **Never raises** — this is part of the per-pixel error budget. |
+| `Internal(_)` (should never happen; panic-free catch-all) | `RuntimeError` |
 
-`MetricFailed` does not raise — it's part of the per-pixel error
+The mapping above is the **current** table. It was tightened during
+Task 11 because the actual `CoreError` enum (see
+`crates/rust-core/src/error.rs`) carries more specific variants than
+the original draft of this spec listed. The `IoError`,
+`SchemaMismatch`, `InvalidConfig`, `ZarrError`, `MetricFailed`,
+`Panic` rows are **not** variant names — they are intent-level
+labels that the more granular variants (`ZarrRead`, `ZarrWrite`,
+`MissingDatasetField`, `Numerical`, `Internal`, …) now satisfy.
+No metric semantics or test surface changed; only the variant
+narrowing moved.
+
+`Numerical` does not raise — it's part of the per-pixel error
 budget. Per-pixel failures are normal (corrupt input, NaN slice,
-etc.) and the run summary reflects them.
+constant series with zero variance, etc.) and the run summary
+reflects them.
 
 ## Testing Strategy
 
 | Level | What it covers | Where it lives | Who runs it |
 |---|---|---|---|
 | Unit (Rust) | One conversion function per Python -> Rust adapter | `crates/pyo3-bindings/src/<file>.rs` `#[cfg(test)] mod tests` | `cargo test -p pyo3-bindings` |
-| Smoke (Python) | One test per public surface element | `tests/python_smoke.py` | `pytest tests/` after `maturin develop` |
-| Concurrency | GIL is released during `run()` — a Python thread doing non-compute work stays responsive | `tests/concurrency_smoke.py` | `pytest tests/` |
-| Error mapping | Every `CoreError` variant raises the documented Python exception | `tests/error_mapping.py` | `pytest tests/` |
+| Smoke (Python) | One test per public surface element | `crates/pyo3-bindings/tests/test_python_smoke.py` | `pytest crates/pyo3-bindings/tests/` after `maturin develop` |
+| Concurrency | GIL is released during `run()` — a Python thread doing non-compute work stays responsive | `crates/pyo3-bindings/tests/test_concurrency_smoke.py` | `pytest crates/pyo3-bindings/tests/` |
+| Error mapping | Every `CoreError` variant raises the documented Python exception | `crates/pyo3-bindings/tests/test_error_mapping.py` | `pytest crates/pyo3-bindings/tests/` |
 | Cross-crate equivalence | Same fixture, same config, Rust path == `neo_qa4raster` reference | `crates/ref-tests/` (see `specs/SPEC-ref-tests.md`) | CI |
 
 Fixtures: reuse `rust-core`'s committed fixtures via a shared path.
@@ -410,3 +428,28 @@ Downstream specs that consume this module's contract:
   or `maturin develop --release --manifest-path
   crates/pyo3-bindings/Cargo.toml` from anywhere. The behavior
   was unchanged; only the command form needed correcting.
+- **Task 11 (pyo3-bindings config adapter) — 2025**: § Error
+  Mapping updated to match the actual `CoreError` enum in
+  `crates/rust-core/src/error.rs`. The original draft listed
+  intent-level labels (`IoError`, `SchemaMismatch`,
+  `InvalidConfig`, `ZarrError`, `MetricFailed`, `Panic`); the
+  real variants are narrower (`ZarrRead`, `ZarrWrite`,
+  `MissingDatasetField`, `InvalidMetricSpec`,
+  `InvalidBootstrapConfig`, `InvalidFilter`, `OutputDir`,
+  `Numerical`, `Internal`). The Python exception categories
+  match the original intent: zarr I/O → `RuntimeError`
+  (or `FileNotFoundError` for missing paths), schema/config
+  errors → `ValueError`, per-pixel numerical failures are
+  absorbed into the run summary (never raise). No metric
+  semantics changed; only the variant names on the wire.
+- **Task 11 (test-file rename) — 2025**: § Project Structure and
+  § Testing Strategy updated — the Python test files were renamed
+  to pytest's default discovery pattern (`python_smoke.py` →
+  `test_python_smoke.py`, `concurrency_smoke.py` →
+  `test_concurrency_smoke.py`, `error_mapping.py` →
+  `test_error_mapping.py`). Without the rename, `pytest` from the
+  repo root silently skipped the whole binding suite because none
+  of the old names match `test_*.py`. § Commands now documents the
+  working invocation (`pytest crates/pyo3-bindings/tests/`). No
+  test content changed beyond the rename and the import cleanup
+  ruff demanded.

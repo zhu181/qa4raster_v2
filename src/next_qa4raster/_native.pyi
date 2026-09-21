@@ -148,7 +148,7 @@ class ValidationConfig:
     reference: DatasetRef
     comparisons: list[DatasetRef]
     scope: MetricScope
-    pairwise: tuple[PairwiseMetric, ...] | None
+    pairwise: list[PairwiseMetric] | None
     time_range: tuple[str, str] | None
     bbox: tuple[float, float, float, float] | None
     bootstrap: BootstrapConfig | None
@@ -173,5 +173,16 @@ def run(config: ValidationConfig, output: str) -> RunSummary:
 
     The GIL is released for the duration of the streaming compute
     loop (see ``specs/SPEC-pyo3-bindings.md`` § Logging Bridge).
+    """
+    ...
+
+def install_log_bridge() -> bool:
+    """Install the ``tracing`` → Python ``logging`` bridge.
+
+    Idempotent: returns ``True`` on the first call, ``False`` on
+    subsequent calls. The bridge forwards ``tracing`` events
+    emitted by the Rust kernel into the
+    ``next_qa4raster._native`` Python logger (see
+    ``specs/SPEC-pyo3-bindings.md`` § Logging Bridge).
     """
     ...

@@ -917,6 +917,8 @@ version = "0.1.0-dev"
 dependencies = [
  "pyo3",
  "rust-core",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

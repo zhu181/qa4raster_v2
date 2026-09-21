@@ -21,6 +21,14 @@ publish.workspace = true
 [dependencies]
 pyo3 = { version = "0.23", features = ["abi3-py311", "multiple-pymethods"] }
 rust-core = { path = "../rust-core" }
+# `tracing` and `tracing-subscriber` are re-declared here so we
+# can install a custom layer (the Python `logging` bridge in
+# `src/log_bridge.rs`). Both are already transitive deps via
+# `rust-core`; listing them explicitly here keeps the binding's
+# own dependency surface auditable (see AGENTS.md "Ask first:
+# adding a new dependency").
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "registry", "std"] }
 
 # Activating `extension-module` is the responsibility of the
 # *build backend* (maturin) via `PYO3_CARGO_FEATURE_EXTENSION_MODULE`
