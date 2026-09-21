@@ -53,6 +53,18 @@ pub enum FixturePath {
     /// the comparison so every ref row matches within the
     /// default 12-hour window.
     TinySynthetic,
+    /// The committed `convert` per-dataset output fixture
+    /// (`fixtures/convert_synthetic.zarr/`). 10 days × 5 pixels
+    /// from `neo_qa4raster`'s synthetic reader, written by the real
+    /// `next_qa4raster_convert` CLI (Task 15). Used by the schema
+    /// compatibility tests to pin that a real `convert` output
+    /// opens in both `zarrs` and `zarr-python`. No reference
+    /// values exist for this fixture — it is schema-only, so
+    /// `scripts/build_references.py` does not need to run when it
+    /// is regenerated (SPEC-ref-tests.md § Boundaries "Ask first:
+    /// Bumping fixture data" applies only to fixtures with
+    /// reference values).
+    ConvertSynthetic,
 }
 
 impl FixturePath {
@@ -70,6 +82,7 @@ impl FixturePath {
         let root = workspace_root();
         let rel = match self {
             Self::TinySynthetic => "crates/ref-tests/fixtures/tiny_synthetic.zarr",
+            Self::ConvertSynthetic => "crates/ref-tests/fixtures/convert_synthetic.zarr",
         };
         root.join(rel)
     }
@@ -345,6 +358,21 @@ mod tests {
         assert!(
             path.ends_with("crates/ref-tests/fixtures/tiny_synthetic.zarr"),
             "tiny_synthetic fixture path should live under crates/ref-tests/fixtures/; got {}",
+            path.display(),
+        );
+    }
+
+    #[test]
+    fn convert_fixture_path_resolves_under_workspace() {
+        let path = FixturePath::ConvertSynthetic.resolve();
+        assert!(
+            path.ends_with("crates/ref-tests/fixtures/convert_synthetic.zarr"),
+            "convert_synthetic fixture path should live under crates/ref-tests/fixtures/; got {}",
+            path.display(),
+        );
+        assert!(
+            path.is_dir(),
+            "the committed convert fixture must exist; got {}",
             path.display(),
         );
     }

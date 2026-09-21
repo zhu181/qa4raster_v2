@@ -1,0 +1,22 @@
+{
+  "bbox": [
+    -90.0,
+    -180.0,
+    90.0,
+    180.0
+  ],
+  "converted_at": "2026-09-21T07:18:36+00:00",
+  "converter_version": "next_qa4raster_convert 0.1.0-dev",
+  "n_pixels": 5,
+  "n_timesteps": 10,
+  "reader": "synthetic",
+  "short_name": "synthetic_demo",
+  "source_file_hashes": {},
+  "source_path": "synthetic://ignore",
+  "time_range": [
+    "2020-01-01T00:00:00",
+    "2020-01-10T00:00:00"
+  ],
+  "variable": "soil_moisture",
+  "version": 1
+}

@@ -1,0 +1,9 @@
+{
+  "attributes": {
+    "q4r_n_timesteps": 10,
+    "q4r_n_pixels": 5,
+    "q4r_role": "convert-per-dataset"
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

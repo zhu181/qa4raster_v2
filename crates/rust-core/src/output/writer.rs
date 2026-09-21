@@ -43,8 +43,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use zarrs::array::{ArrayBuilder, FillValue, data_type};
+use zarrs::array::{data_type, ArrayBuilder, FillValue};
 use zarrs::filesystem::FilesystemStore;
+use zarrs::group::{Group, GroupMetadata, GroupMetadataV3};
 use zarrs::storage::WritableStorageTraits;
 
 use crate::api::{MetricSpec, ValidationConfig};
@@ -93,6 +94,29 @@ pub fn write(
             source: format!("create output filesystem store: {e}").into(),
         })?,
     );
+
+    // Write the root group metadata (`zarr.json`). Without it the
+    // result store is a bare directory of array nodes that
+    // neither `zarr-python` nor `zarrs` can open as a group (both
+    // require a root `zarr.json`); SPEC-rust-core.md § Success
+    // Criteria 5 has the output store opened by
+    // `analysis-reader`. Caught by the ref-tests schema
+    // compatibility test (Task 15).
+    let root_group = Group::new_with_metadata(
+        store.clone(),
+        "/",
+        GroupMetadata::V3(GroupMetadataV3::default()),
+    )
+    .map_err(|e| CoreError::ZarrWrite {
+        path: stage_path.clone(),
+        source: format!("create root group metadata: {e}").into(),
+    })?;
+    root_group
+        .store_metadata()
+        .map_err(|e| CoreError::ZarrWrite {
+            path: stage_path.clone(),
+            source: format!("store root group metadata: {e}").into(),
+        })?;
 
     // Write each requested metric family.
     let write_result: CoreResult<()> = (|| {
@@ -292,7 +316,9 @@ fn write_stability_arrays(
     let stability_keys = ["bulk|slopeR", "bulk|slopeBIAS", "bulk|slopeurmsd"];
     for (k, key) in stability_keys.iter().enumerate() {
         let array_name = format!("stability_{}", key.replace('|', "_"));
-        let col: Vec<f64> = (0..n_pixels).map(|p| outputs.stability[p * 3 + k]).collect();
+        let col: Vec<f64> = (0..n_pixels)
+            .map(|p| outputs.stability[p * 3 + k])
+            .collect();
         write_scalar_array(store, &array_name, n_pixels, &col)?;
     }
     Ok(())
@@ -311,9 +337,8 @@ fn write_scalar_array(
     debug_assert_eq!(col.len(), n_pixels);
     let path_str = format!("/{array_name}");
     let path_ref: &str = &path_str;
-    let n = u64::try_from(n_pixels).map_err(|e| CoreError::Internal(format!(
-        "n_pixels {n_pixels} overflows u64: {e}"
-    )))?;
+    let n = u64::try_from(n_pixels)
+        .map_err(|e| CoreError::Internal(format!("n_pixels {n_pixels} overflows u64: {e}")))?;
     let array = ArrayBuilder::new(
         vec![n],
         vec![n],
@@ -329,12 +354,12 @@ fn write_scalar_array(
         path: array_name.to_string().into(),
         source: format!("store scalar array metadata: {e}").into(),
     })?;
-    array.store_chunk(&[0], col.to_vec()).map_err(|e| {
-        CoreError::ZarrWrite {
+    array
+        .store_chunk(&[0], col.to_vec())
+        .map_err(|e| CoreError::ZarrWrite {
             path: array_name.to_string().into(),
             source: format!("store scalar chunk: {e}").into(),
-        }
-    })?;
+        })?;
     Ok(())
 }
 
@@ -347,9 +372,8 @@ fn write_vec3_array(
     debug_assert_eq!(col.len(), n_pixels * 3);
     let path_str = format!("/{array_name}");
     let path_ref: &str = &path_str;
-    let n = u64::try_from(n_pixels).map_err(|e| CoreError::Internal(format!(
-        "n_pixels {n_pixels} overflows u64: {e}"
-    )))?;
+    let n = u64::try_from(n_pixels)
+        .map_err(|e| CoreError::Internal(format!("n_pixels {n_pixels} overflows u64: {e}")))?;
     let array = ArrayBuilder::new(
         vec![n, 3],
         vec![n, 3],
@@ -365,12 +389,12 @@ fn write_vec3_array(
         path: array_name.to_string().into(),
         source: format!("store vec3 array metadata: {e}").into(),
     })?;
-    array.store_chunk(&[0, 0], col.to_vec()).map_err(|e| {
-        CoreError::ZarrWrite {
+    array
+        .store_chunk(&[0, 0], col.to_vec())
+        .map_err(|e| CoreError::ZarrWrite {
             path: array_name.to_string().into(),
             source: format!("store vec3 chunk: {e}").into(),
-        }
-    })?;
+        })?;
     Ok(())
 }
 
@@ -385,9 +409,8 @@ fn write_vec3_ci_array(
     debug_assert_eq!(col.len(), n_pixels * 3 * 2);
     let path_str = format!("/{array_name}");
     let path_ref: &str = &path_str;
-    let n = u64::try_from(n_pixels).map_err(|e| CoreError::Internal(format!(
-        "n_pixels {n_pixels} overflows u64: {e}"
-    )))?;
+    let n = u64::try_from(n_pixels)
+        .map_err(|e| CoreError::Internal(format!("n_pixels {n_pixels} overflows u64: {e}")))?;
     let array = ArrayBuilder::new(
         vec![n, 3, 2],
         vec![n, 3, 2],
@@ -423,9 +446,8 @@ fn write_scalar_ci_array(
     debug_assert_eq!(col.len(), n_pixels * 2);
     let path_str = format!("/{array_name}");
     let path_ref: &str = &path_str;
-    let n = u64::try_from(n_pixels).map_err(|e| CoreError::Internal(format!(
-        "n_pixels {n_pixels} overflows u64: {e}"
-    )))?;
+    let n = u64::try_from(n_pixels)
+        .map_err(|e| CoreError::Internal(format!("n_pixels {n_pixels} overflows u64: {e}")))?;
     let array = ArrayBuilder::new(
         vec![n, 2],
         vec![n, 2],
@@ -470,11 +492,9 @@ fn write_run_sidecar(stage_path: &Path, outputs: &RunOutputs) -> CoreResult<()> 
         outputs.summary.error_pixels,
         outputs.summary.duration_seconds,
     );
-    std::fs::write(sidecar_dir.join("run.json"), body).map_err(|source| {
-        CoreError::OutputDir {
-            path: sidecar_dir.join("run.json"),
-            source,
-        }
+    std::fs::write(sidecar_dir.join("run.json"), body).map_err(|source| CoreError::OutputDir {
+        path: sidecar_dir.join("run.json"),
+        source,
     })?;
     Ok(())
 }
