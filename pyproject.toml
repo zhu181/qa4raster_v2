@@ -32,6 +32,13 @@ dependencies = [
     # [tool.maturin] below); pyo3-bindings has no Python deps.
     "numpy>=2.0",
     "zarr>=3.0",
+    # Task 16 (analysis-reader config + deprecation adapter)
+    # declares pydantic v2 models for the JSON config schema
+    # (SPEC-analysis-reader.md § Tech Stack). The parser and the
+    # legacy-neo_qa4raster deprecation adapter both live in
+    # `next_qa4raster.config`; pydantic is the documented choice
+    # in the spec.
+    "pydantic>=2.6",
 ]
 
 [project.optional-dependencies]
