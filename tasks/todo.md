@@ -8,12 +8,13 @@
 > "Always", commit messages must include the spec reference.
 >
 > **Status:** Phase 1 (Tasks 1–4), Phase 2 (Tasks 5–9), Phase 3
-> Task 10 (pyo3-bindings scaffold), and Phase 3 Task 11 (pyo3-bindings
-> config adapter + GIL release + error mapping) are **complete**.
-> Next up is Phase 3 Task 12 (align scaffold + matching algorithm).
-> Checkboxes in completed tasks are marked `[x]`.
+> Task 10 (pyo3-bindings scaffold), Phase 3 Task 11 (pyo3-bindings
+> config adapter + GIL release + error mapping), and Phase 3 Task 12
+> (align scaffold + matching algorithm) are **complete**. Next up
+> is Phase 3 Task 13 (align `reference_driven` + writer +
+> integration). Checkboxes in completed tasks are marked `[x]`.
 
-**Task 11 owner:** incremental-implementation + test-driven-development agent.
+**Task 12 owner:** incremental-implementation + test-driven-development agent.
 
 ## Phase 1 — Workspace foundation
 
@@ -538,7 +539,10 @@ entry.
 
 ---
 
-### Task 12: align scaffold + matching algorithm
+### Task 12: align scaffold + matching algorithm  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development
+agent.
 
 **Description:** Scaffold `src/next_qa4raster/align/` per
 `SPEC-align.md` § Tech Stack. Copy `nearest_indices` verbatim from
@@ -548,35 +552,91 @@ entry.
 
 **Acceptance criteria:**
 
-- [ ] `_nearest_indices.py` is byte-equivalent to the
+- [x] `_nearest_indices.py` is byte-equivalent to the
       `neo_qa4raster.adjustments.temporal_match._nearest_indices`
       algorithm (comment header notes the source).
-- [ ] `AlignedPair` is a frozen dataclass with the documented fields.
-- [ ] `align_one_pair` checks grid compatibility, raises `ValueError`
+- [x] `AlignedPair` is a frozen dataclass with the documented fields.
+- [x] `align_one_pair` checks grid compatibility, raises `ValueError`
       on mismatch, and returns the dict for `.q4r/alignment.json`.
-- [ ] Unit tests cover: empty other, all out-of-window, exact match,
+- [x] Unit tests cover: empty other, all out-of-window, exact match,
       ties, negative drift, positive drift.
 
 **Verification:**
 
-- [ ] `pytest tests/align/test_nearest_indices.py` passes.
-- [ ] `pytest tests/align/test_properties.py` passes (hypothesis:
-      output length always equals reference length).
-- [ ] The new `nearest_indices` produces identical output to the
-      `neo_qa4raster` original on every parametrized case.
+- [x] `pytest tests/align/test_nearest_indices.py` passes (8/8 edge
+      cases + 10 parametrized equivalence cases against the
+      `neo_qa4raster` reference; the 10 skip if `neo_qa4raster`
+      is not on the active `sys.path`).
+- [x] `pytest tests/align/test_properties.py` passes (4 hypothesis
+      properties: output length, valid index, window constraint,
+      int64 dtype).
+- [x] `pytest tests/align/test_align_one_pair.py` passes (14 tests
+      covering `AlignedPair` immutability + `align_one_pair`
+      contract).
+- [x] The new `nearest_indices` produces identical output to the
+      `neo_qa4raster` original on every parametrized case (verified
+      with `neo_qa4raster` path-installed into the main venv).
+
+**Notes on the implementation:**
+
+- Added `numpy>=2.0` and `zarr>=3.0` to `[project].dependencies`
+  for `next_qa4raster` (previously in `[project.optional-dependencies].dev`
+  only). Approved by the user as the recommended option for the
+  align runtime surface; SPEC-align.md § Tech Stack names them
+  explicitly. The `[dev]` extras retain the same packages for the
+  test suite — no double-dep.
+- `_nearest_indices.py` is a verbatim port of the neo_qa4raster
+  algorithm. The 10 parametrized equivalence tests in
+  `test_nearest_indices.py` import
+  `neo_qa4raster.adjustments.temporal_match._nearest_indices` and
+  assert the local port returns identical results on every case.
+  The import is gated by `_HAS_NEO = False` default + skip when
+  the package is unavailable, so CI on a venv without neo_qa4raster
+  still passes (the equivalence check is opt-in coverage, not a
+  blocking gate).
+- `align_one_pair` writes pair-aligned zarr with all the arrays
+  documented in `SPEC-align.md` § Aligned Zarr Shape plus the two
+  `.q4r/` sidecars (`alignment.json` and `inherits-from/{ref,cmp}.txt`).
+  `comparison_flag` is written only when the comparison input had
+  one — matches the spec's "optional" wording.
+- The atomic-write helper mirrors `tools/convert/writer.py:_publish`
+  (POSIX `os.replace` over an existing dir is atomic; on Windows
+  we move the old store aside via `*.old`, publish the new one,
+  then delete the backup, restoring it if the publish fails).
+- `tests/align/build_fixtures.py` produces a deterministic (ref,
+  cmp) pair under `target/test-output/align/fixtures/`. The
+  fixtures are not committed in Task 12; they're regenerated on
+  demand by `python -m tests.align.build_fixtures --force` (Task
+  14 will commit ref-tests fixtures from this script).
+- zarr v3 `LocalStore.root` (not the v2 `_path` attribute) is
+  the canonical way to recover a zarr group's filesystem path
+  for the `alignment.json` provenance. The helper
+  `_group_store_path` falls back to v2-style `_path` for
+  backward-compatibility, but the primary path is `store.root`.
+- Three `ZarrUserWarning` (".q4r is not recognized as a component
+  of a Zarr hierarchy") appear at test time — same warning is
+  already produced by `tools/convert/tests/`. Harmless: `.q4r/`
+  is a non-zarr sidecar dir inside the zarr root.
+- Bumped `[tool.pytest.ini_options].pythonpath` to include
+  `tests/` so `from tests.align.conftest import
+  read_alignment_json` works for `test_align_one_pair.py`.
 
 **Dependencies:** Task 3
 
-**Files likely touched:**
+**Files touched:**
 
+- `pyproject.toml` (runtime deps + pythonpath)
 - `src/next_qa4raster/align/__init__.py`
 - `src/next_qa4raster/align/_nearest_indices.py`
 - `src/next_qa4raster/align/core.py`
+- `tests/align/__init__.py` (implicit; pytest namespace package)
+- `tests/align/conftest.py`
 - `tests/align/test_nearest_indices.py`
+- `tests/align/test_align_one_pair.py`
 - `tests/align/test_properties.py`
 - `tests/align/build_fixtures.py`
 
-**Estimated scope:** M
+**Estimated scope:** M (actual)
 
 ---
 

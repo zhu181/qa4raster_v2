@@ -23,8 +23,15 @@ classifiers = [
 ]
 
 dependencies = [
-    # Populated in Phase 3+ (pyo3-bindings brings in the compiled
-    # extension; analysis-reader brings in pydantic, xarray, etc.).
+    # Task 12 (align) reads/writes zarr and uses numpy for the
+    # matching algorithm (copied from neo_qa4raster's
+    # adjustments.temporal_match). The align module is pure-Python
+    # and ships in this package's runtime surface (not behind an
+    # extra); see SPEC-align.md § Tech Stack. The compiled
+    # `_native` extension comes via maturin (see
+    # [tool.maturin] below); pyo3-bindings has no Python deps.
+    "numpy>=2.0",
+    "zarr>=3.0",
 ]
 
 [project.optional-dependencies]
@@ -83,7 +90,11 @@ package = true
 # Test discovery: pytest collects from `tests/` and from each
 # member crate's `tests/` directory (mapped via rootdir).
 testpaths = ["tests", "crates/ref-tests/python", "crates/pyo3-bindings/tests"]
-pythonpath = ["src"]
+# ``tests`` is on the path so align's property tests can import
+# the shared ``conftest.py`` helper (``from tests.align.conftest
+# import read_alignment_json``) without path-tweaking each call.
+# ``src`` is the main package root.
+pythonpath = ["src", "tests"]
 
 [tool.ruff]
 line-length = 100
