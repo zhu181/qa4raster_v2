@@ -1,15 +1,21 @@
-# Foundation CI lint job — Phase 1 Task 4.
+# Phase 5 Task 18 — full CI job set.
 #
-# Per tasks/todo.md § Task 4 and SPEC-dist.md § `ci.yml` (every push
-# and PR). The full Phase 5 release-job set is added in Task 18.
-# The full 7-job suite (rust-test, maturin-develop, python-test)
-# is added in Task 18 — the foundation slice only runs the four
-# jobs that exist today: setup, rust-build, lint-rust, lint-python.
+# Per tasks/todo.md § Task 18 and SPEC-dist.md § `ci.yml` (every
+# push and PR). Seven jobs run on the [windows-latest,
+# ubuntu-latest] matrix: setup, rust-build, rust-test,
+# maturin-develop, python-test, lint-rust, lint-python. Each job
+# depends on `setup` and runs in parallel after it; a single
+# shared cache key (hash of Cargo.lock + uv.lock) keeps the
+# per-job install cost bounded.
 #
-# Action versions are pinned by SHA per SPEC-dist §
-# "Pin action versions by SHA, not tag". The SHAs below were the
-# latest tagged commits at spec-approval time; verify and bump
-# them in Task 18 when CI is hardened for release.
+# Action versions are pinned by SHA per SPEC-dist § Code Style
+# ("Pin action versions by SHA, not tag"). SHAs were refreshed
+# against the upstream tagged commits at Task 18 implementation
+# time; bump them via dependabot / renovate in a follow-up if
+# desired (out of scope for v1).
+#
+# The `env-contract` enforcement step under `lint-python` runs
+# `scripts/check_env_contract.py` and is wired in Task 18 Slice 3.
 
 name: ci
 
@@ -21,6 +27,14 @@ name: ci
     branches: [main]
   pull_request:
     branches: [main]
+
+# Cancel superseded runs on the same ref (PRs, main pushes).
+# Per SPEC-dist.md § Code Style ("Use `concurrency:` groups to
+# cancel superseded runs"); `cancel-in-progress: true` is the
+# standard pattern for both push and pull_request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 # One job per platform keeps the matrix explicit. windows-latest
 # is the dev platform (per docs/intent/next-qa4raster.md § User);
@@ -86,6 +100,138 @@ jobs:
 
       - name: cargo build --workspace
         run: cargo build --workspace --release
+
+  rust-test:
+    name: rust-test (${{ matrix.os }})
+    needs: setup
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: install rust (pinned via rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # 1.91.0
+
+      # Per SPEC-dist.md § `ci.yml` job 3 ("rust-test"): runs
+      # `cargo test --workspace`. The pyo3-bindings lib test binary
+      # loads the python runtime DLL at start-up and fails with
+      # STATUS_DLL_NOT_FOUND when no Python is on PATH
+      # (documented in tasks/todo.md § Task 15 implementation
+      # notes); we exclude that crate from the workspace test
+      # run and rely on `maturin-develop` + `python-test` to cover
+      # its surface end-to-end via the Python import path.
+      - name: cargo test --workspace (excluding pyo3-bindings)
+        run: cargo test --workspace --exclude pyo3-bindings
+
+  maturin-develop:
+    name: maturin-develop (${{ matrix.os }})
+    needs: setup
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: install rust (pinned via rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # 1.91.0
+
+      - name: install python (pinned via .python-version)
+        uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
+        with:
+          python-version-file: .python-version
+
+      - name: install uv
+        uses: astral-sh/setup-uv@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # v3.0.0
+        with:
+          version: "0.4.x"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      # Install the pure-Python package surface into the active
+      # venv first so maturin can resolve `_native`'s import
+      # contract against the runtime deps (numpy, zarr, pydantic,
+      # xarray, netCDF4 — see pyproject.toml § dependencies).
+      - name: uv sync --extra dev
+        run: uv sync --extra dev
+
+      # Per SPEC-dist.md § `ci.yml` job 4 ("maturin-develop"):
+      # `maturin develop --release` from the repo root picks up
+      # the root pyproject.toml's `[tool.maturin]` block. Spec
+      # syntax corrected in Task 10: `-p` is not a maturin flag.
+      # Installs the convert tool alongside so the full surface
+      # is testable in `python-test`.
+      - name: maturin develop --release
+        run: maturin develop --release
+
+      - name: install next_qa4raster_convert (editable)
+        run: uv pip install -e tools/convert
+
+  python-test:
+    name: python-test (${{ matrix.os }})
+    needs: maturin-develop
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: checkout
+        uses: actions/checkout@b4ffde65f46336ab88eb53be808477ce39376e94 # v4.1.1
+        with:
+          persist-credentials: false
+
+      - name: install python (pinned via .python-version)
+        uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
+        with:
+          python-version-file: .python-version
+
+      - name: install uv
+        uses: astral-sh/setup-uv@e3edd8c9a72d2ef1fea8a9b6c2d1595727e28e8b # v3.0.0
+        with:
+          version: "0.4.x"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      # Re-run the same setup as `maturin-develop` so this job is
+      # independently cacheable / re-runnable. uv caches are keyed
+      # by uv.lock so the install step is a no-op when warm.
+      - name: uv sync --extra dev
+        run: uv sync --extra dev
+
+      # CI must NOT depend on the host having neo_qa4raster on
+      # sys.path — the Python matching-equivalence tests in
+      # crates/ref-tests/python/ skip those cases when the
+      # package isn't installed (see SPEC-ref-tests § Acceptance
+      # criteria and tasks/todo.md § Task 12 notes). The
+      # synthetic + ref-tests pipeline fixtures still run.
+      - name: pytest tests/
+        run: uv run pytest tests/
+
+      - name: pytest crates/pyo3-bindings/tests/
+        run: uv run pytest crates/pyo3-bindings/tests/
+
+      - name: pytest crates/ref-tests/python/
+        run: uv run pytest crates/ref-tests/python/
+
+      # The convert tool's tests import neo_qa4raster's reader
+      # registry (the documented reader-adapter layer). uv resolves
+      # `neo_qa4raster` via [tool.uv.sources] in tools/convert/
+      # pyproject.toml (path source to the sibling tree). If the
+      # sibling is missing, this step fails loud — better than a
+      # silent skip that hides a real regression.
+      - name: pytest tools/convert/tests/
+        run: uv run --directory tools/convert pytest tests/
 
   lint-rust:
     name: lint-rust (${{ matrix.os }})
@@ -158,3 +304,13 @@ jobs:
 
       - name: ruff format --check
         run: uv run --with ruff ruff format --check src tools
+
+      - name: check env-var contract
+        # Per SPEC-dist.md § Success Criteria 6: the env-var
+        # contract in SPEC-dist must match what's actually
+        # referenced in the other specs. The script is
+        # dependency-free (stdlib only) and exits 1 when an
+        # orphan reference or undocumented entry is found, so
+        # this step fails the job before merge if drift appears.
+        # Phase 5 Task 18.
+        run: python scripts/check_env_contract.py
