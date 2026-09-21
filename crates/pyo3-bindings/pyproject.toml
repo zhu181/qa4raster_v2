@@ -1,0 +1,52 @@
+[build-system]
+# Task 10 (pyo3-bindings scaffold) — switches the binding crate
+# from "a Rust library someone might link" to "a pip-installable
+# Python extension".
+#
+# Per SPEC-pyo3-bindings.md § Tech Stack the FFI layer is pyo3 +
+# maturin, and § Resolved Decisions OQ-ABI pins the floor at
+# CPython 3.11 via the `abi3-py311` feature on the pyo3 crate
+# (see crates/pyo3-bindings/Cargo.toml). A single wheel per
+# platform then covers every CPython ≥ 3.11 on that platform.
+requires = ["maturin>=1.7"]
+build-backend = "maturin"
+
+[project]
+# The wheel produced by maturin for the `next_qa4raster` Python
+# package carries metadata declared in the **root** pyproject.toml
+# (see /pyproject.toml). This file declares the maturin *build*
+# project so the extension can be built standalone
+# (`maturin build -p pyo3-bindings --release`) and discovered by
+# `uv` via the `[tool.uv.sources]` entry that Task 10 Slice 4
+# adds to the root pyproject.
+#
+# Per SPEC-dist.md (owner of the final user-facing metadata) the
+# version, name, README, classifiers, etc. all live on the root
+# project. This stub exists purely to satisfy the maturin build
+# backend; the `name` and `version` here are placeholders that
+# maturin uses only when packaging a standalone sdist for this
+# crate alone (which we don't actually do — distribution goes
+# through the root project).
+name = "pyo3-bindings-build"
+version = "0.1.0-dev"
+description = "Maturin build config for next_qa4raster's pyo3 extension. See /pyproject.toml for the user-facing package metadata."
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "next_qa4raster contributors" },
+]
+
+[tool.maturin]
+# The extension is exposed to Python as `next_qa4raster._native`
+# (SPEC-pyo3-bindings.md § Public Python Surface). The crate
+# itself stays named `pyo3_bindings` in the Cargo workspace so
+# `cargo build -p pyo3-bindings` continues to work.
+module-name = "next_qa4raster._native"
+manifest-path = "Cargo.toml"
+# `cdylib` is already declared in Cargo.toml; `RustBinding` here
+# tells maturin to look for the `#[pymodule]` function inside the
+# crate rather than auto-generating a `lib.rs` from a Python
+# entry-point (we already have one in src/lib.rs).
+binding = "Rust"
+# abi3-py311 is configured via Cargo.toml's pyo3 feature flag —
+# maturin reads it from there, so we don't repeat it here.

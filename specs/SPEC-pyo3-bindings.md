@@ -5,6 +5,8 @@
 > Parent capability map: `specs/SPEC.md`
 > Depends on: `specs/SPEC-rust-core.md`
 > Status: approved (open questions resolved: Q1=A, Q2=B, Q3=A; JSON parsing=A)
+> Implementation: Task 10 (scaffold) done; Task 11 (config adapter +
+> GIL release + error mapping) pending.
 
 ## Objective
 
@@ -65,15 +67,20 @@ resolver = "2"
 ## Commands
 
 ```bash
-# Build the extension module into the active Python venv (editable)
-maturin develop -p pyo3-bindings --release
+# Build the extension module into the active Python venv (editable).
+# Run from the **repository root** so maturin picks up the root
+# pyproject.toml's `[tool.maturin]` block (which declares the
+# `python-source = "src"` mixed layout). The binding crate's own
+# pyproject.toml is for standalone `maturin build` only.
+maturin develop --release
 
-# Build wheels (CI)
-maturin build -p pyo3-bindings --release --strip
+# Standalone wheel build (CI); use the binding crate's own
+# pyproject.toml via `--manifest-path`.
+maturin build --release --strip --manifest-path crates/pyo3-bindings/Cargo.toml
 
 # Test
 cargo test -p pyo3-bindings
-maturin develop -p pyo3-bindings --release && pytest tests/
+maturin develop --release && pytest tests/
 
 # Lint
 cargo clippy -p pyo3-bindings --all-targets -- -D warnings
@@ -390,3 +397,16 @@ Downstream specs that consume this module's contract:
   output zarr to the `neo_qa4raster` reference.
 - `specs/SPEC-dist.md` — owns the `pyproject.toml` and wheel
   configuration that this crate's `pyproject.toml` must align with.
+
+## Changelog
+
+- **Task 10 (pyo3-bindings scaffold) — 2025**: Corrected the
+  `maturin develop -p pyo3-bindings --release` command in §
+  Commands. Maturin's `develop` subcommand does not accept `-p`
+  (it picks the project up from the cwd's `pyproject.toml`). The
+  working invocation is either `maturin develop --release` from
+  the repository root (which uses the root pyproject's
+  `[tool.maturin]` block to drive the mixed-Python+Rust build)
+  or `maturin develop --release --manifest-path
+  crates/pyo3-bindings/Cargo.toml` from anywhere. The behavior
+  was unchanged; only the command form needed correcting.

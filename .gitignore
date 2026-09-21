@@ -4,6 +4,7 @@ target/
 *.dll
 *.so
 *.dylib
+*.pdb
 
 # Rust toolchain redirect dirs (sandbox-only; not committed)
 .rustup-home/

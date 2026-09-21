@@ -7,9 +7,11 @@
 > Every task references the spec section it implements. Per AGENTS.md
 > "Always", commit messages must include the spec reference.
 >
-> **Status:** Phase 1 (Tasks 1–4) and Phase 2 (Tasks 5–9) are **complete**
-> and human-reviewed. Next up is Phase 3 (pyo3-bindings Task 10, align
-> Task 12). Checkboxes in completed phases are marked `[x]`.
+> **Status:** Phase 1 (Tasks 1–4), Phase 2 (Tasks 5–9), and Phase 3
+> Task 10 (pyo3-bindings scaffold) are **complete**. Next up is
+> Phase 3 Task 11 (pyo3-bindings config adapter + GIL release +
+> error mapping), then Task 12 (align scaffold + matching algorithm).
+> Checkboxes in completed tasks are marked `[x]`.
 
 ## Phase 1 — Workspace foundation
 
@@ -389,7 +391,7 @@ shape + dtype.
 
 ## Phase 3 — Python binding + align
 
-### Task 10: pyo3-bindings scaffold
+### Task 10: pyo3-bindings scaffold  [DONE]
 
 **Description:** Scaffold `crates/pyo3-bindings/` per
 `SPEC-pyo3-bindings.md` § Project Structure. Add the maturin
@@ -397,24 +399,65 @@ shape + dtype.
 `#[pyenum]`, `#[pyfunction]` shells for every element of the public
 Python surface. Wire `maturin develop` into the build.
 
+**Owner:** incremental-implementation + test-driven-development
+agent.
+
 **Acceptance criteria:**
 
-- [ ] `pyo3-bindings/pyproject.toml` declares the maturin build and
+- [x] `pyo3-bindings/pyproject.toml` declares the maturin build and
       `requires-python = ">=3.11"` with `abi3-py311`.
-- [ ] `src/lib.rs` declares `#[pymodule] _native` exporting every
+- [x] `src/lib.rs` declares `#[pymodule] _native` exporting every
       element from `SPEC-pyo3-bindings.md` § Public Python Surface.
-- [ ] `maturin develop -p pyo3-bindings --release` succeeds.
-- [ ] `python -c "import next_qa4raster._native"` succeeds.
+- [x] `maturin develop --release` (run from the repo root, per
+      the corrected command in `SPEC-pyo3-bindings.md` § Commands;
+      `-p` is not a maturin flag) succeeds.
+- [x] `python -c "import next_qa4raster._native"` succeeds.
 
 **Verification:**
 
-- [ ] `maturin develop -p pyo3-bindings --release` exits 0.
-- [ ] `python -c "from next_qa4raster._native import ValidationConfig, run, RunSummary"` succeeds.
-- [ ] `cargo clippy -p pyo3-bindings --all-targets -- -D warnings` exits 0.
+- [x] `maturin develop --release` exits 0 and produces
+      `next_qa4raster-0.1.0.dev0-cp311-abi3-win_amd64.whl` (or the
+      matching `cp311-abi3-*-x86_64-unknown-linux-gnu` wheel on
+      Linux).
+- [x] `python -c "from next_qa4raster._native import ValidationConfig, run, RunSummary"` succeeds.
+- [x] `cargo clippy -p pyo3-bindings --all-targets -- -D warnings` exits 0.
+- [x] `cargo test -p pyo3-bindings` exits 0 (0 lib tests in the
+      scaffold; the surface tests live in pytest).
+- [x] `pytest crates/pyo3-bindings/tests/python_smoke.py` passes
+      (14/14 — one test per public surface element plus the
+      cross-thread call check).
+- [x] `ruff check src/next_qa4raster/ crates/pyo3-bindings/tests/`
+      and `ruff format --check` exit 0.
+
+**Notes on the implementation:**
+
+- pyo3 0.23 converts `PathBuf` to `str` on output (no native
+  `pathlib.Path` support), so `DatasetRef.path` and `run(..., output)`
+  are typed as `str` in the wire format. Callers wrap with
+  `Path(...)` if the Path API is needed. The `_native.pyi` stub
+  documents this asymmetry. Task 11 is free to add a `to_path()`
+  helper if it matters.
+- `MetricScope.T_COL` is renamed explicitly because pyo3's
+  `SCREAMING_SNAKE_CASE` rule would otherwise collapse the
+  uppercase letters in `TCol` to `TCOL` (no underscore). The
+  `#[pyo3(name = "T_COL")]` override on the variant forces the
+  intended shape.
+- Spec command form corrected in `SPEC-pyo3-bindings.md`
+  § Commands and § Changelog: `maturin develop` does not
+  accept `-p`; the working invocation is either
+  `maturin develop --release` from the repo root (picks up the
+  root pyproject's `[tool.maturin]` block) or
+  `maturin develop --release --manifest-path
+  crates/pyo3-bindings/Cargo.toml` for a standalone build.
+- The scaffold's `python_run` deliberately fails fast with
+  `InvalidMetricSpec("at least one comparison dataset is
+  required")` so the error-mapping path is exercised end-to-end
+  on day one; Task 11 wires the full config adapter and replaces
+  the placeholder.
 
 **Dependencies:** Tasks 5, 7
 
-**Files likely touched:**
+**Files touched:**
 
 - `crates/pyo3-bindings/Cargo.toml`
 - `crates/pyo3-bindings/pyproject.toml`
@@ -423,8 +466,14 @@ Python surface. Wire `maturin develop` into the build.
 - `crates/pyo3-bindings/src/summary.rs`
 - `crates/pyo3-bindings/src/log_bridge.rs`
 - `crates/pyo3-bindings/src/error.rs`
+- `crates/pyo3-bindings/tests/python_smoke.py`
+- `src/next_qa4raster/_native.pyi`
+- `pyproject.toml` (switched build backend to maturin; added
+  `[tool.maturin]` block)
+- `specs/SPEC-pyo3-bindings.md` (corrected Commands section +
+  Changelog entry)
 
-**Estimated scope:** M
+**Estimated scope:** M (actual)
 
 ---
 
