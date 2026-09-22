@@ -1,0 +1,94 @@
+"""Reader base class for the vendored subset.
+
+Provenance: vendored from
+``D:/1_Sources/neo_qa4raster/src/neo_qa4raster/readers/base.py``
+(sibling license: MIT). Changes from the sibling:
+
+* :class:`ReadResult.data` and :attr:`ReadResult.meta` map to plain
+  numpy ``np.ndarray`` (not ``torch.Tensor``); `tools/convert`
+  uses numpy end-to-end per SPEC-convert.md § Tech Stack.
+* :class:`SparseReadResult` and :meth:`BaseReader.read_sparse` are
+  omitted: `tools/convert` only consumes the dense
+  ``ReadResult`` path. The orchestrator that would consume the
+  sparse path lives in `next_qa4raster.align`, which is a
+  separate module not touched by this vendoring.
+* :meth:`BaseReader.read` type-annotates ``gpis``, ``lons``,
+  ``lats`` as plain Python lists (no Tensor union) to match the
+  call sites in `converter.py`.
+
+The class structure and the :meth:`is_empty` / :attr:`grid`
+contracts that :class:`SyntheticReader` and :class:`CsvStations`
+depend on are preserved verbatim.
+"""
+
+from __future__ import annotations
+
+import abc
+from dataclasses import dataclass, field
+from datetime import datetime
+
+import numpy as np
+import pandas as pd
+
+from next_qa4raster_convert.readers.models import Dataset, GridInfo
+
+
+class ReaderError(RuntimeError):
+    """Raised when a reader cannot honour a request (e.g. corrupt input)."""
+
+
+@dataclass
+class ReadResult:
+    """The output of :meth:`BaseReader.read`.
+
+    ``data`` maps the configured variable's ``short_name`` to a
+    numpy array of shape ``(T, N)`` where ``T`` is the number of
+    time steps covered by ``period`` and ``N`` is the number of
+    grid points in the request.
+
+    ``meta`` exposes static per-gpi metadata (lat, lon, gpi, ...).
+    """
+
+    times: pd.DatetimeIndex
+    data: dict[str, np.ndarray] = field(default_factory=dict)
+    meta: dict[str, np.ndarray] = field(default_factory=dict)
+
+    def is_empty(self) -> bool:
+        if not self.times.size:
+            return True
+        return all(t.size == 0 for t in self.data.values())
+
+
+class BaseReader(abc.ABC):
+    """Abstract base for readers.
+
+    Subclasses must implement :meth:`grid` and :meth:`read`.
+    """
+
+    def __init__(self, dataset: Dataset) -> None:
+        self.dataset = dataset
+
+    # -- grid ----------------------------------------------------------------
+
+    @property
+    @abc.abstractmethod
+    def grid(self) -> GridInfo:
+        """Static description of the grid covered by this reader."""
+
+    # -- reading -------------------------------------------------------------
+
+    @abc.abstractmethod
+    def read(
+        self,
+        gpis: list[int],
+        lons: list[float],
+        lats: list[float],
+        period: tuple[datetime, datetime],
+    ) -> ReadResult:
+        """Return a :class:`ReadResult` for the requested subset.
+
+        Implementations should:
+          1. Load the requested columns / variables.
+          2. Restrict to the time window defined by ``period``.
+          3. Return all values as ``np.ndarray`` of shape ``(T, N)``.
+        """

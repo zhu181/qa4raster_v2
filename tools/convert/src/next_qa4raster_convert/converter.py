@@ -1,9 +1,16 @@
 """High-level conversion: reader adapter + orientation + idempotency.
 
-`convert` is deliberately thin: it builds a `neo_qa4raster` reader
-from the config, reads the requested bbox × time-range slice once,
-and hands the arrays to the atomic zarr writer. No temporal matching
-happens here (that is `align`'s job).
+`convert` is deliberately thin: it builds a reader (from the
+vendored `next_qa4raster_convert.readers` subset) for the configured
+dataset, reads the requested bbox × time-range slice once, and hands
+the arrays to the atomic zarr writer. No temporal matching happens
+here (that is `align`'s job).
+
+Per [`docs/intent/deprecate-neo_qa4raster.md`](../../../../../docs/intent/deprecate-neo_qa4raster.md)
+§ Success criteria 5, `tools/convert/` vendors only the format
+readers this repo's tests and example actually exercise (synthetic +
+csv_stations in v1); other formats are documented as out-of-scope
+gaps. This module imports nothing from the deprecated sibling.
 """
 
 from __future__ import annotations
@@ -13,12 +20,13 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from neo_qa4raster.core.models import Dataset, DatasetVariable
-from neo_qa4raster.readers.registry import get_reader
 
 from next_qa4raster_convert import writer
 from next_qa4raster_convert.config import ConvertConfig
 from next_qa4raster_convert.errors import ConvertError
+from next_qa4raster_convert.readers.base import ReaderError
+from next_qa4raster_convert.readers.models import Dataset, DatasetVariable
+from next_qa4raster_convert.readers.registry import READER_REGISTRY, get_reader
 
 
 @dataclass
@@ -42,7 +50,15 @@ class ConvertedData:
 
 
 def build_reader(config: ConvertConfig) -> Any:
-    """Resolve and instantiate the configured `neo_qa4raster` reader."""
+    """Resolve and instantiate the vendored reader for ``config.dataset.reader``.
+
+    The vendored registry's :func:`get_reader` raises
+    :class:`ReaderError` with a friendly "not vendored" message for
+    unknown names. We re-raise it as a :class:`ConvertError` so the
+    CLI's existing ``try/except ConvertError`` branch surfaces the
+    friendly text verbatim (rather than letting an uncaught
+    ``ReaderError`` escape with a stack trace).
+    """
     dataset = Dataset(
         short_name=config.dataset.short_name,
         reader=config.dataset.reader,
@@ -51,17 +67,15 @@ def build_reader(config: ConvertConfig) -> Any:
     )
     try:
         factory = get_reader(config.dataset.reader)
-    except KeyError as exc:
+    except ReaderError as exc:
         raise ConvertError(
-            f"unknown reader {config.dataset.reader!r}",
-            context={"reader": config.dataset.reader, "available": sorted(_readers())},
+            str(exc),
+            context={"reader": config.dataset.reader, "available": sorted(READER_REGISTRY)},
         ) from exc
     return factory(dataset)
 
 
-def _readers() -> dict[str, Any]:
-    from neo_qa4raster.readers.registry import READER_REGISTRY
-
+def _readers() -> dict[str, type]:
     return dict(READER_REGISTRY)
 
 
