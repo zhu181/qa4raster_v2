@@ -472,6 +472,35 @@ Decisions resolved by user confirmation during draft review:
    keeps the whole pipeline on one format. Required dependencies:
    `zarr-python>=3`.
 
+5. **Vendored readers cover SMAP, FY-3, NSMC, ISMN (per ADR-0030).**
+   The convert package ships with four vendored readers:
+   - `synthetic` (deterministic sinusoid, no I/O; smoke tests).
+   - `csv_stations` (long-format CSV per station).
+   - `geo_raster_file` (vendored from deprecated sibling; covers
+     `hdf5_smap`, `geotiff_strip`, `envi_bsq` formats; supports SMAP
+     L3, FY-3B/C/D MWRI, and NSMC / ESA CCI).
+   - `ismn_stm` (new; STM-direct pandas walker; supports ISMN
+     `data_separate_files_header` exports; no parquet intermediate).
+
+   The convert package depends on `h5py` (added per AGENTS.md "Ask
+   first", user confirmed for SMAP HDF5 reading). It does NOT
+   depend on `pyarrow` (the sibling's ISMN reader cache-path is
+   bypassed in favor of an STM-direct reader).
+
+   `DatasetConfig` grows a `reader_options: dict` field so
+   per-reader configuration (SMAP grid spec + HDF5 paths; FY-3
+   filename template + date regex; ISMN bbox filter) flows from the
+   convert JSON into the vendored reader constructors.
+
+   Closed gap: the intent doc § "Success criteria" 5 ("convert
+   vendors only the exercised subset") is satisfied for SMAP, FY-3,
+   NSMC, ISMN. The intent doc § "Out of scope" item 1
+   ("reimplementing the full reader registry") is satisfied by
+   vendoring rather than reimplementing.
+
+   Cross-references: ADR-0030,
+   [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md).
+
 ## Changelog
 
 - **rev A (original):** OQ1 = `datetime64[ns]`.
@@ -493,6 +522,14 @@ Decisions resolved by user confirmation during draft review:
   table, Out-of-scope section, Boundaries → Never rule, and JSON
   config / source.json examples updated to match. No on-disk
   contract changed.
+- Resolved Decision #5: Vendored readers cover SMAP, FY-3, NSMC,
+  ISMN. Per
+  [`docs/decisions/0030-vendoring-geo-raster-and-ismn-readers.md`](../docs/decisions/0030-vendoring-geo-raster-and-ismn-readers.md).
+  Adds `geo_raster_file` (vendored from deprecated sibling, covers
+  `hdf5_smap` + `geotiff_strip` + `envi_bsq` formats) and `ismn_stm`
+  (new STM-direct reader, no pyarrow). `DatasetConfig` grows a
+  `reader_options` field. Adds `h5py` to
+  `tools/convert/pyproject.toml`.
 
 ## Open Questions
 
