@@ -1,0 +1,1234 @@
+"""Unified single-file-per-timestep raster reader (vendored).
+
+The reader is registered as ``geo_raster_file`` and is configured entirely
+through ``Dataset.reader_options``. It supports three on-disk layouts out
+of the box:
+
+* ``envi_bsq`` – ENVI Standard files (``.img`` + ``.hdr`` companion). Used by
+  the NSMC (National Satellite Meteorological Centre) SMC daily soil
+  moisture product on disk as
+  (``F:\\DATA\\数据集\\<year>\\SmC_MERG_Day_<YYYYMMDD>_Global.{hdr,img}``)
+  — the path_template in the JSON config still matches this legacy
+  filename prefix; the dataset's metadata (``short_name`` /
+  ``pretty_name`` / ``version``) reports the data as NSMC SMC.
+  Decoded directly from the BSQ layout — no third-party library required.
+* ``geotiff_strip`` – single-band strip-based GeoTIFFs (FY3B/C/D MWRI soil
+  moisture). The TIFF IFD is parsed in pure Python; float32 strips are
+  decoded into a 2-D numpy array.
+* ``hdf5_smap`` – NASA SMAP SPL3SMP_E HDF5 files
+  (``F:\\DATA\\smap\\<YYYY.MM.DD>\\SMAP_L3_SM_P_E_<YYYYMMDD>_*.h5``). Uses the
+  optional :mod:`h5py` package.
+
+All three layouts share the same surface so they compose with the existing
+filter pipeline and with parallel batching:
+
+* ``grid`` – a static :class:`GridInfo` (lon/lat origin, dx/dy, n_cols/n_rows)
+  with a deterministic integer ``gpi`` per pixel.
+* ``read(gpis, lons, lats, period)`` – returns a :class:`ReadResult` whose
+  ``data`` dict maps the configured variable ``short_name`` (and any
+  ``extras`` like quality flags) to a ``np.ndarray`` of shape ``(T, N)``.
+
+The reader also performs:
+
+* **Parallel decoding** of multiple files per ``read`` call using a
+  thread-pool (file I/O is the bottleneck; the math is trivial).
+* **LRU file cache** so subsequent reads in the same worker process reuse
+  the decoded numpy array instead of re-reading from disk.
+* **Filter-friendly columns** – quality-flag variables appear under their
+  declared name in ``data``, so ``FIL_BITMASK`` /
+  ``FIL_ALL_VALID_RANGE`` work transparently.
+
+Provenance
+----------
+
+Vendored verbatim from
+``D:/1_Sources/neo_qa4raster/src/neo_qa4raster/readers/geo_raster.py``
+(sibling license: MIT). Changes from the sibling, applied per the
+existing ``tools/convert`` vendoring audit:
+
+* Sibling imports of ``neo_qa4raster.core.models`` /
+  ``neo_qa4raster.readers.base`` / ``neo_qa4raster.readers.registry`` are
+  rewritten to ``next_qa4raster_convert.readers.models`` /
+  ``next_qa4raster_convert.readers.base``. The local :mod:`.registry`
+  builds ``READER_REGISTRY`` explicitly (no decorator), so the
+  ``@register_reader(...)`` decorator is dropped and the class is wired
+  up directly in :mod:`.registry`.
+* ``from neo_qa4raster.utils.devices import tensor_from`` is removed;
+  ``tensor_from(x)`` calls are replaced by
+  ``np.asarray(x, dtype=np.float64)``. The sibling's ``tensor_from`` was
+  a ``torch.as_tensor(..., dtype=torch.float64)`` wrapper; the local
+  orchestrator (``converter._to_numpy``) only branches on
+  ``hasattr(value, 'detach')`` so plain numpy is correct.
+* ``import torch`` is removed; the dense ``ReadResult`` paths now return
+  ``np.ndarray`` per the vendored :class:`ReadResult` contract.
+* ``SparseReadResult`` was never used by this reader (it only implements
+  :meth:`read`); no code path drops are required.
+* The optional ``_read_hdf5_smap`` branch keeps its ``h5py`` import
+  guard. ``h5py`` lands in ``pyproject.toml`` in a separate commit per
+  the spec; until then the SMAP live tests will skip with a clear
+  error.
+
+Configuration example (NSMC SMC daily SM)::
+
+    {
+      "short_name": "NSMC",
+      "reader": "geo_raster_file",
+      "storage_path": "F:/DATA/数据集",
+      "variable": "sm",
+      "reader_options": {
+        "format": "envi_bsq",
+        "grid": {"n_cols": 3600, "n_rows": 1800,
+                 "lon_origin": -180.0, "lat_origin": 90.0,
+                 "dx": 0.1, "dy": 0.1},
+        "path_template": "{year}/SmC_MERG_Day_{date}_Global.img",
+        "filename_glob": "*.img",
+        "date_regex": "(20\\d{2})(\\d{2})(\\d{2})",
+        "date_groups": {"year": 1, "month": 2, "day": 3},
+        "date_format": "%Y%m%d",
+        "fill_value": -9999.0
+      }
+    }
+
+FY3B / FY3C / FY3D (same reader, different template_vars)::
+
+    {
+      "reader": "geo_raster_file",
+      "reader_options": {
+        "format": "geotiff_strip",
+        "grid": {"n_cols": 3600, "n_rows": 1800, ...},
+        "path_template": "{sat}/{year}/FY3{sat}_MWRI_{pass}_{date}.TIFF",
+        "template_vars": {"sat": "B", "pass": "A"},
+        "date_regex": "(20\\d{2})(\\d{2})(\\d{2})",
+        "date_groups": {"year": 1, "month": 2, "day": 3},
+        "fill_value": null
+      }
+    }
+
+SMAP::
+
+    {
+      "reader": "geo_raster_file",
+      "reader_options": {
+        "format": "hdf5_smap",
+        "grid": {"n_cols": 1624, "n_rows": 2436,
+                 "lon_origin": -173.675, "lat_origin": 85.044,
+                 "dx": 0.22125, "dy": 0.22125},
+        "path_template": "{date}/SMAP_L3_SM_P_E_{date}_R19240_001.h5",
+        "date_regex": "(20\\d{2})\\.(\\d{2})\\.(\\d{2})",
+        "date_groups": {"year": 1, "month": 2, "day": 3},
+        "date_format": "%Y.%m.%d",
+        "extras": {
+          "qual": {"path": "Soil_Moisture_Retrieval_Data/retrieval_qual_flag"}
+        },
+        "valid_range": [0.0, 1.0],
+        "fill_value": -9999.0
+      }
+    }
+
+A matching filter pipeline (using the ``extras.qual`` column)::
+
+    "filters": [
+      "FIL_ALL_VALID_RANGE",
+      {"name": "FIL_BITMASK", "parameters": {"bits": 1, "column": "qual"}}
+    ]
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import struct
+import threading
+from collections import OrderedDict
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from next_qa4raster_convert.readers.base import BaseReader, ReaderError, ReadResult
+from next_qa4raster_convert.readers.models import Dataset, GridInfo
+
+_LOGGER = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# option dataclasses
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class GridSpec:
+    """Static geographic layout used to compute ``gpi <-> (row, col)``."""
+
+    n_cols: int
+    n_rows: int
+    lon_origin: float  # x of the top-left pixel centre
+    lat_origin: float  # y of the top-left pixel centre
+    dx: float
+    dy: float
+    crs: str = "EPSG:4326"
+
+    def gpi(self, row: int, col: int) -> int:
+        return int(row) * int(self.n_cols) + int(col)
+
+    def rowcol(self, gpi: int) -> tuple[int, int]:
+        col = int(gpi) % int(self.n_cols)
+        row = int(gpi) // int(self.n_cols)
+        return row, col
+
+    def lons_lats(self) -> tuple[list[float], list[float]]:
+        """Pre-compute lon / lat for every pixel (column-major layout)."""
+        rows = np.repeat(np.arange(self.n_rows), self.n_cols)
+        cols = np.tile(np.arange(self.n_cols), self.n_rows)
+        lons = (self.lon_origin + (cols + 0.5) * self.dx).astype(np.float64)
+        lats = (self.lat_origin - (rows + 0.5) * self.dy).astype(np.float64)
+        return lons.tolist(), lats.tolist()
+
+
+@dataclass
+class VarSpec:
+    """How to extract one output variable from a single file.
+
+    * ``path`` – HDF5 path (e.g. ``Soil_Moisture_Retrieval_Data/soil_moisture``).
+      Required for ``hdf5_smap``, ignored for raster formats.
+    * ``band`` – 1-based band index for multi-band raster products.
+    """
+
+    path: str | None = None
+    band: int = 1
+    dtype: str | None = None
+
+
+@dataclass
+class ReaderOptions:
+    """Parsed view of ``Dataset.reader_options``."""
+
+    format: str
+    grid: GridSpec
+    path_template: str
+    filename_glob: str = "*"
+    date_regex: str = r"(20\d{2})(\d{2})(\d{2})"
+    date_groups: dict[str, int] = field(default_factory=lambda: {"year": 1, "month": 2, "day": 3})
+    date_format: str = "%Y%m%d"
+    extras: dict[str, VarSpec] = field(default_factory=dict)
+    fill_value: float | None = -9999.0
+    valid_range: tuple[float, float] | None = None
+    subsample: int = 1
+    parallel_io: dict[str, Any] = field(default_factory=lambda: {"enabled": True, "max_workers": 4})
+    cache_bytes: int = 1024 * 1024 * 1024
+    template_vars: dict[str, str] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+
+def _coerce_grid(raw: dict[str, Any]) -> GridSpec:
+    return GridSpec(
+        n_cols=int(raw["n_cols"]),
+        n_rows=int(raw["n_rows"]),
+        lon_origin=float(raw["lon_origin"]),
+        lat_origin=float(raw["lat_origin"]),
+        dx=float(raw["dx"]),
+        dy=float(raw["dy"]),
+        crs=str(raw.get("crs", "EPSG:4326")),
+    )
+
+
+def _coerce_var(name: str, raw: dict[str, Any] | None) -> VarSpec:
+    raw = raw or {}
+    return VarSpec(
+        path=raw.get("path"),
+        band=int(raw.get("band", 1)),
+        dtype=raw.get("dtype"),
+    )
+
+
+def _coerce_options(opts: dict[str, Any]) -> ReaderOptions:
+    if "format" not in opts:
+        raise ValueError("geo_raster_file: reader_options.format is required")
+    if "grid" not in opts:
+        raise ValueError("geo_raster_file: reader_options.grid is required")
+    if "path_template" not in opts:
+        raise ValueError("geo_raster_file: reader_options.path_template is required")
+    extras: dict[str, VarSpec] = {}
+    for key, val in (opts.get("extras") or {}).items():
+        extras[key] = _coerce_var(key, val)
+    valid_range_raw = opts.get("valid_range")
+    valid_range: tuple[float, float] | None
+    if valid_range_raw and len(valid_range_raw) == 2:
+        valid_range = (float(valid_range_raw[0]), float(valid_range_raw[1]))
+    else:
+        valid_range = None
+    date_groups_raw = opts.get("date_groups") or {"year": 1, "month": 2, "day": 3}
+    date_groups = {k: int(v) for k, v in date_groups_raw.items()}
+    has_fill = "fill_value" in opts
+    fill_raw = opts.get("fill_value")
+    if has_fill and fill_raw is None:
+        fill_value: float | None = None
+    elif has_fill:
+        fill_value = float(fill_raw)
+    else:
+        fill_value = -9999.0  # dataclass default
+    parallel = opts.get("parallel_io") or {"enabled": True, "max_workers": 4}
+    if not isinstance(parallel, dict):
+        raise ValueError("geo_raster_file: parallel_io must be a JSON object")
+    template_vars = {k: str(v) for k, v in (opts.get("template_vars") or {}).items()}
+    kwargs = dict(
+        format=str(opts["format"]).lower(),
+        grid=_coerce_grid(opts["grid"]),
+        path_template=str(opts["path_template"]),
+        filename_glob=str(opts.get("filename_glob", "*")),
+        date_regex=str(opts.get("date_regex", r"(20\d{2})(\d{2})(\d{2})")),
+        date_groups=date_groups,
+        date_format=str(opts.get("date_format", "%Y%m%d")),
+        extras=extras,
+        valid_range=valid_range,
+        subsample=max(1, int(opts.get("subsample", 1))),
+        parallel_io=parallel,
+        cache_bytes=int(opts.get("cache_bytes", 1024 * 1024 * 1024)),
+        template_vars=template_vars,
+    )
+    if has_fill:
+        kwargs["fill_value"] = fill_value
+    return ReaderOptions(**kwargs)
+
+
+# ---------------------------------------------------------------------------
+# format-specific low-level readers
+# ---------------------------------------------------------------------------
+
+
+def _parse_envi_header(path: Path) -> dict[str, Any]:
+    """Tiny ENVI header parser — returns the keys we care about."""
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    out: dict[str, Any] = {"header_offset": 0, "interleave": "bsq", "data_type": 4}
+    if not text.lstrip().upper().startswith("ENVI"):
+        raise ReaderError(f"envi_bsq: {path} does not start with 'ENVI'")
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.upper().startswith("ENVI") or s in ("{", "}"):
+            continue
+        if "=" not in s:
+            continue
+        key, _, val = s.partition("=")
+        key = key.strip().lower()
+        val = val.strip().rstrip(",")
+        if key in ("samples", "lines", "bands", "data type", "header offset"):
+            try:
+                out[key.replace(" ", "_")] = int(val)
+                continue
+            except ValueError:
+                pass
+        if key == "interleave":
+            out["interleave"] = val
+        if key == "byte order":
+            try:
+                out["byte_order"] = int(val)
+            except ValueError:
+                pass
+    if "data_type" not in out:
+        # NSMC SMC ships float32 (data type 4).
+        out["data_type"] = 4
+    return out
+
+
+def _envi_dtype_to_numpy(code: int) -> np.dtype:
+    return {
+        1: np.dtype("uint8"),
+        2: np.dtype("int16"),
+        3: np.dtype("int32"),
+        4: np.dtype("float32"),
+        5: np.dtype("float64"),
+        12: np.dtype("uint16"),
+        13: np.dtype("uint32"),
+    }.get(int(code), np.dtype("float32"))
+
+
+def _read_envi_bsq(path: Path) -> np.ndarray:
+    """Read an ENVI Standard file (BSQ) plus its .hdr companion.
+
+    The header parser supports the subset used by NSMC SMC / FY3 datasets:
+    ``samples``, ``lines``, ``bands``, ``data type`` (4 = float32),
+    ``interleave = bsq``, ``map info`` (for georeferencing).
+
+    This is the full-raster fallback. Prefer :func:`_read_envi_bsq_columns`
+    when only a subset of columns is needed — the latter walks the file in
+    row order without ever materialising the full 25 MB / 3600×1800 grid.
+    """
+    hdr = path.with_suffix(".hdr")
+    if not hdr.exists():
+        hdr_alt = path.with_suffix(".HDR")
+        if hdr_alt.exists():
+            hdr = hdr_alt
+        else:
+            raise FileNotFoundError(f"envi_bsq: header not found for {path}")
+    meta = _parse_envi_header(hdr)
+    if meta["interleave"].lower() != "bsq":
+        raise ReaderError(
+            f"envi_bsq: only BSQ interleave is supported; got {meta['interleave']!r}"
+        )
+    dtype = _envi_dtype_to_numpy(meta["data_type"])
+    samples = meta["samples"]
+    lines = meta["lines"]
+    bands = meta["bands"]
+    header_offset = meta.get("header_offset", 0)
+    expected = lines * samples * bands * dtype.itemsize
+    actual = path.stat().st_size - header_offset
+    if actual < expected:
+        raise ReaderError(
+            f"envi_bsq: file {path} is truncated ({actual} bytes, expected {expected})"
+        )
+    arr = np.fromfile(path, dtype=dtype, offset=header_offset, count=lines * samples * bands)
+    arr = arr.reshape((bands, lines, samples) if bands > 1 else (lines, samples))
+    return np.asarray(arr, dtype=np.float32)
+
+
+def _read_envi_bsq_columns(
+    path: Path,
+    columns: Sequence[int],
+) -> np.ndarray:
+    """Read only the requested pixel ``columns`` from an ENVI BSQ file.
+
+    ``columns`` is a list of *column indices within a row* (i.e.
+    ``0 <= c < samples``), NOT absolute gpi values — the caller is
+    responsible for translating row-major gpi to ``col = gpi % samples``
+    before invoking this function.
+
+    Returns a ``(lines, len(columns))`` ``float32`` array. The implementation
+    walks the file row-by-row and seeks to each requested column, so the
+    full 25 MB raster never lands in worker RAM. The header metadata is
+    parsed first (small, always read).
+
+    ``columns`` may contain duplicates; the output preserves the requested
+    ordering so callers can map output columns back to the original
+    column list. Indices outside ``[0, samples)`` yield ``NaN`` for that
+    column across all rows.
+    """
+    cols_in = columns
+    hdr = path.with_suffix(".hdr")
+    if not hdr.exists():
+        hdr_alt = path.with_suffix(".HDR")
+        if hdr_alt.exists():
+            hdr = hdr_alt
+        else:
+            raise FileNotFoundError(f"envi_bsq: header not found for {path}")
+    meta = _parse_envi_header(hdr)
+    if meta["interleave"].lower() != "bsq":
+        raise ReaderError(
+            f"envi_bsq: only BSQ interleave is supported; got {meta['interleave']!r}"
+        )
+    dtype = _envi_dtype_to_numpy(meta["data_type"])
+    samples = int(meta["samples"])
+    lines = int(meta["lines"])
+    bands = int(meta["bands"])
+    header_offset = int(meta.get("header_offset", 0))
+    if bands != 1:
+        # Multi-band BSQ isn't on the supported path yet; fall back to the
+        # full-raster reader. The orchestrator's call sites never request
+        # multi-band products, so this branch is a safety net only.
+        full = _read_envi_bsq(path)
+        if full.ndim == 3:
+            full = full[0]
+        return full[:, list(cols_in)].astype(np.float32, copy=False)
+
+    requested = [int(c) for c in cols_in]
+    n_out = len(requested)
+    if n_out == 0:
+        return np.empty((lines, 0), dtype=np.float32)
+
+    valid_mask = np.array(
+        [(0 <= c < samples) for c in requested], dtype=bool
+    )
+    unique_sorted = sorted({c for c, ok in zip(requested, valid_mask) if ok})
+    if not unique_sorted:
+        return np.full((lines, n_out), np.nan, dtype=np.float32)
+
+    row_bytes = samples * dtype.itemsize
+    # One contiguous read per row, then numpy column-gather on the row.
+    # This drops the bytes we don't need without per-element ``fp.seek``
+    # round-trips.
+    out = np.empty((lines, len(unique_sorted)), dtype=np.float32)
+    col_idx_arr = np.asarray(unique_sorted, dtype=np.int64)
+    with open(path, "rb") as fh:
+        fh.seek(header_offset)
+        for r in range(lines):
+            chunk = fh.read(row_bytes)
+            if len(chunk) != row_bytes:
+                out[r] = np.nan
+                continue
+            row = np.frombuffer(chunk, dtype=dtype).reshape(samples)
+            out[r] = row[col_idx_arr]
+
+    if len(unique_sorted) == n_out and unique_sorted == requested:
+        return out.astype(np.float32, copy=False)
+    final = np.full((lines, n_out), np.nan, dtype=np.float32)
+    col_to_unique = {c: 0 for c in unique_sorted}
+    for j, (c, ok) in enumerate(zip(requested, valid_mask)):
+        if ok:
+            final[:, j] = out[:, col_to_unique[c]]
+            col_to_unique[c] += 1
+    return final
+
+
+def _parse_geotiff_ifd(path: Path) -> dict[str, Any]:
+    """Parse the IFD of a single-band strip-based GeoTIFF.
+
+    Returns a dict with the keys the reader cares about. Validates that
+    the format is supported (1 band, no compression, planar config 1)
+    and raises :class:`ReaderError` otherwise.
+    """
+    with open(path, "rb") as f:
+        head = f.read(8)
+    if len(head) < 8 or head[:2] not in (b"II", b"MM"):
+        raise ReaderError(f"geotiff_strip: not a TIFF ({path})")
+    little = head[:2] == b"II"
+    endian = "<" if little else ">"
+    magic = struct.unpack_from(f"{endian}H", head, 2)[0]
+    if magic != 42:
+        raise ReaderError(f"geotiff_strip: bad magic {magic} ({path})")
+    ifd_off = struct.unpack_from(f"{endian}I", head, 4)[0]
+
+    with open(path, "rb") as f:
+        f.seek(ifd_off)
+        ifd_buf = f.read(64 * 1024)
+    n_entries = struct.unpack_from(f"{endian}H", ifd_buf, 0)[0]
+    entries: list[tuple[int, int, int, int]] = []
+    for i in range(n_entries):
+        off = 2 + 12 * i
+        if off + 12 > len(ifd_buf):
+            break
+        tag, type_, count = struct.unpack_from(f"{endian}HHI", ifd_buf, off)
+        entries.append((tag, type_, count, off + 8))
+
+    by_tag: dict[int, tuple[int, int, int]] = {
+        tag: (type_, count, voff) for tag, type_, count, voff in entries
+    }
+
+    def _read_value(tag: int, default):
+        if tag not in by_tag:
+            return default
+        type_, count, voff = by_tag[tag]
+        raw = ifd_buf[voff : voff + 4]
+        if type_ == 3 and count == 1:
+            return struct.unpack_from(f"{endian}H", raw)[0]
+        if type_ == 4 and count == 1:
+            return struct.unpack_from(f"{endian}I", raw)[0]
+        if type_ == 1 and count <= 4:
+            return raw[: max(count, 1)]
+        # array lives elsewhere — pointer is the value field itself.
+        return struct.unpack_from(f"{endian}I", raw)[0]
+
+    width = _read_value(256, 0)
+    height = _read_value(257, 0)
+    bits_per_sample = _read_value(258, 32)
+    compression = _read_value(259, 1)
+    samples_per_pixel = _read_value(277, 1)
+    rows_per_strip = _read_value(278, height)
+    planar_config = _read_value(284, 1)
+    sample_format = _read_value(339, 1)
+    so_off = _read_value(273, 0)
+    sbc_off = _read_value(279, 0)
+
+    if compression != 1:
+        raise ReaderError(f"geotiff_strip: compression {compression} is not supported")
+    if samples_per_pixel != 1:
+        raise ReaderError(
+            f"geotiff_strip: only 1-band images are supported (got {samples_per_pixel})"
+        )
+    if planar_config != 1:
+        raise ReaderError(
+            f"geotiff_strip: only chunky/contig planar config is supported (got {planar_config})"
+        )
+
+    if sample_format == 3 and bits_per_sample == 32:
+        np_dtype = np.dtype("<f4")
+    elif sample_format == 1 and bits_per_sample == 32:
+        np_dtype = np.dtype("<u4")
+    elif sample_format == 2 and bits_per_sample == 32:
+        np_dtype = np.dtype("<i4")
+    elif bits_per_sample == 16:
+        np_dtype = np.dtype("<u2")
+    elif bits_per_sample == 8:
+        np_dtype = np.dtype("<u1")
+    else:
+        raise ReaderError(
+            f"geotiff_strip: unsupported sample_format={sample_format} bits={bits_per_sample}"
+        )
+
+    n_strips = (height + rows_per_strip - 1) // rows_per_strip
+    with open(path, "rb") as f:
+        f.seek(so_off)
+        so_bytes = f.read(n_strips * 4)
+        f.seek(sbc_off)
+        sbc_bytes = f.read(n_strips * 4)
+    strip_offsets = np.frombuffer(so_bytes, dtype=f"{endian}u4")
+    strip_byte_counts = np.frombuffer(sbc_bytes, dtype=f"{endian}u4")
+
+    return {
+        "width": int(width),
+        "height": int(height),
+        "np_dtype": np_dtype,
+        "rows_per_strip": int(rows_per_strip),
+        "strip_offsets": strip_offsets,
+        "strip_byte_counts": strip_byte_counts,
+    }
+
+
+def _read_geotiff_strip(path: Path) -> np.ndarray:
+    """Read a single-band strip-based GeoTIFF into a 2-D float32 array.
+
+    Parses the IFD + strip-offset arrays from disk on demand; strips are
+    loaded with ``np.fromfile`` per strip, so the file is never
+    memory-mapped. Files bigger than a few hundred MB work because we
+    never load the whole raster at once.
+    """
+    info = _parse_geotiff_ifd(path)
+    width = info["width"]
+    height = info["height"]
+    np_dtype = info["np_dtype"]
+    rows_per_strip = info["rows_per_strip"]
+    strip_offsets = info["strip_offsets"]
+
+    out = np.empty((height, width), dtype=np_dtype)
+    file_size = path.stat().st_size
+    n_strips = len(strip_offsets)
+    for strip_idx in range(n_strips):
+        off = int(strip_offsets[strip_idx])
+        rows_this = min(rows_per_strip, height - strip_idx * rows_per_strip)
+        wanted = rows_this * width * np_dtype.itemsize
+        if off + wanted > file_size:
+            # Truncated strip — likely due to a writer reporting 1799 rows
+            # for 1800 declared strips. Fall back to zero-fill for safety.
+            out[strip_idx * rows_per_strip : strip_idx * rows_per_strip + rows_this] = 0
+            continue
+        chunk = np.fromfile(path, dtype=np_dtype, count=rows_this * width, offset=off)
+        chunk = chunk.reshape((rows_this, width))
+        out[strip_idx * rows_per_strip : strip_idx * rows_per_strip + rows_this] = chunk
+    return out.astype(np.float32, copy=False)
+
+
+def _read_geotiff_strip_columns(
+    path: Path,
+    columns: Sequence[int],
+) -> np.ndarray:
+    """Read only the requested pixel ``columns`` from a single-band strip
+    GeoTIFF.
+
+    ``columns`` is a list of *column indices within a row* (i.e.
+    ``0 <= c < width``), NOT absolute gpi values — the caller is
+    responsible for translating row-major gpi to ``col = gpi % width``
+    before invoking this function.
+
+    Returns ``(height, len(columns))`` float32. The IFD is parsed once via
+    :func:`_parse_geotiff_ifd`; for each strip the requested columns are
+    sliced from a single ``np.fromfile`` call rather than materialising the
+    full raster.
+    """
+    info = _parse_geotiff_ifd(path)
+    width = info["width"]
+    height = info["height"]
+    np_dtype = info["np_dtype"]
+    rows_per_strip = info["rows_per_strip"]
+    strip_offsets = info["strip_offsets"]
+
+    requested = [int(c) for c in columns]
+    n_out = len(requested)
+    if n_out == 0:
+        return np.empty((height, 0), dtype=np.float32)
+    valid_mask = np.array(
+        [(0 <= c < width) for c in requested], dtype=bool
+    )
+    unique_sorted = sorted({c for c, ok in zip(requested, valid_mask) if ok})
+    if not unique_sorted:
+        return np.full((height, n_out), np.nan, dtype=np.float32)
+    col_indices = np.asarray(unique_sorted, dtype=np.int64)
+
+    out = np.empty((height, len(unique_sorted)), dtype=np.float32)
+    n_strips = len(strip_offsets)
+    for strip_idx in range(n_strips):
+        rows_this = min(rows_per_strip, height - strip_idx * rows_per_strip)
+        off = int(strip_offsets[strip_idx])
+        chunk = np.fromfile(
+            path, dtype=np_dtype, count=rows_this * width, offset=off
+        ).reshape((rows_this, width))
+        out[strip_idx * rows_per_strip : strip_idx * rows_per_strip + rows_this] = (
+            chunk[:, col_indices]
+        )
+
+    if len(unique_sorted) == n_out and unique_sorted == requested:
+        return out.astype(np.float32, copy=False)
+    final = np.full((height, n_out), np.nan, dtype=np.float32)
+    col_to_unique = {c: 0 for c in unique_sorted}
+    for j, (c, ok) in enumerate(zip(requested, valid_mask)):
+        if ok:
+            final[:, j] = out[:, col_to_unique[c]]
+            col_to_unique[c] += 1
+    return final
+
+
+def _read_hdf5_smap(path: Path, var_spec: VarSpec) -> np.ndarray:
+    try:
+        import h5py
+    except ImportError as exc:
+        raise ImportError(
+            "hdf5_smap requires h5py; install with "
+            "`pip install 'next-qa4raster-convert[geo-raster-file]'`"
+        ) from exc
+    if not var_spec.path:
+        raise ReaderError(f"hdf5_smap: variable.path is required for {path}")
+    with h5py.File(path, "r") as f:
+        node = f[var_spec.path]
+        data = np.asarray(node[...], dtype=np.float32)
+    return data
+
+
+# ---------------------------------------------------------------------------
+# file discovery + cache
+# ---------------------------------------------------------------------------
+
+
+def _expand_template(template: str, ctx: dict[str, str]) -> str:
+    """Resolve ``{name}`` markers; missing keys raise ValueError."""
+    out = template
+    for k, v in ctx.items():
+        out = out.replace("{" + k + "}", v)
+    leftover = re.findall(r"\{([^}]+)\}", out)
+    if leftover:
+        raise KeyError(
+            f"geo_raster_file: path_template references missing keys {sorted(set(leftover))}"
+        )
+    return out
+
+
+def _find_files(root: Path, ctx: dict[str, str], template: str, glob_pat: str) -> list[Path]:
+    """Resolve ``template`` and glob ``glob_pat`` underneath the result."""
+    resolved = _expand_template(template, ctx)
+    candidate = root / resolved
+    if candidate.is_file():
+        return [candidate] if Path(resolved).match(glob_pat) else []
+    if not candidate.exists():
+        return []
+    return sorted(p for p in candidate.glob(glob_pat) if p.is_file())
+
+
+def _parse_date(name: str, regex: str, groups: dict[str, int]) -> datetime | None:
+    m = re.search(regex, name)
+    if not m:
+        return None
+    try:
+        pieces = {k: m.group(int(v)) for k, v in groups.items()}
+        return datetime(
+            int(pieces["year"]), int(pieces["month"]), int(pieces["day"])
+        )
+    except (KeyError, ValueError, IndexError):
+        return None
+
+
+class _FileCache:
+    """LRU cache keyed by ``Path`` with a soft byte budget.
+
+    Reads from cache are numpy.ndarray; if the array size exceeds the
+    configured budget the entry is dropped after use. The cache is bounded
+    by a coarse ``max(8, cache_bytes // chunk_bytes)`` element count.
+
+    Eviction order is true LRU: ``get`` promotes a hit to the most-recently
+    used slot, ``put`` evicts the least-recently used entry when the budget
+    is exceeded. ``OrderedDict`` gives us O(1) move-to-end and popitem
+    semantics; the lock keeps the operations thread-safe so the parallel
+    file decoder can hit the cache concurrently.
+    """
+
+    def __init__(self, byte_budget: int) -> None:
+        self._byte_budget = max(0, byte_budget)
+        self._items: OrderedDict[Path, np.ndarray] = OrderedDict()
+        self._lock = threading.Lock()
+        # Cumulative counters surfaced via ``stats()`` for diagnostics.
+        self._hits = 0
+        self._misses = 0
+        self._evictions = 0
+        self._current_bytes = 0
+
+    def get(self, path: Path) -> np.ndarray | None:
+        with self._lock:
+            arr = self._items.get(path)
+            if arr is not None:
+                self._items.move_to_end(path)
+                self._hits += 1
+            else:
+                self._misses += 1
+            return arr
+
+    def put(self, path: Path, arr: np.ndarray) -> None:
+        new_size = int(arr.nbytes)
+        with self._lock:
+            if new_size > self._byte_budget and self._byte_budget > 0:
+                # Too big to cache; return without storing.
+                return
+            existing = self._items.pop(path, None)
+            if existing is not None:
+                self._current_bytes -= int(existing.nbytes)
+            while (
+                self._items
+                and self._current_bytes + new_size > self._byte_budget
+            ):
+                evicted_path, evicted_arr = self._items.popitem(last=False)
+                self._current_bytes -= int(evicted_arr.nbytes)
+                self._evictions += 1
+            self._items[path] = arr
+            self._current_bytes += new_size
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+            self._current_bytes = 0
+
+    def stats(self) -> dict:
+        with self._lock:
+            return {
+                "hits": self._hits,
+                "misses": self._misses,
+                "evictions": self._evictions,
+                "entries": len(self._items),
+                "current_bytes": self._current_bytes,
+                "byte_budget": self._byte_budget,
+            }
+
+
+# ---------------------------------------------------------------------------
+# the reader
+# ---------------------------------------------------------------------------
+
+
+class GeoRasterFileReader(BaseReader):
+    """A single-file-per-timestep raster reader driven by ``reader_options``.
+
+    See the module-level docstring for the supported layouts and the JSON
+    schema. The reader:
+
+    * caches the static :class:`GridInfo` so :meth:`grid` is constant-time;
+    * keeps an in-process LRU cache of decoded files so back-to-back
+      ``read()`` calls reuse already-loaded arrays;
+    * decodes files concurrently using a :class:`ThreadPoolExecutor` so
+      file I/O parallelism is independent from Dask's batch parallelism.
+
+    The reader is *self-contained*: nothing except ``Dataset`` and the disk
+    layout is required. Caches and the thread pool live in the worker's
+    process and are not shared across Dask workers — that keeps the reader
+    trivially picklable while still amortising disk I/O within a single
+    worker's lifetime.
+    """
+
+    def __init__(self, dataset: Dataset) -> None:
+        super().__init__(dataset)
+        if not dataset.reader_options:
+            raise ValueError(
+                "geo_raster_file: dataset.reader_options is required; see "
+                "next_qa4raster_convert.readers.geo_raster_file for the schema."
+            )
+        try:
+            self._opts = _coerce_options(dataset.reader_options)
+        except Exception as exc:
+            raise ValueError(
+                f"geo_raster_file: invalid reader_options for {dataset.short_name!r}: {exc}"
+            ) from exc
+        if self._opts.format not in ("envi_bsq", "geotiff_strip", "hdf5_smap"):
+            raise ValueError(
+                f"geo_raster_file: unknown format {self._opts.format!r}; "
+                "expected 'envi_bsq' | 'geotiff_strip' | 'hdf5_smap'"
+            )
+
+        self._root = Path(dataset.storage_path) if dataset.storage_path else Path(".")
+        if not self._root.exists():
+            raise FileNotFoundError(
+                f"geo_raster_file: storage_path not found: {self._root}"
+            )
+
+        self._cache = _FileCache(self._opts.cache_bytes)
+
+        # The primary variable is whatever the Dataset declared as its
+        # variable.short_name. Additional variables (e.g. quality flags)
+        # come from ``reader_options.extras`` and are stored under their
+        # declared key in ``ReadResult.data`` so the filter pipeline can
+        # target them directly.
+        self._primary_name = dataset.variable.short_name or "value"
+        self._extra_names: tuple[str, ...] = tuple(self._opts.extras.keys())
+
+        # Thread pool (lazily created on first read so a no-I/O reader does
+        # not have to spin up a worker pool).
+        parallel = self._opts.parallel_io or {}
+        self._parallel_enabled = bool(parallel.get("enabled", True))
+        self._max_workers = int(parallel.get("max_workers", min(8, (os.cpu_count() or 1))))
+        self._executor: ThreadPoolExecutor | None = None
+        self._executor_lock = threading.Lock()
+
+        # Pre-compute the static grid.
+        lons, lats = self._opts.grid.lons_lats()
+        gpis = [
+            self._opts.grid.gpi(row, col)
+            for row in range(self._opts.grid.n_rows)
+            for col in range(self._opts.grid.n_cols)
+        ]
+        self._grid = GridInfo(gpis=gpis, lons=lons, lats=lats)
+
+    # -- internal helpers --------------------------------------------------
+
+    def _get_executor(self) -> ThreadPoolExecutor | None:
+        if not self._parallel_enabled:
+            return None
+        if self._executor is not None:
+            return self._executor
+        with self._executor_lock:
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=max(1, self._max_workers),
+                    thread_name_prefix=f"geo-raster[{self.dataset.short_name}]",
+                )
+        return self._executor
+
+    def _load_raster(
+        self, path: Path, columns: Sequence[int] | None = None
+    ) -> np.ndarray | None:
+        """Decode the primary 2-D raster from ``path`` (raster formats only).
+
+        ``columns``: when supplied, only those pixel columns are loaded — the
+        full 25 MB / 3600×1800 grid never lands in worker RAM. ``None``
+        means "load everything" (kept for backwards-compatible call sites
+        that still want a full raster for debugging).
+        """
+        cache_key = path if columns is None else (path, tuple(sorted(columns)))
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached
+        try:
+            if self._opts.format == "envi_bsq":
+                if columns is None:
+                    arr = _read_envi_bsq(path)
+                else:
+                    arr = _read_envi_bsq_columns(path, columns)
+            elif self._opts.format == "geotiff_strip":
+                if columns is None:
+                    arr = _read_geotiff_strip(path)
+                else:
+                    arr = _read_geotiff_strip_columns(path, columns)
+            else:
+                return None  # hdf5_smap loads per-variable below
+        except Exception as exc:
+            _LOGGER.warning("geo_raster_file: failed to read %s: %s", path, exc)
+            return None
+        self._cache.put(cache_key, arr)
+        return arr
+
+    def _load_file(
+        self, path: Path, columns: Sequence[int] | None = None
+    ) -> dict[str, np.ndarray]:
+        """Decode one file into a dict of numpy arrays (one per variable).
+
+        ``columns``: when supplied, only those pixel columns are loaded.
+        The returned arrays are sliced to that column subset (in the order
+        given). Extras share the same column subset.
+        """
+        out: dict[str, np.ndarray] = {}
+        fmt = self._opts.format
+
+        if fmt == "hdf5_smap":
+            # HDF5: one read per variable path; nothing to share across vars.
+            # h5py already exposes selective reading natively, so we keep
+            # the existing full-grid path — SMAP tiles are ~4 MB so the
+            # per-file cost is dwarfed by the ENVI/GeoTIFF case.
+            for name in (self._primary_name, *self._extra_names):
+                var_spec = self._opts.extras.get(name) if name in self._opts.extras else VarSpec(
+                    path=None
+                )
+                if name == self._primary_name and name not in self._opts.extras:
+                    # synthesise a default for the primary variable.
+                    var_spec = VarSpec(path=None)
+                try:
+                    arr = _read_hdf5_smap(path, var_spec)
+                except Exception as exc:
+                    _LOGGER.warning(
+                        "geo_raster_file: variable %s read failed for %s: %s",
+                        name, path, exc,
+                    )
+                    continue
+                arr = self._sanitize(arr, name)
+                out[name] = arr
+            return out
+
+        # Raster formats: read the raster once (with column subset if
+        # supplied), then derive each variable from the same buffer.
+        base = self._load_raster(path, columns=columns)
+        if base is None:
+            return out
+        primary = self._extract_band(base, 1)
+        out[self._primary_name] = self._sanitize(primary, self._primary_name)
+        for name in self._extra_names:
+            band = self._opts.extras[name].band
+            arr = self._extract_band(base, band)
+            # Extras (e.g. quality flags) are NEVER rescaled to NaN — the
+            # bits carry meaning. Only the configured fill_value gets
+            # replaced.
+            arr = self._sanitize_extras(arr)
+            out[name] = arr
+        return out
+
+    def _extract_band(self, raster: np.ndarray, band: int) -> np.ndarray:
+        if raster.ndim == 2:
+            return raster
+        idx = max(1, int(band)) - 1
+        if idx >= raster.shape[0]:
+            _LOGGER.warning(
+                "geo_raster_file: band %s out of range (raster has %s bands)",
+                band, raster.shape[0],
+            )
+            return raster[0]
+        return raster[idx]
+
+    def _sanitize(self, arr: np.ndarray, name: str) -> np.ndarray:
+        """Apply ``fill_value`` + ``valid_range`` to a primary-style variable."""
+        arr = np.asarray(arr, dtype=np.float32)
+        if self._opts.fill_value is not None:
+            arr = np.where(arr == self._opts.fill_value, np.nan, arr)
+        if self._opts.valid_range is not None:
+            lo, hi = self._opts.valid_range
+            arr = np.where((arr >= lo) & (arr <= hi), arr, np.nan)
+        return arr
+
+    def _sanitize_extras(self, arr: np.ndarray) -> np.ndarray:
+        """Extras (flags) only get the fill_value mapping; valid_range is skipped."""
+        arr = np.asarray(arr, dtype=np.float32)
+        if self._opts.fill_value is not None:
+            arr = np.where(arr == self._opts.fill_value, np.nan, arr)
+        return arr
+
+    def _list_files_for_period(
+        self, period: tuple[datetime, datetime]
+    ) -> list[tuple[datetime, Path]]:
+        """Return ``[(date, file_path), ...]`` that intersect ``period``.
+
+        Discovery walks the calendar day-by-day and resolves the
+        ``{date}`` (and friends) placeholders in ``path_template``. If the
+        template does not reference a date placeholder, fall back to a
+        single full-tree scan keyed off ``date_regex``.
+        """
+        start, end = sorted(period)
+        ctx_base = dict(self._opts.template_vars)
+        results: list[tuple[datetime, Path]] = []
+        seen_paths: set[Path] = set()
+
+        template = self._opts.path_template
+        has_date_marker = ("{date}" in template) or ("{year}" in template)
+
+        if has_date_marker:
+            cursor = start
+            one_day = timedelta(days=1)
+            while cursor <= end:
+                ctx = dict(ctx_base)
+                ctx["date"] = cursor.strftime(self._opts.date_format)
+                ctx["year"] = ctx.get("year", cursor.strftime("%Y"))
+                ctx["month"] = ctx.get("month", cursor.strftime("%m"))
+                ctx["day"] = ctx.get("day", cursor.strftime("%d"))
+                try:
+                    files = _find_files(
+                        self._root, ctx, template, self._opts.filename_glob
+                    )
+                except KeyError:
+                    files = []
+                for path in files:
+                    if path in seen_paths:
+                        continue
+                    seen_paths.add(path)
+                    parsed = _parse_date(
+                        path.name, self._opts.date_regex, self._opts.date_groups
+                    )
+                    if parsed is None:
+                        parsed = _parse_date(
+                            path.parent.name,
+                            self._opts.date_regex,
+                            self._opts.date_groups,
+                        )
+                    if parsed is None:
+                        parsed = cursor
+                    if start <= parsed <= end:
+                        results.append((parsed, path))
+                cursor += one_day
+        else:
+            # No date placeholder — enumerate the whole tree once and pick
+            # by filename/parent regex match.
+            for path in self._root.rglob(self._opts.filename_glob):
+                if not path.is_file() or path in seen_paths:
+                    continue
+                parsed = _parse_date(
+                    path.name, self._opts.date_regex, self._opts.date_groups
+                )
+                if parsed is None:
+                    parsed = _parse_date(
+                        path.parent.name,
+                        self._opts.date_regex,
+                        self._opts.date_groups,
+                    )
+                if parsed is None or not (start <= parsed <= end):
+                    continue
+                seen_paths.add(path)
+                results.append((parsed, path))
+
+        results.sort(key=lambda x: x[0])
+        return results
+
+    # -- public surface ----------------------------------------------------
+
+    @property
+    def grid(self) -> GridInfo:
+        return self._grid
+
+    def read(
+        self,
+        gpis,
+        lons,
+        lats,
+        period,
+    ) -> ReadResult:
+        start, end = sorted(period)
+        gpi_list = [int(g) for g in gpis]
+        if not gpi_list:
+            return ReadResult(times=pd.DatetimeIndex([]), data={})
+
+        files = self._list_files_for_period((start, end))
+        if not files:
+            return ReadResult(times=pd.DatetimeIndex([]), data={})
+
+        # Column subset for the column-slice reader path: each ENVI /
+        # GeoTIFF row is laid out row-major with ``n_cols`` pixels, so a
+        # gpi ``g`` maps to ``(row = g // n_cols, col = g % n_cols)``. The
+        # column-slice decoder takes only the per-row column indices.
+        n_cols = self._opts.grid.n_cols
+        n_rows_total = self._opts.grid.n_rows
+        n_pixels_total = n_rows_total * n_cols
+        unique_cols = sorted(
+            {g % n_cols for g in gpi_list if 0 <= g < n_pixels_total}
+        )
+
+        # Pre-fetch files in parallel — each worker only loads the
+        # columns we asked for.
+        loaded: list[tuple[datetime, dict[str, np.ndarray]]] = []
+        executor = self._get_executor()
+        if executor is not None and len(files) > 1:
+            futures = {
+                executor.submit(self._load_file, path, unique_cols): (date, path)
+                for date, path in files
+            }
+            for fut in as_completed(futures):
+                date, path = futures[fut]
+                try:
+                    arrs = fut.result()
+                except Exception as exc:
+                    _LOGGER.warning("geo_raster_file: %s load failed: %s", path, exc)
+                    continue
+                if arrs:
+                    loaded.append((date, arrs))
+        else:
+            for date, path in files:
+                arrs = self._load_file(path, unique_cols)
+                if arrs:
+                    loaded.append((date, arrs))
+
+        loaded.sort(key=lambda x: x[0])
+        times = pd.DatetimeIndex([d for d, _ in loaded])
+        if times.size == 0:
+            return ReadResult(times=times, data={})
+
+        # Sub-sample if requested.
+        if self._opts.subsample > 1:
+            times = times[:: self._opts.subsample]
+            loaded = loaded[:: self._opts.subsample]
+
+        # Build (T, N) slices per variable. The per-file arrays are already
+        # sliced down to ``unique_cols`` in the column dimension, so a
+        # single ``reshape(-1)[col_indices]`` per time step replaces the
+        # old Python double loop.
+        col_to_unique_idx = {c: i for i, c in enumerate(unique_cols)}
+        # For each requested gpi, figure out which (row, position) in the
+        # sliced ``arr`` maps to it. ``-1`` means "out of range" → NaN.
+        gpi_rows = np.asarray(
+            [g // n_cols if 0 <= g < n_pixels_total else -1 for g in gpi_list],
+            dtype=np.int64,
+        )
+        gpi_pos = np.asarray(
+            [col_to_unique_idx.get(g % n_cols, -1) for g in gpi_list],
+            dtype=np.int64,
+        )
+        n_gpis = len(gpi_list)
+        var_arrays: dict[str, np.ndarray] = {}
+        var_names = (self._primary_name, *self._extra_names)
+        for var_name in var_names:
+            matrix = np.full((times.size, n_gpis), np.nan, dtype=np.float32)
+            for t_idx, (_, arrs) in enumerate(loaded):
+                arr = arrs.get(var_name)
+                if arr is None:
+                    continue
+                if arr.ndim == 2:
+                    # ENVI / GeoTIFF column-sliced buffer: shape
+                    # (lines, len(unique_cols)). Index by (row, position).
+                    n_lines = arr.shape[0]
+                    in_range = (gpi_rows >= 0) & (gpi_rows < n_lines) & (gpi_pos >= 0)
+                    safe_rows = np.where(in_range, gpi_rows, 0)
+                    safe_pos = np.where(in_range, gpi_pos, 0)
+                    row = arr[safe_rows, safe_pos]
+                    row[~in_range] = np.nan
+                    matrix[t_idx] = row
+                else:
+                    # HDF5 path: ``arr`` is full-grid (T_full, N_full).
+                    # ``gpi`` itself is the row-major flat index.
+                    arr_flat = arr.reshape(-1)
+                    in_range = np.array(
+                        [(0 <= g < arr_flat.size) for g in gpi_list], dtype=bool
+                    )
+                    safe = np.where(in_range, np.asarray(gpi_list, dtype=np.int64), 0)
+                    row = arr_flat[safe]
+                    row[~in_range] = np.nan
+                    matrix[t_idx] = row
+            var_arrays[var_name] = matrix
+
+        # Sibling used ``tensor_from(arr)`` (a torch wrapper); vendored
+        # build returns plain ``np.ndarray`` per the local ``ReadResult``
+        # contract. ``converter._to_numpy`` is a no-op on numpy values.
+        out_data: dict[str, np.ndarray] = {
+            name: np.asarray(arr, dtype=np.float64) for name, arr in var_arrays.items()
+        }
+        meta = {
+            "gpi": np.asarray(gpi_list, dtype=np.int64),
+            "lon": np.asarray([float(v) for v in lons], dtype=np.float64),
+            "lat": np.asarray([float(v) for v in lats], dtype=np.float64),
+        }
+        return ReadResult(times=times, data=out_data, meta=meta)
+
+    # -- lifecycle ---------------------------------------------------------
+
+    def close(self) -> None:
+        """Release the thread pool and clear the in-memory cache."""
+        with self._executor_lock:
+            if self._executor is not None:
+                self._executor.shutdown(wait=False, cancel_futures=True)
+                self._executor = None
+        self._cache.clear()
+
+    def __del__(self) -> None:  # pragma: no cover - best-effort cleanup
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+__all__ = [
+    "GeoRasterFileReader",
+    "GridSpec",
+    "ReaderOptions",
+    "VarSpec",
+]

@@ -23,6 +23,7 @@ Provenance: mirrors the shape of
 from __future__ import annotations
 
 from next_qa4raster_convert.readers.base import BaseReader, ReaderError
+from next_qa4raster_convert.readers.geo_raster_file import GeoRasterFileReader
 from next_qa4raster_convert.readers.models import Dataset
 from next_qa4raster_convert.readers.samples import CsvStations, SyntheticReader
 
@@ -30,6 +31,7 @@ from next_qa4raster_convert.readers.samples import CsvStations, SyntheticReader
 READER_REGISTRY: dict[str, type[BaseReader]] = {
     "synthetic": SyntheticReader,
     "csv_stations": CsvStations,
+    "geo_raster_file": GeoRasterFileReader,
 }
 
 
@@ -48,7 +50,7 @@ def get_reader(name: str) -> type[BaseReader]:
         raise ReaderError(
             f"'{name}' is not a vendored reader in this build. "
             f"Vendored readers in v1: {available}. "
-            "For other formats (ismn_header, gridded_nc_ortho, geo_raster_file), "
+            "For other formats (ismn_header, gridded_nc_ortho, ...), "
             "install `neo_qa4raster` separately (note: the sibling is deprecated "
             "and frozen; see docs/intent/deprecate-neo_qa4raster.md)."
         ) from exc
