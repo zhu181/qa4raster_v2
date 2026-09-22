@@ -67,13 +67,39 @@ under `crates/` should still be checked against
 
 ## Authoritative external reference
 
-`D:/1_Sources/neo_qa4raster/` is the **bug-for-bug ground truth** for
-metric semantics. The new lib's metric outputs must match its PyTorch
-path on shared fixtures. The schema table lives at
-`neo_qa4raster/src/neo_qa4raster/io/schema.py` (the `PAIRWISE_METRICS`,
-`TCOL_METRICS`, `STABILITY_METRICS` dicts). Treat that file as a
-pinned dependency; do not deviate from it without updating the spec
-and writing a migration note.
+`next_qa4raster` is the canonical, pytesmo-pinned implementation.
+Per-metric correctness is tested against pytesmo's documented output
+(default) or against committed per-metric simpler-Python reference
+implementations (for documented divergences from pytesmo). See
+[`docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md`](docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md)
+for the full stance, [`specs/SCHEMA.md`](specs/SCHEMA.md) for the
+authoritative metric inventory and per-metric reference targets, and
+[`docs/intent/deprecate-neo_qa4raster.md`](docs/intent/deprecate-neo_qa4raster.md)
+for the cleanup workstream that produced this stance change.
+
+The per-metric simpler-Python references cover documented divergences
+where pytesmo's behavior is wrong or doesn't match the field's
+intent. The existing precedent is
+[ADR-0014](docs/decisions/0014-tie-handling-rust-averages-pytorch-does-not.md)
+(tie-handling for Spearman, Kendall, MAD); other per-metric
+divergences are noted in
+[ADR-0012](docs/decisions/0012-handrolled-theil-sen-year-axis.md)
+(Theil-Sen year axis) and
+[ADR-0013](docs/decisions/0013-bootstrap-ci-tuple-shape.md) (bootstrap
+CI tuple shape). The full per-metric classification audit is a
+Layer-1 prerequisite per the intent doc § Sequencing note; until it
+lands, `specs/SCHEMA.md` records each metric's reference target with
+TBD markers where the audit hasn't classified the metric yet.
+
+The deprecated sibling `D:/1_Sources/neo_qa4raster/` is **no longer
+ground truth** — it is a frozen reference implementation whose
+metrics have implementation drift that this repo does not inherit.
+Cross-references to its source code (e.g., the historical
+`neo_qa4raster/src/neo_qa4raster/io/schema.py` schema dicts) are
+historical record, not load-bearing contracts. ADR-0024 (the
+verbatim-port rationale for matching) is superseded by ADR-0029; the
+matching algorithm's per-metric simpler-Python reference is
+`src/next_qa4raster/align/_nearest_indices.py`.
 
 `D:/1_Sources/local_qa4sm/` is the older netCDF-output predecessor.
 Its output schema is intentionally not preserved — the new lib
@@ -95,10 +121,11 @@ them is grounds to stop and ask the user.
 - **Reference specs in commit messages.** When a commit implements
   part of a spec, reference the spec section. Future agents reading
   `git log` should be able to find the design intent.
-- **Pin to pytesmo semantics.** Metric values must match
-  `neo_qa4raster`'s PyTorch path (which itself is pinned to pytesmo).
-  Numerical tolerance: `1e-6` absolute or `1e-9` relative for
-  floating-point metrics. Tolerance lives in
+- **Pin to pytesmo semantics.** Metric values must match pytesmo's
+  documented output (default) or the relevant per-metric simpler-
+  Python reference implementation (for documented divergences from
+  pytesmo). The per-metric reference classification is recorded in
+  `specs/SCHEMA.md`; the tolerance pins live in
   `specs/SPEC-rust-core.md` § Acceptance criteria.
 
 ### Ask first
@@ -178,7 +205,7 @@ before starting, not improvise:
 | spec authoring   | `interview-me` → `spec-driven-development` → `documentation-and-adrs`                           | Produces `SPEC-<module-id>.md`. Always update the `Status:` line and `Changelog` when a decision changes. |
 | task breakdown   | `planning-and-task-breakdown`                                                                   | Produces `tasks/plan.md` and `tasks/todo.md`. Phases are checkpoints, not gatekeeping — a task is "ready" when its deps land. |
 | implementation   | `incremental-implementation` + `test-driven-development` + `code-review-and-quality`             | One task per thin slice; TDD per public surface element. Re-read the spec before every commit. |
-| ref-tests / pinning | `test-driven-development` + `constraint-driven-development` + `doubt-driven-development`   | This is where pytesmo semantics get locked in. When in doubt, cross-check `neo_qa4raster/src/neo_qa4raster/io/schema.py` at test time. |
+| ref-tests / pinning | `test-driven-development` + `constraint-driven-development` + `doubt-driven-development`   | This is where pytesmo semantics get locked in. When in doubt, cross-check `specs/SCHEMA.md` for the per-metric reference target (pytesmo default, or per-metric simpler-Python ref for documented divergences per ADR-0029). |
 | packaging / CI   | `ci-cd-and-automation` + `shipping-and-launch`                                                  | Only relevant to Phase 5 (Tasks 18–19). Don't add CI configuration before `SPEC-dist.md` is approved. |
 | doc refresh      | `documentation-and-adrs`                                                                       | When updating status or fixing stale references, also fix dependent specs (`SPEC-<module-id>.md`, README, CI). |
 
