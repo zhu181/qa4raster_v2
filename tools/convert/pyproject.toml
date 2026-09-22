@@ -1,9 +1,10 @@
 [project]
 # `next_qa4raster_convert` — the one-off per-dataset zarr
-# converter. Reuses ``neo_qa4raster`` readers to consume raw
-# HDF5 / NetCDF / ISMN files and writes self-contained per-dataset
-# zarr (with native time axes) that the rest of the pipeline
-# consumes.
+# converter. Vendors a subset of format readers (synthetic +
+# csv_stations in v1; other formats are documented gaps per
+# `docs/intent/deprecate-neo_qa4raster.md` § Success criteria 5)
+# and writes self-contained per-dataset zarr (with native time
+# axes) that the rest of the pipeline consumes.
 #
 # Lives at ``tools/convert/`` per ``tasks/plan.md`` § Architecture
 # Decisions and is released independently from
@@ -20,12 +21,6 @@ authors = [
 ]
 
 dependencies = [
-    # The reader adapter delegates to neo_qa4raster's reader
-    # registry. Path-pinned to the sibling source tree per
-    # `docs/intent/next-qa4raster.md` ("Reuses neo_qa4raster's
-    # reader code unchanged"). When neo_qa4raster ships a PyPI
-    # release, swap to a versioned dep here.
-    "neo_qa4raster",
     # zarr-python v3 writes the per-dataset zarr v3 shape that
     # convert emits. This matches the Phase-2 fixtures
     # (crates/rust-core/tests/fixtures/build.py) and rust-core's
@@ -66,16 +61,6 @@ python_files = ["test_*.py", "*_test.py", "smoke.py", "idempotency.py",
 # scandir). Keeping tmp dirs avoids those PermissionErrors.
 tmp_path_retention_policy = "all"
 addopts = "-p no:cacheprovider"
-
-[tool.uv.sources]
-# Path source for the sibling neo_qa4raster project. uv reads
-# this when resolving `neo_qa4raster` from `tools/convert/`.
-# Plain `pip install` ignores this section — for pip, install
-# neo_qa4raster separately first or document the path in
-# SPEC-dist.md (Task 18/19). Cross-platform: works on Windows
-# and Linux as long as the source tree is checked out at the
-# expected sibling location.
-neo_qa4raster = { path = "../../../neo_qa4raster", editable = true }
 
 [tool.ruff]
 line-length = 100
