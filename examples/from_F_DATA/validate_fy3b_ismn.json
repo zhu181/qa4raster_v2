@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "ismn",
+    "dataset_zarr": "F:/DATA/zarr/ismn_cosmos.zarr",
+    "variable": "sm"
+  },
+  "comparisons": [
+    {
+      "short_name": "fy3b",
+      "dataset_zarr": "F:/DATA/zarr/fy3b_mwri_20101111.zarr",
+      "variable": "sm",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "pairwise",
+    "pairwise": ["pearson_r", "spearman_r", "rmsd", "bias", "ubrmsd"]
+  },
+  "time_range": ["2010-11-11", "2010-11-11"],
+  "output": "F:/DATA/zarr/results/fy3b_vs_ismn.zarr"
+}

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "ismn",
+    "dataset_zarr": "F:/DATA/zarr/ismn_cosmos.zarr",
+    "variable": "sm"
+  },
+  "comparisons": [
+    {
+      "short_name": "smap",
+      "dataset_zarr": "F:/DATA/zarr/smap_spl3smpe_20170628.zarr",
+      "variable": "sm",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "pairwise",
+    "pairwise": ["pearson_r", "spearman_r", "rmsd", "bias", "ubrmsd"]
+  },
+  "time_range": ["2017-06-28", "2017-06-28"],
+  "output": "F:/DATA/zarr/results/smap_vs_ismn.zarr"
+}

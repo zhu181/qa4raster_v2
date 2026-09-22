@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "ismn",
+    "dataset_zarr": "F:/DATA/zarr/ismn_cosmos.zarr",
+    "variable": "sm"
+  },
+  "comparisons": [
+    {
+      "short_name": "smap",
+      "dataset_zarr": "F:/DATA/zarr/smap_spl3smpe_20170628.zarr",
+      "variable": "sm",
+      "window_hours": 24.0
+    },
+    {
+      "short_name": "fy3b",
+      "dataset_zarr": "F:/DATA/zarr/fy3b_mwri_20101111.zarr",
+      "variable": "sm",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "tcol",
+    "tcol": true,
+    "stability": false,
+    "bootstrap": {
+      "n_resamples": 1000,
+      "method": "percentile"
+    }
+  },
+  "time_range": ["2017-06-28", "2017-06-28"],
+  "output": "F:/DATA/zarr/results/smap_fy3b_vs_ismn.zarr"
+}
