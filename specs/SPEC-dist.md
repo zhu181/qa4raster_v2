@@ -190,11 +190,16 @@ an env var, it must appear here.
 | `NEXT_Q4R_LOG_FORMAT` | pyo3-bindings | text | `text` or `json`. JSON is intended for production log aggregators. |
 | `NEXT_Q4R_DATASET_CACHE` | analysis-reader | `<output>/datasets` | Where per-dataset zarr live (from `convert`). Defaults to a sibling directory of the run output. |
 | `NEXT_Q4R_NO_RESUME` | rust-core | unset | If set, the streaming runner does not skip already-computed chunks. Currently a placeholder; full crash-resume is v2. |
-| `NEXT_Q4R_TEST_REF_INSTALL_PATH` | ref-tests | unset | If set, `ref-tests`'s Python tests import `neo_qa4raster` from this path instead of the system install. Used by CI to point at `D:/1_Sources/neo_qa4raster`. |
 
 Each entry in the table must be cited from at least one spec
 that uses the variable. Variables that are unused are removed in
-the next minor release.
+the next minor release. Per `docs/intent/deprecate-neo_qa4raster.md`
+§ Success criteria 1, no entry in this table may require
+`neo_qa4raster` to be installed — the repo is the canonical,
+pytesmo-pinned implementation and ref-tests compare against pytesmo
+(default) or against per-metric simpler-Python reference
+implementations (for documented divergences), per
+[`docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md`](../docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md).
 
 ## CI Workflows
 
@@ -224,6 +229,18 @@ Jobs (matrix: `[windows-latest, ubuntu-latest]`):
 All jobs run in parallel after `setup`. PR is mergeable only when
 all jobs pass on at least one platform; release additionally
 requires both platforms green.
+
+CI does not require `neo_qa4raster` to be installed; per
+[`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md)
+§ Success criteria 1, the full pytest + cargo test suite runs on
+a clean machine without the sibling. Per-metric correctness is
+checked against pytesmo's documented output (default) or against
+the per-metric simpler-Python reference implementations (for
+documented divergences from pytesmo); the authoritative metric
+inventory and per-metric reference targets live in
+[`specs/SCHEMA.md`](SCHEMA.md) and the stance change is recorded
+in
+[`docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md`](../docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md).
 
 ### `release.yml` (tag push)
 

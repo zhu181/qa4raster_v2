@@ -49,8 +49,10 @@ respectively.
 - A CLI entry point — `python -m next_qa4raster validate <config>`
   — wraps the function with argparse, `--dry-run`, `--log-level`,
   and exits with a documented status code.
-- Field names in the JSON config that overlap with
-  `neo_qa4raster`'s `validation_run` schema (`short_name`, `reader`,
+- Field names in the JSON config are kept compatible with the
+  `validation_run`-style schema for legacy config migration per
+  ADR-0026; the new canonical schema is documented separately in
+  this spec. The overlapping fields (`short_name`, `reader`,
   `min_lat`, `min_lon`, `max_lat`, `max_lon`, `interval_from`,
   `interval_to`, `scaling_method`, `temporal_matching`,
   `temporal_stability`, `tcol`, `bootstrap_tcol_cis`) are kept
@@ -75,7 +77,7 @@ respectively.
 | xarray | `xarray` (latest stable) | Reader output format; bridges zarr, numpy, pandas. |
 | zarr | `zarr-python` v2 | Matches `convert` and `align` output. |
 | Config parsing | `pydantic` v2 (latest stable) | Type-validated JSON parsing with good error messages. |
-| CLI | `argparse` | Same convention as `convert` and `neo_qa4raster`. |
+| CLI | `argparse` | Standard `argparse` conventions; matches `tools/convert/`'s CLI style. |
 | Packaging | Same Python package as `align` and the binding (`next_qa4raster`) | One install, one import path. |
 
 Workspace location (preview):
@@ -308,6 +310,13 @@ The engineering surface is free to redesign. New canonical schema:
 ```
 
 ### v1 backwards-compatibility with `neo_qa4raster` config
+
+> **Note (per ADR-0029 / ADR-0026):** v1 does not require
+> `neo_qa4raster` to be installed at runtime or test time for
+> legacy-config loading. The legacy-config compatibility is
+> implemented entirely in this repo (per
+> `docs/decisions/0026-legacy-deprecation-warnings-no-hard-errors.md`);
+> the deprecated sibling is not consulted.
 
 For users coming from `neo_qa4raster`, the following legacy fields
 are accepted in v1 and mapped to the new schema with a

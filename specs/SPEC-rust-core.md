@@ -14,8 +14,10 @@ metrics with optional bootstrap confidence intervals, and writes
 results back to zarr in the schema consumed by `analysis-reader` and
 `qa4sm-reader`.
 
-The science side is pinned: metric definitions and output shapes match
-`neo_qa4raster/io/schema.py` (the `PAIRWISE_METRICS`, `TCOL_METRICS`,
+The science side is pinned: metric definitions and output shapes are
+authored in `specs/SCHEMA.md` (this repo's authoritative metric
+inventory, transcribed from the deprecated sibling's
+`neo_qa4raster/io/schema.py` `PAIRWISE_METRICS` / `TCOL_METRICS` /
 `STABILITY_METRICS` tables). The engineering side is free.
 
 ### Acceptance criteria
@@ -26,9 +28,16 @@ The science side is pinned: metric definitions and output shapes match
   columns** in a bounded-memory streaming loop, compute the requested
   metrics, and write results to an output zarr store — all without
   ever holding the full `(T_total, N_pixels)` tensor in memory.
-- Produces metric values that match `neo_qa4raster`'s PyTorch path
-  on a shared fixture set, within `1e-6` absolute or `1e-9` relative
-  tolerance for floating-point metrics.
+- Produces metric values that agree with pytesmo's documented
+  output (default) or with the per-metric simpler-Python reference
+  implementation (for documented divergences from pytesmo) on a
+  shared fixture set, within `1e-6` absolute or `1e-9` relative
+  tolerance for floating-point metrics. The per-metric reference
+  classification is recorded in `specs/SCHEMA.md`; per-metric
+  tolerance relaxations (where pytesmo itself is wrong, documented
+  per ADR-0014) live in `crates/ref-tests/src/tolerance.rs`. See
+  `docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md`
+  for the full stance.
 - Exposes a stable Rust API for `pyo3-bindings` to wrap; this API is
   a separate `pub` surface from internal modules.
 
@@ -91,10 +100,11 @@ crates/rust-core/
 │   ├── dataset/
 │   │   ├── mod.rs          # DatasetStore: typed handle over a zarr group
 │   │   ├── reader.rs       # zarrs read of a single dataset
-│   │   └── schema.rs       # metric schema (mirrors neo_qa4raster/io/schema.py)
+│   │   └── schema.rs       # metric schema; source-of-truth is specs/SCHEMA.md
+│   │                       # (this repo's authoritative metric inventory)
 │   ├── metrics/
 │   │   ├── mod.rs
-│   │   ├── pairwise.rs     # 13 pairwise metrics from PAIRWISE_METRICS
+│   │   ├── pairwise.rs     # 13 pairwise metrics per specs/SCHEMA.md
 │   │   ├── tcol.rs         # triple collocation (snr / err_std / beta)
 │   │   ├── stability.rs    # theilslopes-based stability metrics
 │   │   └── bootstrap.rs    # percentile / basic / BCa confidence intervals
@@ -244,7 +254,7 @@ Three test levels, mapped to test locations:
 |---|---|---|---|
 | Unit | One metric, one fixture pair | `tests/<scope>_smoke.rs` | `cargo test` |
 | Property | Invariants (e.g. `pearson_r(a,a) == 1.0`, output zarr has expected shape) | `tests/streaming_smoke.rs`, `tests/schema_smoke.rs` | `cargo test` |
-| Integration | End-to-end run on a multi-pixel fixture, compare to `neo_qa4raster` reference values | `crates/ref-tests/` (cross-crate) | CI |
+| Integration | End-to-end run on a multi-pixel fixture, compare against pytesmo (default) or per-metric simpler-Python reference (for documented divergences) | `crates/ref-tests/` (cross-crate) | CI |
 
 Coverage expectations for v1: every metric in `schema.rs` has at
 least one smoke test. Streaming has a bounded-memory property test
@@ -261,8 +271,9 @@ Fixtures:
   committed. Downloaded or generated on demand for `ref-tests`.
 
 The `ref-tests` cross-crate harness (see `specs/SPEC-ref-tests.md`) is
-where numerical equivalence with `neo_qa4raster` is enforced. This
-module's own tests just need to prove the Rust code is internally
+where metric correctness is enforced against pytesmo (default) and
+the per-metric simpler-Python references (for documented divergences).
+This module's own tests just need to prove the Rust code is internally
 consistent and matches the documented schema.
 
 ## Boundaries
@@ -271,7 +282,7 @@ consistent and matches the documented schema.
 
 - Every `pub` item in `api.rs` has a doc comment and a smoke test.
 - Every metric implementation matches the schema entry in
-  `neo_qa4raster/io/schema.py` by name and shape.
+  `specs/SCHEMA.md` by name and shape.
 - Errors propagate as `CoreError`, never panic, never silently
   swallow.
 - Output zarr is written atomically (temp dir + rename) so a
@@ -285,10 +296,11 @@ consistent and matches the documented schema.
   `unsafe` story or large binary impact).
 - Changing the `pub` API in `api.rs` — every consumer
   (`pyo3-bindings`, `ref-tests`) will need to update.
-- Adding a new metric or metric family — needs a matching schema
-  entry in `neo_qa4raster/io/schema.py` if it's truly a new metric,
-  or a documented "Rust-only metric not yet in pytesmo" tag if it
-  isn't.
+- Adding a new metric or metric family — needs a matching entry in
+  `specs/SCHEMA.md` (this repo's authoritative metric inventory)
+  with a reference-of-record (pytesmo default, or per-metric
+  simpler-Python ref for documented divergences from pytesmo, per
+  ADR-0029).
 
 ### Never
 
@@ -307,8 +319,8 @@ The module is "done for v1" when:
 
 1. `cargo build --release` succeeds on Windows (MSVC) and Linux.
 2. `cargo test` passes with zero warnings under `clippy -D warnings`.
-3. Every metric in `PAIRWISE_METRICS`, `TCOL_METRICS`,
-   `STABILITY_METRICS` has at least one smoke test against a
+3. Every metric in `specs/SCHEMA.md` (the pairwise, tcol, and
+   stability tables) has at least one smoke test against a
    committed fixture, passing within tolerance.
 4. The streaming runner holds peak RSS bounded by the **per-pixel
    column batch size** (default `num_cpus × (n_comparisons + 1)
@@ -316,9 +328,10 @@ The module is "done for v1" when:
    `N_pixels`. Verified by the `streaming_smoke` property test.
 5. The output zarr store, opened by `analysis-reader` (or directly
    via `zarrs` / `zarr-python`), contains arrays at the paths and
-   shapes documented in `neo_qa4raster/io/schema.py`.
+   shapes documented in `specs/SCHEMA.md`.
 6. `ref-tests` passes the cross-crate equivalence checks against
-   `neo_qa4raster` on the standard fixture set.
+   pytesmo (default) and the per-metric simpler-Python references
+   (for documented divergences) on the standard fixture set.
 
 ## Resolved Decisions
 
@@ -396,29 +409,28 @@ resolved by user confirmation:
    `(lower, upper)` tuple convention was confirmed at the Phase 2
    checkpoint and supersedes the flat-pair alternative.
 
-7. **Spearman / Kendall / MAD tie-handling: Rust averages,
-   PyTorch doesn't.** The committed fixtures clip to `[0, 1]`, so
-   the reference column has multiple ties near the saturation
-   limit, and most pairwise columns are even-length.
+7. **Spearman / Kendall / MAD tie-handling: Rust averages ranks
+   and uses R-type-7 quantile; this is the documented stance.**
+   The committed fixtures clip to `[0, 1]`, so the reference column
+   has multiple ties near the saturation limit, and most pairwise
+   columns are even-length.
    - Rust `spearman_r` / `kendall_tau` use scipy-style average
      ranks (numerically correct; matches `pytesmo` semantics).
-   - `neo_qa4raster`'s `spearman_r` uses
-     `torch.argsort(torch.argsort(x))` (ordinal ranks; no tie
-     averaging) — a latent divergence from pytesmo that the
-     existing test suite misses because `_make_xy` produces
-     tie-free data.
    - Rust `mad` uses `quantile(0.5)` (R type 7) which interpolates
      between the two middle values for even-sized inputs.
-     `neo_qa4raster`'s `tensor.median()` returns the lower middle
-     value. Same semantic difference.
+   - Per ADR-0014, the deprecated sibling's `spearman_r` /
+     `tensor.median()` behaviour (no tie averaging, lower-middle
+     median) was a known divergence from pytesmo that this repo
+     does not inherit. ADR-0014 is the precedent that ADR-0029
+     generalises to all metrics.
    - Per the Phase 2 checkpoint user decision, Rust keeps the
      scipy-style average ranks and R-type-7 median. Cross-language
      tests in `tests/ref_smoke.rs` use a relaxed `5e-2` absolute
      tolerance for Spearman, Kendall, and MAD regardless of
      tie-detection, and the `1e-6 / 1e-9` tolerance from §
-     Acceptance criteria otherwise.
-   - These are known limitations; documenting here so a future
-     reader doesn't waste time chasing them.
+     Acceptance criteria otherwise. These are documented
+     exceptions to the default per-metric tolerance; they trace to
+     ADR-0014.
 
 8. **Time-range filter wiring: pass-through to the pixel-column
    reader, already correct on monotonic time axes.** The streaming

@@ -6,18 +6,20 @@
 
 | Module id       | Responsibility                                          | Depends on                |
 |-----------------|---------------------------------------------------------|---------------------------|
-| convert         | One-off Python tool that reuses `neo_qa4raster` readers to read SMAP HDF5 / NSMC / ISMN / etc. and write **per-dataset** zarr on disk. Each output zarr is a self-contained, reusable asset with its own native time axis. Stays separate from the new lib; the lib never imports it. | —                         |
+| convert         | One-off Python tool that **vendors a subset of the format readers** (synthetic + csv_stations in v1; other formats are documented gaps per `docs/intent/deprecate-neo_qa4raster.md` § Success criteria 5) and writes **per-dataset** zarr on disk. Each output zarr is a self-contained, reusable asset with its own native time axis. Stays separate from the new lib; the lib never imports it. | —                         |
 | align           | Python module that takes one reference zarr + one or more comparison zarr (both produced by `convert`) and produces pair-aligned zarr ready for `rust-core`. Aligns via the reference's time axis using pytesmo's closest-pair semantics within `window_hours`. Owns temporal matching — `convert` and `rust-core` do not. Surface is a Python function; CLI comes later if needed. | convert (input zarr shape) |
-| rust-core       | The compiled library. Reads/writes zarr via `zarrs`, owns the streaming loop over chunks, implements the metric kernel (pairwise / tcol / stability / bootstrap CIs) per the schema in `neo_qa4raster/io/schema.py`. No knowledge of raw input formats, no temporal matching. Operates on pre-aligned `(T, N)` tensors. | —                         |
+| rust-core       | The compiled library. Reads/writes zarr via `zarrs`, owns the streaming loop over chunks, implements the metric kernel (pairwise / tcol / stability / bootstrap CIs) per the schema in `specs/SCHEMA.md` (this repo's authoritative metric inventory). No knowledge of raw input formats, no temporal matching. Operates on pre-aligned `(T, N)` tensors. | —                         |
 | pyo3-bindings   | The pyo3 + maturin packaging layer that exposes the Rust core to Python. Defines the Python-callable surface: load dataset, declare metric spec, run, get results. Owns the Arrow/numpy zero-copy buffer convention. | rust-core                 |
 | analysis-reader | Python package that reads the output zarr (from Rust) as xarray / numpy and exposes it to downstream analysis / plotting code. Compatible with `qa4sm-reader` consumption patterns. | rust-core (output schema), convert (input schema must match), align (intermediate zarr) |
-| ref-tests       | Test harness that pins Rust metric outputs to pytesmo / `neo_qa4raster` reference values within a documented tolerance. Runs on every CI build. Must use a fixed seed corpus of synthetic + real-data fixtures. | rust-core, analysis-reader, align |
+| ref-tests       | Test harness that pins Rust metric outputs to pytesmo's documented output (default) or to committed per-metric simpler-Python reference implementations (for documented divergences from pytesmo), within a documented tolerance. See `docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md`. Runs on every CI build. Must use a fixed seed corpus of synthetic + real-data fixtures. | rust-core, analysis-reader, align |
 | dist            | maturin build config, Windows + Linux wheel publishing, dev-install instructions, environment-variable contract. | rust-core, pyo3-bindings   |
 
 ## Build order
 
 ```
-convert          (no new code; adapter or thin fork of neo_qa4raster readers)
+convert          (no new code; vendors the exercised subset of format
+                 readers — synthetic + csv_stations in v1 — per the
+                 intent doc)
    │
    ▼
 rust-core        builds first; unit-testable in isolation with hand-crafted

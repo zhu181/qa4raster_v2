@@ -35,11 +35,12 @@ does not match (it operates on pre-aligned `(T, N)` tensors).
     `window_hours`.
   - Reference-driven semantic: identical timestamps across all
     pair outputs (the reference's time axis is the master clock).
-- The matching algorithm matches `neo_qa4raster.adjustments.temporal_match`
-  exactly (so existing reference tests in `neo_qa4raster/tests/test_metrics.py`
-  continue to be the bug-for-bug ground truth for matching
-  behavior). Numerical equivalence with that function is a
-  `ref-tests` requirement.
+- The matching algorithm is the per-metric simpler-Python reference
+  implementation for matching, per ADR-0029. It encodes the matching
+  algorithm specified by ADR-0003 and the pytesmo-pinned stance.
+  The cross-reference to the deprecated sibling's
+  `neo_qa4raster.adjustments.temporal_match` is historical; ADR-0024
+  (the original verbatim-port rationale) is superseded by ADR-0029.
 - The pair-aligned zarr opens cleanly in both `zarr-python` and
   `zarrs` (cross-format smoke test, same as `convert`).
 
@@ -60,8 +61,8 @@ does not match (it operates on pre-aligned `(T, N)` tensors).
 |---|---|---|
 | Language | Python 3.11+ | Matches the rest of the Python surface. |
 | zarr I/O | `zarr-python` v2 | Matches `convert`'s output. |
-| Numeric | `numpy` + `pandas` | Matches `neo_qa4raster.adjustments.temporal_match` semantics; lets us reuse the algorithm essentially verbatim. |
-| Matching algorithm | Direct adaptation of `neo_qa4raster.adjustments.temporal_match._nearest_indices` | The reference implementation lives in `neo_qa4raster`; we copy the algorithm (not the import) so this lib doesn't take a runtime dependency on `neo_qa4raster`. |
+| Numeric | `numpy` + `pandas` | Standard for numeric matching code. |
+| Matching algorithm | `_nearest_indices` is the per-metric simpler-Python reference for matching, per ADR-0029 | The algorithm encodes ADR-0003 (the matching spec) and is the reference-of-record for `ref-tests`'s matching-equivalence tests. The historical cross-reference to `neo_qa4raster.adjustments.temporal_match._nearest_indices` (ADR-0024, verbatim-port rationale) is superseded by ADR-0029. |
 | Packaging | Part of the `next_qa4raster` Python package (the same package that exposes `next_qa4raster._native` from `pyo3-bindings`). | One Python distribution, not two. |
 | Testing | `pytest` + property tests via `hypothesis` for matching edge cases | Standard for numeric code. |
 
@@ -76,7 +77,9 @@ src/next_qa4raster/
 │   ├── __init__.py             # exports reference_driven
 │   ├── core.py                 # the alignment algorithm
 │   ├── writer.py               # writes pair-aligned zarr
-│   └── _nearest_indices.py     # copied from neo_qa4raster.adjustments.temporal_match
+│   └── _nearest_indices.py     # per-metric simpler-Python ref for matching
+│                                # (per ADR-0029; historically a port of
+│                                # neo_qa4raster.adjustments.temporal_match._nearest_indices)
 └── analysis/                   # the analysis-reader module
     └── ...
 ```
@@ -190,7 +193,8 @@ Why this shape:
 
 ## Matching Algorithm
 
-Direct port of `neo_qa4raster.adjustments.temporal_match._nearest_indices`:
+The per-metric simpler-Python reference implementation for matching,
+per ADR-0029:
 
 ```python
 # src/next_qa4raster/align/_nearest_indices.py
@@ -227,11 +231,13 @@ def nearest_indices(
     return best
 ```
 
-This is copied verbatim except for the file location. The comment
-in `neo_qa4raster.adjustments.temporal_match.py` notes that "moving
-the time indices to torch would buy us nothing" — same reasoning
-applies here. The matching loop is on small 1-D arrays of timestamps,
-not on `(T, N)` values.
+This algorithm is the reference-of-record for matching per ADR-0029.
+It was historically a verbatim port of the deprecated sibling's
+`neo_qa4raster.adjustments.temporal_match._nearest_indices`; ADR-0024
+(the verbatim-port rationale) is superseded by ADR-0029, and the
+cross-reference to the sibling is now historical record only. The
+matching loop is on small 1-D arrays of timestamps, not on `(T, N)`
+values.
 
 ## Code Style
 
@@ -334,7 +340,7 @@ Conventions:
 | Property | Matching is reference-driven — for any (ref, comp) the output length equals the reference length | `tests/align/test_properties.py` (hypothesis) | `pytest` |
 | Integration | Align two synthetic convert-produced zarr; verify output shape and that `n_matched_rows + n_unmatched_rows == T_reference` | `tests/align/test_integration.py` | `pytest` |
 | Cross-tool | The aligned zarr opens cleanly in `zarrs` via a tiny Rust test | `crates/rust-core/tests/cross_format_smoke.rs` | `cargo test` |
-| Numerical equivalence | `nearest_indices` produces identical output to `neo_qa4raster.adjustments.temporal_match._nearest_indices` on a shared fixture | `crates/ref-tests/test_align_equivalence.py` | CI |
+| Matching equivalence | `nearest_indices` reference output is reproducible, and the Rust kernel's matching agrees with it within tolerance. No sibling comparison; ADR-0029. | `crates/ref-tests/test_align_equivalence.py` | CI |
 
 Fixtures:
 
@@ -354,14 +360,17 @@ Fixtures:
 - Grid compatibility is checked before any matching is attempted.
 - A pair whose output already exists is skipped unless
   `overwrite=True`.
-- Matching algorithm is bit-equivalent to
-  `neo_qa4raster.adjustments.temporal_match._nearest_indices`.
+- `nearest_indices` is the per-metric simpler-Python reference for
+  matching, per ADR-0029. The Rust kernel's matching is tested
+  against this reference (and against itself for reproducibility),
+  not against the deprecated sibling.
 
 ### Ask first
 
 - Changing the matching algorithm (e.g. linear interpolation within
   the window instead of nearest-snap). Every metric downstream
-  relies on the matching being exactly what `neo_qa4raster` does.
+  relies on the matching being exactly what `_nearest_indices`
+  does (the per-metric simpler-Python reference, per ADR-0029).
 - Changing the aligned zarr's array names (`reference`,
   `comparison`, `comparison_flag`). `rust-core` reads them by
   name.
@@ -375,10 +384,12 @@ Fixtures:
 
 - Read raw HDF5 / NetCDF / ISMN files. `align` consumes zarr.
 - Compute metrics. That's `rust-core`.
-- Import from `neo_qa4raster` at runtime. The matching algorithm
-  is copied verbatim, not imported, so this lib doesn't take a
-  runtime dependency on `neo_qa4raster`. (`ref-tests` is the one
-  place that compares; it imports both.)
+- Import from `neo_qa4raster` at runtime. `_nearest_indices` is the
+  per-metric simpler-Python reference for matching per ADR-0029; it
+  does not import from the deprecated sibling at runtime or test
+  time. (The historical cross-reference is documented in
+  `SPEC-ref-tests.md` and `ADR-0024` for provenance, but no test
+  imports the sibling.)
 - Write zarr that `convert` or `rust-core` writes. Three different
   stores, three different consumers.
 
@@ -394,12 +405,13 @@ The module is "done for v1" when:
    `pytest`) and in `zarrs` (verified by `cross_format_smoke`).
 3. `n_matched_rows + n_unmatched_rows == T_reference` for every
    pair (verified by integration test).
-4. `ref-tests` confirms `nearest_indices` produces identical
-   output to `neo_qa4raster.adjustments.temporal_match._nearest_indices`
-   on a shared fixture.
+4. `ref-tests` confirms `_nearest_indices` is reproducible and the
+   Rust kernel's matching agrees with it within tolerance (no
+   sibling comparison, per ADR-0029).
 5. `rust-core` consumes the aligned zarr without error and
-   produces metric values that match `neo_qa4raster`'s PyTorch
-   path on the same data.
+   produces metric values that agree with pytesmo's documented
+   output (default) or the per-metric simpler-Python reference (for
+   documented divergences) on the same data.
 
 ## Resolved Decisions
 
@@ -446,8 +458,9 @@ Downstream specs that consume this module's contract:
 - `specs/SPEC-analysis-reader.md` — orchestrates the
   (convert → align → run) pipeline; calls
   `reference_driven` from a notebook or CLI.
-- `specs/SPEC-ref-tests.md` — pins numerical equivalence with
-  `neo_qa4raster.adjustments.temporal_match`.
+- `specs/SPEC-ref-tests.md` — pins `_nearest_indices`
+  reproducibility and the Rust kernel's matching agreement (per
+  ADR-0029; no sibling comparison).
 
 If the aligned zarr shape or the `nearest_indices` algorithm
 changes, every downstream spec must be re-reviewed.

@@ -1,8 +1,15 @@
 ---
-status: ACCEPTED
+status: SUPERSEDED
 date: 2025-02-05
+superseded-by: 0029
 source-of-truth: AGENTS.md § "Pin to pytesmo semantics"; specs/SPEC-align.md
 ---
+
+> **Superseded by [ADR-0029](0029-pytesmo-pinned-with-per-metric-references.md).**
+> The verbatim-port rationale no longer applies: per ADR-0029, `next_qa4raster` is
+> the canonical pytesmo-pinned implementation, and the matching algorithm's
+> per-metric simpler-Python reference *is* `src/next_qa4raster/align/_nearest_indices.py`.
+> This ADR is retained as historical record per AGENTS.md "Do not delete old ADRs."
 
 # ADR-0024: `nearest_indices` is a verbatim port of the `neo_qa4raster` algorithm
 

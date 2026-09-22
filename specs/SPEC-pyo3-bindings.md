@@ -123,7 +123,7 @@ from pathlib import Path
 class PairwiseMetric(str, enum.Enum):
     PEARSON_R = "pearson_r"
     SPEARMAN_R = "spearman_r"
-    # ... one per entry in neo_qa4raster's PAIRWISE_METRICS
+    # ... one per entry in specs/SCHEMA.md pairwise table
 
 class MetricScope(str, enum.Enum):
     PAIRWISE = "pairwise"
@@ -312,7 +312,7 @@ reflects them.
 | Smoke (Python) | One test per public surface element | `crates/pyo3-bindings/tests/test_python_smoke.py` | `pytest crates/pyo3-bindings/tests/` after `maturin develop` |
 | Concurrency | GIL is released during `run()` — a Python thread doing non-compute work stays responsive | `crates/pyo3-bindings/tests/test_concurrency_smoke.py` | `pytest crates/pyo3-bindings/tests/` |
 | Error mapping | Every `CoreError` variant raises the documented Python exception | `crates/pyo3-bindings/tests/test_error_mapping.py` | `pytest crates/pyo3-bindings/tests/` |
-| Cross-crate equivalence | Same fixture, same config, Rust path == `neo_qa4raster` reference | `crates/ref-tests/` (see `specs/SPEC-ref-tests.md`) | CI |
+| Cross-crate equivalence | Same fixture, same config, Rust path matches pytesmo's documented output (default) or the per-metric simpler-Python reference (for documented divergences), per ADR-0029 | `crates/ref-tests/` (see `specs/SPEC-ref-tests.md`) | CI |
 
 Fixtures: reuse `rust-core`'s committed fixtures via a shared path.
 The binding never owns its own fixtures.
@@ -379,10 +379,13 @@ Decisions resolved by user confirmation during draft review:
    callers the clearest error messages.
 
 2. **`bbox` coordinate order: (B) `(south, west, north, east)`.**
-   Matches the type stub already in this spec and the convention
-   used by `neo_qa4raster` (`(min_lat, min_lon, max_lat, max_lon)`
-   per `core/models.py:190`). No deviation from the ground-truth
-   reference.
+   Matches the type stub already in this spec. The field order
+   matches the convention used by the deprecated sibling's legacy
+   config (`(min_lat, min_lon, max_lat, max_lon)`); preserving it
+   keeps the legacy-config adapter (see
+   `specs/SPEC-analysis-reader.md` § "v1 backwards-compatibility
+   with `neo_qa4raster` config") simple. The cross-reference to
+   `neo_qa4raster/core/models.py:190` is historical.
 
 3. **`BootstrapConfig.seed` type: (A) `int | None`.** No special
    handling; let Python coerce. The Rust side receives a `u64` and
@@ -412,7 +415,9 @@ Downstream specs that consume this module's contract:
   was in v1 of this spec; see `SPEC-rust-core.md` § Resolved
   Decisions OQ3 v2.
 - `specs/SPEC-ref-tests.md` — drives `run` from Python and compares
-  output zarr to the `neo_qa4raster` reference.
+  output zarr against pytesmo's documented output (default) or the
+  per-metric simpler-Python reference (for documented divergences),
+  per ADR-0029.
 - `specs/SPEC-dist.md` — owns the `pyproject.toml` and wheel
   configuration that this crate's `pyproject.toml` must align with.
 

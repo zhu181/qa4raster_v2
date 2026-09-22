@@ -95,6 +95,7 @@ references and supersedes the old one (use the `Supersedes` /
 | 0026 | [Legacy deprecation warnings, not hard errors](0026-legacy-deprecation-warnings-no-hard-errors.md) | `specs/SPEC-analysis-reader.md` § v1 backwards-compatibility; Task 16 Implementation Notes |
 | 0027 | [Result store carries auxiliary `lat`/`lon`/`gpi` arrays](0027-result-store-auxiliary-arrays-in-writer.md) | `specs/SPEC-rust-core.md` Changelog Task 17; Task 17 Implementation Notes |
 | 0028 | [`netCDF4` is an unconditional runtime dependency](0028-netcdf-as-unconditional-runtime-dep.md) | `specs/SPEC-analysis-reader.md` § Tech Stack; Task 17 Implementation Notes |
+| 0029 | [Pytesmo-pinned, with per-metric simpler-Python references for documented divergences](0029-pytesmo-pinned-with-per-metric-references.md) | `docs/intent/deprecate-neo_qa4raster.md`; `specs/SCHEMA.md` |
 
 > Numbering notes:
 >

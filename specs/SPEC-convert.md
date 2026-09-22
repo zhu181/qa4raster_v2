@@ -8,12 +8,16 @@
 ## Objective
 
 Build a Python tool that reads raw soil-moisture datasets (SMAP HDF5,
-NSMC, ISMN, etc.) using the existing `neo_qa4raster` reader plugins
-and writes **per-dataset** zarr stores to disk. Each output zarr is a
-self-contained, reusable asset with its own native time axis — no
-reference- or pair-specific alignment happens here. The output zarr
-can then be mixed-and-matched across different (reference,
-comparison) configurations by the `align` module.
+NSMC, ISMN, etc.) by **vendoring the subset of format readers this
+repo actually exercises** (synthetic + csv_stations in v1; other
+formats are documented gaps per
+[`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md)
+§ Success criteria 5), and writes **per-dataset** zarr stores to
+disk. Each output zarr is a self-contained, reusable asset with its
+own native time axis — no reference- or pair-specific alignment
+happens here. The output zarr can then be mixed-and-matched across
+different (reference, comparison) configurations by the `align`
+module.
 
 `convert` is **not** part of the runtime library. It is a one-off
 data-preparation tool. The library never imports it.
@@ -56,20 +60,23 @@ data-preparation tool. The library never imports it.
 - Reading multiple datasets in one run and producing a single
   combined store. Each `convert` invocation handles one dataset.
 - Plotting, analysis, or any other downstream use.
-- Re-implementing reader plugins. `convert` reuses
-  `neo_qa4raster.readers` verbatim.
+- Re-implementing the full reader-plugin registry. `convert`
+  vendors only the subset of format readers the repo's tests and
+  examples actually exercise (synthetic + csv_stations in v1, per
+  the intent doc § Success criteria 5). Other formats are
+  documented as out-of-scope gaps.
 
 ## Tech Stack
 
 | Layer | Choice | Reason |
 |---|---|---|
-| Language | Python 3.11+ | Matches `neo_qa4raster`'s existing Python surface. |
-| Reader reuse | Import from `neo_qa4raster` (vendored or installed dep) | Don't re-implement format-specific quirks. |
+| Language | Python 3.11+ | Standard for the Python surface. |
+| Reader reuse | Vendor the subset of format readers this repo actually exercises (synthetic + csv_stations in v1) | Don't re-implement format-specific quirks; per [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md) § Success criteria 5, other formats are documented gaps. |
 | zarr I/O | `zarr-python` v3 | Matches the Phase-2 fixtures (`fixtures/build.py`) and `rust-core`'s writer, both of which emit zarr v3. `zarrs` 0.23 auto-detects v2/v3, so a v3 output is readable by `rust-core` either way; choosing v3 keeps the whole pipeline consistent and halves the per-chunk file count. |
-| Numeric | `numpy` + `pandas` | Already in the `neo_qa4raster` dependency tree. |
-| CLI | `argparse` | Same convention as `neo_qa4raster/cli.py`. |
+| Numeric | `numpy` + `pandas` | Standard for the conversion layer. |
+| CLI | `argparse` | Standard. |
 | Packaging | Standalone Python package `next_qa4raster_convert`, installable via `pip install -e .` from `tools/convert/` | Keeps it cleanly out of the runtime library. |
-| Config | JSON, same schema family as `neo_qa4raster`'s config but simpler (one dataset per file) | Easy to template, easy to diff. |
+| Config | JSON, one dataset per file | Easy to template, easy to diff. |
 
 Workspace location (preview; `SPEC-dist.md` will finalise the exact
 layout):
@@ -122,7 +129,7 @@ Proposed schema (will be revised if you push back):
 {
   "dataset": {
     "short_name": "smap_spl3smpe",
-    "reader": "SMAPL3_V9Reader",
+    "reader": "synthetic",
     "storage_path": "F:/DATA/smap",
     "variable": "soil_moisture",
     "bbox": [33.0, 110.0, 38.0, 115.0]
@@ -134,8 +141,11 @@ Proposed schema (will be revised if you push back):
 }
 ```
 
-- `reader` is the name of a registered reader in
-  `neo_qa4raster.readers.registry`. `convert` resolves it at runtime.
+- `reader` is the name of a registered reader in this repo's
+  vendored reader registry (`next_qa4raster_convert.readers`).
+  In v1 only `synthetic` and `csv_stations` are vendored; other
+  reader names are documented gaps per the intent doc § Success
+  criteria 5. `convert` resolves the reader at runtime.
 - `bbox` is `(south, west, north, east)`, matching
   `SPEC-pyo3-bindings.md` OQ2 = B.
 - `time_range` is `[ISO date, ISO date]`.
@@ -221,7 +231,7 @@ Captured for reproducibility:
 {
   "version": 1,
   "short_name": "smap_spl3smpe",
-  "reader": "SMAPL3_V9Reader",
+  "reader": "synthetic",
   "source_path": "F:/DATA/smap",
   "time_range": ["2017-01-01", "2021-12-31"],
   "bbox": [33.0, 110.0, 38.0, 115.0],
@@ -329,7 +339,7 @@ Conventions:
 | Level | What it covers | Where it lives | Who runs it |
 |---|---|---|---|
 | Unit | One writer / sidecar / config function per test | `tools/convert/tests/test_<file>.py` | `pytest` |
-| Smoke | Convert a tiny synthetic dataset (a `synthetic` reader in `neo_qa4raster`), verify output zarr shape and contents | `tools/convert/tests/smoke.py` | `pytest` |
+| Smoke | Convert a tiny synthetic dataset (a `synthetic` reader vendored at `next_qa4raster_convert.readers.synthetic.SyntheticReader`), verify output zarr shape and contents | `tools/convert/tests/smoke.py` | `pytest` |
 | Idempotency | Run convert twice with no source change; second run is a no-op (no rewrite) | `tools/convert/tests/idempotency.py` | `pytest` |
 | Sidecar round-trip | Open the produced `.q4r/chunk_hint.json` and verify shape matches the documented schema | `tools/convert/tests/sidecar_roundtrip.py` | `pytest` |
 | Cross-tool | Open the produced zarr with `zarrs` via a tiny Rust test (lives in `rust-core`'s test suite, not here) — verifies format compatibility | `crates/rust-core/tests/cross_format_smoke.rs` | `cargo test` |
@@ -353,8 +363,10 @@ Fixtures:
 - Idempotent re-runs by default (`idempotency: mtime`).
 - Sidecar formats match `SPEC-rust-core.md` § Resolved Decisions
   OQ1 / `SPEC-align.md` § "Aligned zarr shape".
-- Reuse `neo_qa4raster` readers; do not implement a parallel reader
-  set.
+- Vendor the subset of format readers exercised by this repo's
+  tests and examples (synthetic + csv_stations in v1); other
+  formats are documented gaps per the intent doc § Success
+  criteria 5.
 
 ### Ask first
 
@@ -369,7 +381,11 @@ Fixtures:
 
 ### Never
 
-- Re-implement reader plugins. Use `neo_qa4raster`'s.
+- Re-implement the full reader-plugin registry. `convert` vendors
+  only the subset exercised by this repo (synthetic + csv_stations
+  in v1); other formats are documented gaps per the intent doc.
+- Import from `neo_qa4raster` at runtime. The sibling is deprecated
+  and frozen; `convert` is self-contained.
 - Perform temporal matching across datasets. That's `align`'s job.
 - Touch zarr that `align` or `rust-core` writes. `convert` writes
   the **input** zarr; `align` writes the **intermediate** zarr;
@@ -395,12 +411,25 @@ The module is "done for v1" when:
 5. The `.q4r/chunk_hint.json` matches the documented schema
    (verified by `sidecar_roundtrip` test).
 6. `ref-tests` end-to-end can use a `convert`-produced zarr as its
-   input and produce metric values that match `neo_qa4raster`'s
-   PyTorch path on the same data slice.
+   input and produce metric values that match pytesmo's documented
+   output (default) or the per-metric simpler-Python reference (for
+   documented divergences), per ADR-0029.
 
 ## Resolved Decisions
 
 Decisions resolved by user confirmation during draft review:
+
+0. **Reader reuse: vendor the exercised subset (synthetic +
+   csv_stations) per the intent doc.** `convert` vendors only the
+   subset of format readers this repo's tests and examples
+   actually exercise. In v1 that is `synthetic` and `csv_stations`;
+   other formats are documented gaps per
+   [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md)
+   § Success criteria 5. `convert` does not import from the
+   deprecated sibling at runtime, and `convert` does not vendor
+   the full reader-plugin registry. Future readers are added by
+   new tasks under `tasks/todo.md`, not by reverting to a sibling
+   dependency.
 
 1. **Time representation: `int64` nanoseconds since the Unix epoch
    (OQ1 = A).** Stored as a plain zarr `int64` array (not a zarr v3
@@ -454,6 +483,16 @@ Decisions resolved by user confirmation during draft review:
   `write_dataset_zarr` snippet, which used `chunks=(n_t,)`). These changes
   reconcile `convert`'s on-disk contract with what rust-core's dataset
   reader and fixtures actually produce. All other decisions unchanged.
+- **rev C (neo_qa4raster deprecation, per
+  [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md)):**
+  reader reuse stance updated from "import from `neo_qa4raster`
+  (vendored or installed dep)" to "vendor the subset of format
+  readers this repo actually exercises (synthetic + csv_stations in
+  v1); other formats are documented gaps." Resolved Decision #0
+  captures the new stance; the smoke-test description, Tech Stack
+  table, Out-of-scope section, Boundaries → Never rule, and JSON
+  config / source.json examples updated to match. No on-disk
+  contract changed.
 
 ## Open Questions
 
