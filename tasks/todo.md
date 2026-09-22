@@ -1663,3 +1663,778 @@ maturin, source dists via `uv build`, publish via
 - [x] **v1 ready for tag and release** (workflows + changelog
       in place; pending manual PyPI OIDC configuration by the
       owner before the first tag is pushed).
+
+---
+
+## Phase 6 — neo_qa4raster deprecation cleanup
+
+> Post-v1 cleanup workstream. Source:
+> [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md)
+> (intent) and
+> [`docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md`](../docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md)
+> (correctness stance). The metric inventory is owned by
+> [`specs/SCHEMA.md`](../specs/SCHEMA.md).
+>
+> Tasks 20–30 are **Track A** (Layer 1 — ref-tests update).
+> Tasks 31–34 are **Track B** (Layer 2 — convert reader
+> vendoring). Task 35 is **Phase 6d** (Layer 0 close-out).
+> Tracks A and B are independent once Task 20 lands; Phase 6d
+> is independent of both.
+>
+> **Status:** all Phase 6 tasks are pending. The Phase 5 v1
+> shippable checklist above is preserved as historical record.
+
+### Task 20: Per-metric classification audit
+
+**Description:** Single foundational audit task. Enumerate every
+metric in `specs/SCHEMA.md` (13 pairwise + 3 tcol + 3 stability)
+and classify each as either "pytesmo target" or "per-metric
+simpler-Python reference target + ADR". The audit's output
+updates `specs/SCHEMA.md` to remove every TBD marker in the
+Reference column. Already-known classifications (ADR-0012 for
+`bulk|slopeR`, ADR-0013 for the bootstrap CI shape, ADR-0014
+for `spearman_r` / `kendall_tau` / `mad`) are seeded into the
+audit's starting point; the audit's job is to settle the
+remaining 14 TBDs and to surface any divergences the existing
+ADRs don't yet cover. Output: a Changelog entry in
+`specs/SCHEMA.md` listing every metric's resolved reference
+target.
+
+**Acceptance criteria:**
+
+- [ ] Every metric in `specs/SCHEMA.md` has a non-TBD Reference
+      (pytesmo, or per-metric simpler-Python ref + ADR-NNNN).
+- [ ] `bulk|slopeR` is classified as per-metric ref + ADR-0012.
+- [ ] Bootstrap CI is classified as per-metric ref + ADR-0013.
+- [ ] `spearman_r`, `kendall_tau`, `mad` are classified as
+      per-metric ref + ADR-0014.
+- [ ] A Changelog entry in `specs/SCHEMA.md` documents the audit's
+      classifications and references the cited ADRs.
+
+**Verification:**
+
+- [ ] `grep -c "TBD" specs/SCHEMA.md` returns 0 (excluding the
+      location-TBD note for `crates/ref-tests/references/`).
+- [ ] Manual review of `specs/SCHEMA.md` Reference column shows
+      one entry per metric.
+- [ ] Manual diff of audit output vs. cited ADRs: every
+      per-metric-ref classification matches the corresponding
+      ADR's stated contract.
+
+**Dependencies:** None
+
+**Files likely touched:**
+
+- `specs/SCHEMA.md` (Reference column + Changelog entry)
+
+**Estimated scope:** S
+
+---
+
+### Task 21: Create `crates/ref-tests/references/` package skeleton
+
+**Description:** Set up the directory and packaging for the
+per-metric simpler-Python reference implementations. Decide (and
+document in `crates/ref-tests/references/README.md` or similar)
+the layout: Python package vs. flat directory, pytest discovery
+mechanism, import conventions. Add a conftest hook so the
+per-metric refs are importable from the ref-tests Python suite
+without sys.path hacks. This task is purely structural; no
+metric implementations land here.
+
+**Acceptance criteria:**
+
+- [ ] `crates/ref-tests/references/` directory exists with the
+      chosen layout (TBD pending this task's design decision;
+      see Open Questions in `tasks/plan.md`).
+- [ ] A trivial `crates/ref-tests/references/<placeholder>.py`
+      is importable from `crates/ref-tests/python/conftest.py`
+      under the chosen mechanism.
+- [ ] A `pytest` smoke test imports the placeholder and asserts
+      it returns a sentinel value.
+- [ ] The chosen layout and discovery mechanism are documented
+      in a README at `crates/ref-tests/references/README.md`
+      (or `crates/ref-tests/references/__init__.py` docstring
+      if a flat layout is chosen).
+
+**Verification:**
+
+- [ ] `pytest crates/ref-tests/python/` discovers and runs the
+      new placeholder smoke test.
+- [ ] Layout rationale is documented (one paragraph; captured
+      in the README or docstring).
+
+**Dependencies:** Task 20
+
+**Files likely touched:**
+
+- `crates/ref-tests/references/` (new directory)
+- `crates/ref-tests/references/README.md` (or `__init__.py`)
+- `crates/ref-tests/python/conftest.py` (import hook)
+- `crates/ref-tests/python/test_<placeholder>.py` (new smoke
+  test)
+
+**Estimated scope:** S
+
+---
+
+### Task 22: Per-metric simpler-Python reference for `theil_sen_per_decade` (ADR-0012)
+
+**Description:** Write a per-metric simpler-Python reference for
+the Theil-Sen per-decade stability slope (the
+`bulk|slopeR` metric). Implements the hand-rolled Julian-year
+approximation per ADR-0012 (no `chrono` / `time` dependency).
+Lives in `crates/ref-tests/references/theil_sen.py` (or
+similar; final name set by Task 21's layout decision). Encodes
+the documented formula: for each pair of (i, j) with i < j,
+compute slope `(y_j - y_i) / (year_j - year_i)` where `year_x`
+is the Julian-year approximation `(time_ns_x - epoch_ns) /
+(365.25 * 86400 * 1e9)`; median of all pairwise slopes is the
+estimate. Output shape matches the Rust
+`theil_sen_per_decade` contract (a single `f64` per pixel).
+
+**Acceptance criteria:**
+
+- [ ] `crates/ref-tests/references/theil_sen.py` exposes a
+      function `theil_sen_per_decade(times_ns, values)` matching
+      the Rust `theil_sen_per_decade` signature.
+- [ ] The function returns a `float` for a 1-D `values` array;
+      returns NaN for inputs with fewer than 2 valid points
+      (matches the Rust contract).
+- [ ] Unit tests cover: identical values (slope == 0), strictly
+      increasing (positive slope), constant + noise (slope ≈ 0),
+      NaN-bearing inputs (NaN-output per pixel), edge case of
+      exactly 2 points.
+- [ ] Documented as the reference target for `bulk|slopeR` per
+      `specs/SCHEMA.md` Reference column.
+
+**Verification:**
+
+- [ ] `pytest crates/ref-tests/references/test_theil_sen.py`
+      passes (≥ 5 tests).
+- [ ] Manual spot-check against `pytesmo` (no documented
+      pytesmo divergence for Theil-Sen; the per-metric ref
+      exists for the year-axis formula only — the test
+      establishes the formula contract for the Rust side to
+      match).
+
+**Dependencies:** Task 21
+
+**Files likely touched:**
+
+- `crates/ref-tests/references/theil_sen.py` (new)
+- `crates/ref-tests/references/test_theil_sen.py` (new)
+
+**Estimated scope:** M
+
+---
+
+### Task 23: Per-metric simpler-Python references for `spearman_r`, `kendall_tau`, `mad` (ADR-0014)
+
+**Description:** Write per-metric simpler-Python references for
+the three tie-handling-divergence metrics. Implements
+scipy-style average ranks + R-type-7 quantile (the ADR-0014
+contract). Each function takes a 1-D `values` array (and a
+1-D `reference` array for the rank-based metrics) and returns
+a `float` matching the Rust side's contract.
+
+- `spearman_r(ref, cmp)` — Pearson r on scipy-style
+  average-ranked `ref` and `cmp`.
+- `kendall_tau(ref, cmp)` — scipy τ-b.
+- `mad(values)` — R-type-7 median of absolute deviations from
+  the median (interpolates between the two middle values for
+  even-sized inputs).
+
+**Acceptance criteria:**
+
+- [ ] `crates/ref-tests/references/tie_handling.py` exposes
+      `spearman_r`, `kendall_tau`, `mad` matching the Rust
+      signatures.
+- [ ] Each function returns a `float` for typical inputs;
+      NaN-handling matches the Rust contract (NaN in → NaN
+      out for the affected metric, per the existing
+      per-metric NaN behavior).
+- [ ] Unit tests cover: identical inputs (r / τ / 0 for the
+      constant case), tied ranks in one or both inputs
+      (tie-handling contract), even-length inputs (R-type-7
+      interpolation for `mad`).
+- [ ] Documented as the reference target for `spearman_r`,
+      `kendall_tau`, `mad` per `specs/SCHEMA.md` Reference
+      column.
+
+**Verification:**
+
+- [ ] `pytest crates/ref-tests/references/test_tie_handling.py`
+      passes (≥ 9 tests, ≥ 3 per metric).
+- [ ] Spot-check against `scipy.stats.spearmanr` /
+      `scipy.stats.kendalltau` / `numpy.percentile(values,
+      50, method='weibull')` for a few canonical inputs (the
+      scipy-style average ranks + R-type-7 quantile match
+      scipy's documented defaults; this is the per-metric
+      contract per ADR-0014).
+
+**Dependencies:** Task 21
+
+**Files likely touched:**
+
+- `crates/ref-tests/references/tie_handling.py` (new)
+- `crates/ref-tests/references/test_tie_handling.py` (new)
+
+**Estimated scope:** M
+
+---
+
+### Task 24: Per-metric simpler-Python reference for bootstrap CI shape (ADR-0013)
+
+**Description:** Write a per-metric simpler-Python reference
+for the bootstrap CI shape. Implements the documented
+`(lower, upper)` tuple convention per ADR-0013: every metric
+that emits a CI in v1 returns a length-2 tuple rather than the
+historical flat pair of separate `_lower` / `_upper` arrays.
+This reference is a thin wrapper that calls a per-metric
+bootstrap implementation and re-shapes the result into the
+documented `(lower, upper)` tuple; the underlying per-metric
+bootstrap math is unchanged from the Rust side's contract.
+
+**Acceptance criteria:**
+
+- [ ] `crates/ref-tests/references/bootstrap_ci.py` exposes a
+      function that takes a per-metric estimator function plus
+      its data and returns the `(lower, upper)` tuple shape.
+- [ ] The function is invoked by `scripts/build_references.py`
+      (Task 25) for every metric that emits a CI; output
+      `.npy` files for CI metrics have shape `(N, 2)` (pairwise)
+      or `(N, 3, 2)` (tcol).
+- [ ] Unit tests cover: shape contract (length-2 output),
+      percentile ordering (lower ≤ point estimate ≤ upper),
+      stable seed (default seed matches the
+      `DEFAULT_BOOTSTRAP_SEED` constant the Rust side uses).
+- [ ] Documented as the reference target for bootstrap CI
+      metrics per `specs/SCHEMA.md` Reference column.
+
+**Verification:**
+
+- [ ] `pytest crates/ref-tests/references/test_bootstrap_ci.py`
+      passes (≥ 3 tests).
+
+**Dependencies:** Task 21
+
+**Files likely touched:**
+
+- `crates/ref-tests/references/bootstrap_ci.py` (new)
+- `crates/ref-tests/references/test_bootstrap_ci.py` (new)
+
+**Estimated scope:** S
+
+---
+
+### Task 25: Rewrite `scripts/build_references.py`
+
+**Description:** Drop all `neo_qa4raster.indicators.*` imports
+from `scripts/build_references.py`. Replace each metric's
+"reference computation" with the appropriate upstream:
+pytesmo's documented output (default) or the per-metric
+simpler-Python reference implementation (for documented
+divergences from Task 20's audit). Output `.npy` files retain
+their existing shape contract; only the upstream changes.
+Preserve the regeneration command-line interface so existing
+regeneration workflows continue to work.
+
+**Acceptance criteria:**
+
+- [ ] `scripts/build_references.py` no longer imports anything
+      from `neo_qa4raster`.
+- [ ] For each metric, the script routes to either pytesmo
+      (default) or the per-metric ref (per Task 20's
+      classification).
+- [ ] Output `.npy` files have the same shape contract as
+      before (19 files: 13 pairwise + 3 tcol + 3 stability,
+      plus CI variants where applicable).
+- [ ] `--help` and CLI flags are unchanged from the
+      pre-rewrite shape.
+
+**Verification:**
+
+- [ ] `python scripts/build_references.py --help` exits 0.
+- [ ] `python scripts/build_references.py` (with the
+      committed fixtures) writes the same set of `.npy` files
+      in the same directory layout as before.
+- [ ] `grep -n neo_qa4raster scripts/build_references.py`
+      returns no matches.
+
+**Dependencies:** Tasks 20, 22, 23, 24
+
+**Files likely touched:**
+
+- `scripts/build_references.py`
+
+**Estimated scope:** M
+
+---
+
+### Task 26: Rewrite `crates/rust-core/tests/generate_expected.py`
+
+**Description:** Drop all `neo_qa4raster.indicators.*` imports
+from `crates/rust-core/tests/generate_expected.py`. Same
+upstream routing as Task 25 (pytesmo default, per-metric ref
+for documented divergences). This script is the Rust
+side's golden-generation companion; updating it ensures the
+Rust test suite continues to find references that match the
+new stance.
+
+**Acceptance criteria:**
+
+- [ ] `crates/rust-core/tests/generate_expected.py` no longer
+      imports anything from `neo_qa4raster`.
+- [ ] Per-metric routing matches Task 25's classification.
+
+**Verification:**
+
+- [ ] `python crates/rust-core/tests/generate_expected.py`
+      exits 0 against the committed fixtures.
+- [ ] `grep -n neo_qa4raster
+      crates/rust-core/tests/generate_expected.py` returns no
+      matches.
+
+**Dependencies:** Tasks 20, 22, 23, 24
+
+**Files likely touched:**
+
+- `crates/rust-core/tests/generate_expected.py`
+
+**Estimated scope:** S
+
+---
+
+### Task 27: Regenerate committed golden `.npy` values
+
+**Description:** Run the new `scripts/build_references.py`
+(Task 25) and `crates/rust-core/tests/generate_expected.py`
+(Task 26) against the committed fixtures. Commit the
+regenerated `.npy` files in a separate reviewable PR (per
+the parent conversation). Reviewers compare the new values
+against the historical goldens; drift is expected for
+metrics where the stance change produces a documented
+difference, and any drift beyond that gets its own ADR
+(per intent doc § Out of scope 4).
+
+**Acceptance criteria:**
+
+- [ ] All 19 committed `crates/ref-tests/fixtures/expected/*.npy`
+      files are regenerated and committed.
+- [ ] Per-metric diff vs. historical golden is captured in
+      the PR description (one line per metric: "expected
+      drift", "no drift", or "unexpected drift → ADR").
+- [ ] `cargo test -p ref-tests` passes against the new
+      goldens.
+- [ ] `pytest crates/ref-tests/python/test_pipeline_e2e.py`
+      passes against the new goldens.
+
+**Verification:**
+
+- [ ] `git diff --stat crates/ref-tests/fixtures/expected/`
+      shows the regenerated files.
+- [ ] `cargo test --workspace --exclude pyo3-bindings` passes.
+- [ ] `pytest crates/ref-tests/python/` passes.
+
+**Dependencies:** Tasks 25, 26
+
+**Files likely touched:**
+
+- `crates/ref-tests/fixtures/expected/*.npy` (regenerated)
+
+**Estimated scope:** M (the PR is mechanical; the review
+burden is the per-metric diff)
+
+---
+
+### Task 28: Rewrite `tests/align/test_nearest_indices.py:44`
+
+**Description:** Drop the gated
+`from neo_qa4raster.adjustments.temporal_match import
+_nearest_indices` import in
+`tests/align/test_nearest_indices.py:44`. Test against
+`src/next_qa4raster/align/_nearest_indices.py` directly —
+the verbatim port is now the per-metric reference per
+ADR-0029, and the cross-comparison becomes a tautology
+once both sides are the same code. Update the parametrized
+cases to test against the local port directly. Drop the
+10 `neo_qa4raster`-only skip markers (and the
+`_HAS_NEO = False` sentinel that gates them).
+
+**Acceptance criteria:**
+
+- [ ] `tests/align/test_nearest_indices.py` no longer
+      imports anything from `neo_qa4raster`.
+- [ ] No `_HAS_NEO` sentinel; no `pytest.mark.skip` on the
+      parametrized equivalence cases.
+- [ ] The 10 parametrized equivalence cases are rewritten as
+      direct contract tests against
+      `next_qa4raster.align._nearest_indices.nearest_indices`.
+
+**Verification:**
+
+- [ ] `pytest tests/align/test_nearest_indices.py` passes
+      (all 18 tests, no skips).
+- [ ] `grep -n neo_qa4raster
+      tests/align/test_nearest_indices.py` returns no matches.
+
+**Dependencies:** None (Task 20's audit is sufficient
+foundation; the per-metric ref for matching is the
+already-committed `_nearest_indices.py`)
+
+**Files likely touched:**
+
+- `tests/align/test_nearest_indices.py`
+
+**Estimated scope:** S
+
+---
+
+### Task 29: Rewrite `crates/ref-tests/python/test_matching_equivalence.py:39`
+
+**Description:** Drop the gated `neo_qa4raster` import in
+`crates/ref-tests/python/test_matching_equivalence.py:39`.
+Test against `src/next_qa4raster/align/_nearest_indices.py`
+directly. Drop the `_HAS_NEO` sentinel + skip markers, same
+pattern as Task 28.
+
+**Acceptance criteria:**
+
+- [ ] `crates/ref-tests/python/test_matching_equivalence.py`
+      no longer imports anything from `neo_qa4raster`.
+- [ ] No `_HAS_NEO` sentinel; no skip markers.
+
+**Verification:**
+
+- [ ] `pytest
+      crates/ref-tests/python/test_matching_equivalence.py`
+      passes (all 15 tests, no skips).
+- [ ] `grep -n neo_qa4raster
+      crates/ref-tests/python/test_matching_equivalence.py`
+      returns no matches.
+
+**Dependencies:** None (same as Task 28)
+
+**Files likely touched:**
+
+- `crates/ref-tests/python/test_matching_equivalence.py`
+
+**Estimated scope:** S
+
+---
+
+### Task 30: Verify `cargo test --workspace` and `pytest` pass on a clean machine
+
+**Description:** Smoke check for the Phase 6b checkpoint.
+Run the full Rust + Python test suite on a machine (or
+container) with no `D:/1_Sources/neo_qa4raster/` and no
+`NEXT_Q4R_TEST_REF_INSTALL_PATH`. Verify no `neo_qa4raster`
+imports remain anywhere in `src/`, `tests/`, `crates/`, or
+`tools/convert/` (excluding the legacy-config-adapter hits
+in `tests/analysis_reader/` per intent doc § Success
+criteria 2's note that legacy-config tests may keep
+narrative references in docstrings).
+
+**Acceptance criteria:**
+
+- [ ] `cargo test --workspace` passes (excluding
+      pyo3-bindings' pre-existing `STATUS_DLL_NOT_FOUND`
+      issue per Task 15 notes).
+- [ ] `pytest` passes.
+- [ ] `grep -rn neo_qa4raster src/ tests/ crates/
+      tools/convert/` returns only legacy-config-adapter
+      hits in `tests/analysis_reader/` (docstrings only,
+      no imports).
+
+**Verification:**
+
+- [ ] All commands exit 0.
+- [ ] Grep audit captured in the commit message.
+
+**Dependencies:** Tasks 27, 28, 29
+
+**Files likely touched:**
+
+- None (verification-only task)
+
+**Estimated scope:** S
+
+---
+
+### Checkpoint: ref-tests pass on a clean machine
+
+- [ ] `cargo test --workspace` passes on a machine with no
+      `D:/1_Sources/neo_qa4raster/` and no
+      `NEXT_Q4R_TEST_REF_INSTALL_PATH`.
+- [ ] `uv sync --extra dev && pytest` passes on the same clean
+      machine.
+- [ ] No `.py` or `.rs` file in the repo imports `neo_qa4raster`
+      at runtime, build time, or test time (per the intent doc
+      § Success criteria 2 — verified by
+      `grep -r neo_qa4raster src/ tests/ crates/ tools/convert/`
+      returning only legacy-config-adapter hits).
+- [ ] Review with human before proceeding to Phase 6c.
+
+---
+
+### Task 31: Vendor `samples.py` + `base.py` + `core/models.py` into `next_qa4raster_convert.readers`
+
+**Description:** Vendor three files from the sibling into a
+new `next_qa4raster_convert.readers` subpackage under
+`tools/convert/src/next_qa4raster_convert/readers/`:
+
+- `samples.py` — `SyntheticReader` and `CsvStations` reader
+  classes.
+- `base.py` — `BaseReader`, `ReadResult`, `GridInfo`,
+  `ReaderError` (50–100 lines).
+- `core/models.py` — `Dataset` and `DatasetVariable`
+  dataclasses (20 lines each).
+
+Drop the `tensor_from` / `tensor.detach().cpu().numpy()`
+PyTorch paths (everything is `np.asarray`). Add a
+local `registry.py` exposing `READER_REGISTRY: dict[str,
+type[BaseReader]]` and `get_reader(name: str) -> Callable[
+Dataset, BaseReader]` with `synthetic` and `csv_stations`
+pre-registered. Add a `__init__.py` re-exporting the public
+surface (`BaseReader`, `ReadResult`, `GridInfo`,
+`ReaderError`, `Dataset`, `DatasetVariable`,
+`READER_REGISTRY`).
+
+**Acceptance criteria:**
+
+- [ ] `tools/convert/src/next_qa4raster_convert/readers/` exists
+      with `__init__.py`, `samples.py`, `base.py`, `models.py`,
+      `registry.py`.
+- [ ] `from next_qa4raster_convert.readers import get_reader,
+      READER_REGISTRY` works.
+- [ ] `READER_REGISTRY["synthetic"]` and
+      `READER_REGISTRY["csv_stations"]` resolve to the
+      corresponding vendored reader class.
+- [ ] No `import torch` or `from neo_qa4raster...` in the new
+      subpackage.
+
+**Verification:**
+
+- [ ] `pytest tools/convert/tests/` still passes (existing
+      synthetic-reader tests exercise the vendored reader via
+      the convert config path; the test runs end-to-end on a
+      clean machine).
+
+**Dependencies:** Task 20
+
+**Files likely touched:**
+
+- `tools/convert/src/next_qa4raster_convert/readers/__init__.py`
+  (new)
+- `tools/convert/src/next_qa4raster_convert/readers/samples.py`
+  (new — vendored)
+- `tools/convert/src/next_qa4raster_convert/readers/base.py`
+  (new — vendored)
+- `tools/convert/src/next_qa4raster_convert/readers/models.py`
+  (new — vendored)
+- `tools/convert/src/next_qa4raster_convert/readers/registry.py`
+  (new)
+
+**Estimated scope:** M
+
+---
+
+### Task 32: Rewrite `tools/convert/src/next_qa4raster_convert/converter.py` to use the local registry
+
+**Description:** Replace
+`from neo_qa4raster.core.models import Dataset, DatasetVariable`
+and `from neo_qa4raster.readers.registry import get_reader`
+in `converter.py` with imports from
+`next_qa4raster_convert.readers`. Drop the
+`_to_numpy(value)` PyTorch-detach branch (everything is now
+`np.asarray`). Update `build_reader` to use the local
+`get_reader`. Update `pyproject.toml` for
+`next_qa4raster_convert` to drop the `neo_qa4raster`
+dependency.
+
+**Acceptance criteria:**
+
+- [ ] `converter.py` no longer imports anything from
+      `neo_qa4raster`.
+- [ ] `pyproject.toml` for `next_qa4raster_convert` no longer
+      declares `neo_qa4raster` as a dependency.
+- [ ] `_to_numpy` no longer has a `hasattr(value, "detach")`
+      branch (the PyTorch path is gone).
+- [ ] `tools/convert/examples/synthetic.json` still works
+      unchanged.
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster_convert convert --config
+      tools/convert/examples/synthetic.json --output /tmp/syn.zarr`
+      exits 0 on a clean machine.
+- [ ] `pytest tools/convert/tests/` passes.
+- [ ] `grep -n neo_qa4raster
+      tools/convert/src/next_qa4raster_convert/converter.py`
+      returns no matches.
+- [ ] `grep -n neo_qa4raster tools/convert/pyproject.toml`
+      returns no matches.
+
+**Dependencies:** Task 31
+
+**Files likely touched:**
+
+- `tools/convert/src/next_qa4raster_convert/converter.py`
+- `tools/convert/pyproject.toml`
+
+**Estimated scope:** M
+
+---
+
+### Task 33: Add a friendly-error path in `tools/convert/__main__.py` for non-vendored reader names
+
+**Description:** When a user names a reader that isn't in the
+vendored subset (`ismn_header`, `gridded_nc_ortho`,
+`geo_raster_file`, or any other `neo_qa4raster` reader that
+was *not* vendored into `next_qa4raster_convert.readers`),
+raise a friendly `ConvertError` whose message names the
+vendored subset and points at the workaround: install
+`neo_qa4raster` separately. Implemented in
+`tools/convert/__main__.py` (or `converter.py:build_reader`)
+as a `KeyError` catch with a re-raised `ConvertError`.
+
+**Acceptance criteria:**
+
+- [ ] `from next_qa4raster_convert.readers import
+      READER_REGISTRY; READER_REGISTRY` shows exactly
+      `{"synthetic", "csv_stations"}`.
+- [ ] Naming `ismn_header` in a config raises `ConvertError`
+      with a message that names the vendored subset and
+      mentions the `neo_qa4raster` install workaround.
+- [ ] The error class is `ConvertError` (per the spec), not
+      bare `KeyError` or `Exception`.
+
+**Verification:**
+
+- [ ] `pytest tools/convert/tests/test_error_messages.py`
+      passes (one test per non-vendored reader; one test for
+      the friendly-message content).
+- [ ] Manual: `python -m next_qa4raster_convert convert
+      --config /tmp/ismn.json --output /tmp/ismn.zarr` (where
+      `/tmp/ismn.json` names `ismn_header`) prints the
+      friendly error and exits non-zero.
+
+**Dependencies:** Task 32
+
+**Files likely touched:**
+
+- `tools/convert/src/next_qa4raster_convert/converter.py`
+  (`build_reader` error handling)
+- `tools/convert/src/next_qa4raster_convert/__main__.py`
+  (if the error propagates to the CLI differently)
+- `tools/convert/tests/test_error_messages.py` (new)
+
+**Estimated scope:** S
+
+---
+
+### Task 34: Verify `tools/convert` works end-to-end on a clean machine
+
+**Description:** Smoke check for the Phase 6c checkpoint.
+Run `tools/convert` end-to-end on a synthetic dataset on a
+machine with no `neo_qa4raster` installed. Confirm the
+synthetic config produces a valid zarr, and the friendly-
+error path produces the documented message for non-vendored
+readers.
+
+**Acceptance criteria:**
+
+- [ ] `python -m next_qa4raster_convert convert --config
+      tools/convert/examples/synthetic.json --output
+      /tmp/syn.zarr` exits 0 on a clean machine.
+- [ ] Re-running the same command is a no-op (mtime
+      idempotency holds).
+- [ ] `pytest tools/convert/tests/` passes.
+- [ ] `pip uninstall neo_qa4raster` (or equivalent sandbox
+      check) before this verification step ensures no
+      sibling is installed; the verification still passes.
+
+**Verification:**
+
+- [ ] All commands exit 0.
+- [ ] Output zarr opens in `zarr-python` (covered by
+      existing schema-compat tests).
+
+**Dependencies:** Tasks 32, 33
+
+**Files likely touched:**
+
+- None (verification-only task)
+
+**Estimated scope:** S
+
+---
+
+### Checkpoint: convert works on a clean machine
+
+- [ ] `tools/convert` runs end-to-end on a synthetic dataset on
+      a clean machine without `neo_qa4raster` installed.
+- [ ] `tools/convert` produces a friendly error for non-vendored
+      readers (per Task 33).
+- [ ] All existing `tools/convert/tests/` pass.
+
+---
+
+### Task 35: Rewrite `crates/rust-core/tests/schema_smoke.rs` to drop the filesystem walk
+
+**Description:** Drop the
+`..\\..\\..\\neo_qa4raster\\src\\neo_qa4raster\\io\\schema.py`
+filesystem walk from
+`crates/rust-core/tests/schema_smoke.rs`. Read
+`specs/SCHEMA.md` (or `crates/rust-core/src/dataset/schema.rs`
+directly) and assert that every Rust enum value's
+`metric_name()` appears in the spec. The spec is now the
+source of truth; the Rust side mirrors it.
+
+**Acceptance criteria:**
+
+- [ ] `crates/rust-core/tests/schema_smoke.rs` no longer
+      references any filesystem path under
+      `neo_qa4raster`.
+- [ ] The test reads `specs/SCHEMA.md` (or
+      `crates/rust-core/src/dataset/schema.rs` directly via
+      `include_str!`) and asserts every Rust enum value's
+      name appears.
+- [ ] The test passes on a clean machine with no sibling
+      installed.
+
+**Verification:**
+
+- [ ] `cargo test -p rust-core --test schema_smoke` passes.
+- [ ] `grep -n neo_qa4raster
+      crates/rust-core/tests/schema_smoke.rs` returns no
+      matches.
+
+**Dependencies:** None (Layer 0 close-out is independent
+of Tracks A and B)
+
+**Files likely touched:**
+
+- `crates/rust-core/tests/schema_smoke.rs`
+
+**Estimated scope:** S
+
+---
+
+### Checkpoint: Full clean-machine gauntlet
+
+- [ ] `cargo build --workspace` passes.
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
+      passes.
+- [ ] `cargo test --workspace` passes.
+- [ ] `cargo fmt --check` passes (or per-file `rustfmt --check`
+      on the sandboxed agent).
+- [ ] `uv sync --extra dev` succeeds.
+- [ ] `pytest` passes.
+- [ ] `tools/convert` end-to-end smoke test passes on a clean
+      machine.
+- [ ] No `neo_qa4raster` imports remain in `src/`, `tests/`,
+      `crates/`, `tools/convert/` (per intent doc § Success
+      criteria 2).
+- [ ] v1 ready for the next tagged release.

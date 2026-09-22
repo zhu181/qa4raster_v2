@@ -194,6 +194,198 @@ behavior is validated by ref-tests.
 - [ ] Environment-variable contract enforced by CI script
 - [ ] **v1 ready for tag and release**
 
+### Phase 6: neo_qa4raster deprecation cleanup (Tasks 20+)
+
+Post-v1 cleanup workstream. Per
+[`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md),
+this phase removes all runtime, build-time, and test-time code
+dependencies on the deprecated sibling
+`D:/1_Sources/neo_qa4raster/`, makes `next_qa4raster` shippable on
+a machine that has never heard of the sibling, and transitions the
+correctness stance from "bug-for-bug match `neo_qa4raster` PyTorch
+path" to "pytesmo-pinned with per-metric simpler-Python references
+for documented divergences" (per
+[`docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md`](../docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md)).
+
+Tasks are recorded in `tasks/todo.md` as Task 20 onward. The list
+is dependency-ordered but **not** build-order-numbered — a task is
+"ready" as soon as its dependencies are complete.
+
+The sub-phases below break Phase 6 into reviewable chunks. They
+mirror Layers 0–4 in the intent doc § Sequencing note but are
+renamed here to read in document order (Layer 0 = sub-phase 6a,
+etc.) and to align with the AGENTS.md "phases are checkpoints, not
+gatekeeping" pattern.
+
+#### Architecture decisions (Phase 6 specific)
+
+- **Schema is owned by this repo.** The historical cross-reference
+  to `D:/1_Sources/neo_qa4raster/src/neo_qa4raster/io/schema.py`
+  is replaced by [`specs/SCHEMA.md`](../specs/SCHEMA.md), which is
+  the authoritative metric inventory. The Rust kernel
+  (`crates/rust-core/src/dataset/schema.rs`) mirrors this spec.
+  The filesystem walk in `crates/rust-core/tests/schema_smoke.rs`
+  is removed (Task 35).
+- **Per-metric reference targets, not cross-language equivalence.**
+  Tests pin Rust kernel output against pytesmo's documented output
+  (default) or against per-metric simpler-Python reference
+  implementations (for documented divergences). The sibling is no
+  longer a comparison target.
+- **Reader-plugin vendoring is scoped to the exercised subset.**
+  `tools/convert/` vendors `synthetic` + `csv_stations` from the
+  sibling (per the intent doc § Success criteria 5). Other readers
+  become documented gaps requiring a separate `neo_qa4raster`
+  install.
+- **No semantic regressions in metrics pytesmo gets right.** For
+  metrics where `neo_qa4raster` was right by coincidence but
+  pytesmo is wrong (or vice versa), the per-metric simpler-Python
+  reference encodes the correct behavior and an ADR explains why.
+
+#### Phase 6 dependency graph
+
+```
+specs/SCHEMA.md                         (already written)
+    │
+    ▼
+Per-metric classification audit         (Task 20 — Layer 1 prerequisite;
+    │                                    classifies each metric as pytesmo
+    ▼                                    target or per-metric ref + ADR)
+crates/ref-tests/references/<metric>.py  (Tasks 21–24 — per-metric refs)
+    │
+    ├─────────────────────────────────────┐
+    ▼                                     ▼
+scripts/build_references.py rewrite   crates/rust-core/tests/
+    │                                  generate_expected.py rewrite
+    ▼                                     │
+Regenerate committed golden                ▼
+.npy files (Task 27)              crates/rust-core/tests/schema_smoke.rs
+    │                              rewrite (Task 35 — drop filesystem
+    ▼                              walk; read SCHEMA.md or
+crates/ref-tests/tests/            crates/rust-core/src/dataset/schema.rs
+metric_equivalence.rs                   │
+    │                                     ▼
+    ▼                              crates/ref-tests/tests/
+tests/align/test_nearest_indices.py  metric_equivalence.rs (re-verify)
+rewrite (Task 28)                       │
+    │                                     │
+    ▼                                     ▼
+crates/ref-tests/python/         Clean-machine gauntlet
+test_matching_equivalence.py     (Task 30 + Phase 6d checkpoint)
+rewrite (Task 29)
+              │
+              ▼
+       tools/convert reader vendoring (Layer 2 — independent
+       of Layer 1; runs after Task 20 lands but does not depend
+       on the per-metric refs):
+
+D:/1_Sources/neo_qa4raster/src/neo_qa4raster/
+    ├── readers/
+    │     ├── samples.py        (SyntheticReader + CsvStations)
+    │     │       → vendored into next_qa4raster_convert.readers
+    │     └── base.py           (BaseReader + ReadResult +
+    │                            GridInfo + ReaderError)
+    │             → vendored (50–100 lines)
+    └── core/models.py          (Dataset, DatasetVariable dataclasses)
+                → vendored (20 lines each)
+
+next_qa4raster_convert.readers.registry           (new local registry)
+    │
+    ▼
+tools/convert/src/next_qa4raster_convert/converter.py
+rewrite (Task 32 — drop neo_qa4raster.* imports entirely)
+    │
+    ▼
+Friendly error path for non-vendored readers (Task 33)
+```
+
+#### Phase 6a: Per-metric classification audit (Layer 1 prerequisite)
+
+A single foundational task: enumerate every metric in
+`specs/SCHEMA.md` and classify each as either "pytesmo target" or
+"per-metric simpler-Python reference target" (with the relevant
+ADR). This audit's output updates `specs/SCHEMA.md` to remove the
+TBD markers in the Reference column. Already-known classifications
+(from the ADRs cited in `SCHEMA.md`) are seeded into the audit's
+starting point; the audit's job is to settle the remaining 14 TBDs
+and to surface any divergences the ADRs don't yet cover.
+
+##### Checkpoint: Per-metric classification complete
+
+- [ ] Every metric in `specs/SCHEMA.md` has a non-TBD reference
+      target (pytesmo or per-metric ref + ADR).
+- [ ] Theil-Sen (`ADR-0012`), bootstrap CI shape (`ADR-0013`), and
+      Spearman/Kendall/MAD (`ADR-0014`) are correctly classified
+      (cross-checked against `specs/SCHEMA.md`).
+- [ ] Review with human before proceeding to Phase 6b.
+
+#### Phase 6b: Per-metric simpler-Python references + ref-tests update
+
+This sub-phase turns the Phase 6a classification into code.
+Per-metric simpler-Python reference implementations live in
+`crates/ref-tests/references/` (location TBD pending Task 21;
+the layout is decided there). The metric-equivalence and
+matching-equivalence tests are rewritten to import pytesmo
+(default) and the per-metric refs (for divergences) instead of
+`neo_qa4raster.*`, and the committed golden `.npy` values are
+regenerated.
+
+##### Checkpoint: ref-tests pass on a clean machine
+
+- [ ] `cargo test --workspace` passes on a machine with no
+      `D:/1_Sources/neo_qa4raster/` and no
+      `NEXT_Q4R_TEST_REF_INSTALL_PATH`.
+- [ ] `uv sync --extra dev && pytest` passes on the same clean
+      machine.
+- [ ] No `.py` or `.rs` file in the repo imports `neo_qa4raster`
+      at runtime, build time, or test time (per the intent doc
+      § Success criteria 2 — verified by
+      `grep -r neo_qa4raster src/ tests/ crates/ tools/convert/`
+      returning only legacy-config-adapter hits).
+- [ ] Review with human before proceeding to Phase 6c.
+
+#### Phase 6c: convert reader vendoring (Layer 2)
+
+This sub-phase vendors the reader subset that
+`tools/convert/tests/` and `tools/convert/examples/` actually
+exercise into a new `next_qa4raster_convert.readers` subpackage,
+and rewrites `tools/convert/src/next_qa4raster_convert/converter.py`
+to use the local registry. It is independent of Phase 6b (the
+per-metric refs) and can be worked in parallel by a separate
+agent after Task 20 lands.
+
+##### Checkpoint: convert works on a clean machine
+
+- [ ] `tools/convert` runs end-to-end on a synthetic dataset on a
+      clean machine without `neo_qa4raster` installed.
+- [ ] `tools/convert` produces a friendly error for non-vendored
+      readers (per Task 33).
+- [ ] All existing `tools/convert/tests/` pass.
+
+#### Phase 6d: Schema smoke test update (Layer 0 close-out)
+
+The final sub-phase rewrites `crates/rust-core/tests/schema_smoke.rs`
+to drop the filesystem walk into the sibling. After Phase 6d the
+Layer 0 close-out is complete: the schema is owned by
+`specs/SCHEMA.md`, the Rust kernel mirrors it, and the smoke test
+asserts agreement against the local sources rather than a
+deprecated sibling.
+
+##### Checkpoint: Full clean-machine gauntlet
+
+- [ ] `cargo build --workspace` passes.
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- [ ] `cargo test --workspace` passes.
+- [ ] `cargo fmt --check` passes (or per-file `rustfmt --check`
+      on the sandboxed agent).
+- [ ] `uv sync --extra dev` succeeds.
+- [ ] `pytest` passes.
+- [ ] `tools/convert` end-to-end smoke test passes on a clean
+      machine.
+- [ ] No `neo_qa4raster` imports remain in `src/`, `tests/`,
+      `crates/`, `tools/convert/` (per intent doc § Success
+      criteria 2).
+- [ ] v1 ready for the next tagged release.
+
 ## Risks and Mitigations
 
 | Risk | Impact | Mitigation |
@@ -207,6 +399,11 @@ behavior is validated by ref-tests.
 | `nearest_indices` algorithm drifts during `align` implementation | High — silently breaks matching semantics | The algorithm is copied **verbatim** from `neo_qa4raster.adjustments.temporal_match._nearest_indices`. The `ref-tests` matching-equivalence test (Task 15) catches any deviation on the next CI run. |
 | Time-axis dtype disagreement: `int64` ns (per SPEC-convert OQ1 = A, revised) vs `datetime64[ns]` extension | Low — `int64` ns is byte-equivalent to `DatasetStore.time_ns: Vec<i64>` and round-trips through both `zarrs` 0.23 and `zarr-python` 3.x | Verified by `cross_format_smoke` in Task 9 (committed). |
 | `convert` produces a zarr that opens in `zarr-python` but not `zarrs` (or vice versa) | High — breaks the whole pipeline | The schema compatibility tests in `ref-tests` Task 14 cover this. Each output zarr is opened by both libraries and verified. The Task-9 `cross_format_smoke` already proves the per-dataset zarr shape round-trips. |
+| **Phase 6**: per-metric classification audit (Task 20) is wrong for some metric — says "pytesmo" when actually a per-metric ref is needed, or vice versa | Medium — silently wrong tests; wrong-classified metrics will pass against pytesmo when they shouldn't, or fail against pytesmo when they should pass | Each per-metric simpler-Python reference has its own test suite; the reference's behavior is the contract. Wrong classification surfaces as a test failure when the new golden is generated in Task 27. Reviewer's job at the Phase 6a checkpoint is to spot-check the audit's call-by-call reasoning against `specs/SCHEMA.md` and the cited ADRs. |
+| **Phase 6**: regenerated golden values drift from the historical `neo_qa4raster` values for metrics where `neo_qa4raster` was right | Low — the intent doc § Constraint says we don't inherit `neo_qa4raster` bugs, so drift is expected and documented | Per-metric diff vs. historical golden is part of the Task 27 regeneration PR. Reviewer checks that drift is consistent with the documented stance change (pytesmo-pinned or per-metric ref + ADR). Drift beyond the documented stance change is flagged and gets its own ADR (per the intent doc § Out of scope 4). |
+| **Phase 6**: `tools/convert` reader vendoring breaks some edge case in the synthetic or csv_stations reader | Medium — `tools/convert/tests/` catches it | The vendored readers are byte-equivalent ports of the sibling's readers (with `tensor_from` / `tensor.detach().cpu().numpy()` paths removed; everything is `np.asarray`). Tests are the proof — the vendored reader's behavior is the contract, not byte-equivalence with the sibling. |
+| **Phase 6**: user has a `neo_qa4raster` config that names a non-vendored reader (`ismn_header`, `gridded_nc_ortho`, `geo_raster_file`) | Medium — they hit the new error message | The friendly error message names the vendored subset and points at the workaround (install `neo_qa4raster` separately). Documented in the README + intent doc § Success criteria 5 as a known gap. The legacy-config adapter (Tasks 16–17) is unaffected because it operates on the analysis-reader side, not on `tools/convert`. |
+| **Phase 6**: the matching-equivalence tests' new local-only comparison weakens the test (no longer catches "the algorithm drifted from `neo_qa4raster`") | Low — `src/next_qa4raster/align/_nearest_indices.py` is committed and *is* the per-metric ref per ADR-0029 | The local ref is the contract now; drift is caught by comparing the kernel against the local ref directly (Tasks 28–29). ADR-0024's verbatim-port rationale no longer applies because the per-metric simpler-Python ref *is* the algorithm. |
 
 ## Parallelization Opportunities
 
@@ -227,11 +424,41 @@ correct. For a small team, the graph above shows where to fan out.
 
 ## Open Questions
 
-None at plan time. All spec-level open questions were resolved
-during draft review. Any new forks surfaced during implementation
-should be proposed as new decisions in the relevant spec, not
-silently changed in code (per AGENTS.md "Always: Update the spec
-before changing the code").
+### Phase 1–5 (resolved at v1 plan time)
+
+None. All spec-level open questions were resolved during draft
+review. Any new forks surfaced during implementation should be
+proposed as new decisions in the relevant spec, not silently
+changed in code (per AGENTS.md "Always: Update the spec before
+changing the code").
+
+### Phase 6 (open at plan time)
+
+- **Layout of `crates/ref-tests/references/`.** Should the
+  per-metric simpler-Python reference directory be a Python
+  package (`__init__.py` + one module per metric) or a flat
+  directory of standalone `.py` scripts? How does pytest
+  discover it — sys.path injection in `conftest.py`, an
+  `installed` package entry, or relative imports from the
+  ref-tests `python/` directory? Decided in Task 21.
+- **`scripts/build_references.py` lifecycle.** Is this script
+  preserved as a regeneration tool (run on demand by a human
+  to update goldens, never by CI) or replaced by a one-shot
+  script that's deleted after Task 27 lands? Decided in
+  Task 25.
+- **License headers on vendored reader code.** Whether the
+  vendored `samples.py` + `base.py` + `core/models.py` retain
+  their original Apache/MIT/etc. headers or are rewritten under
+  this repo's license. Out of scope for Phase 6 unless the user
+  surfaces a concern; flagged during Phase 6c review.
+- **Whether to delete the legacy `neo_qa4raster` config-adapter
+  test paths.** Task 16's deprecation adapter is out of scope
+  for Phase 6 (it does not import `neo_qa4raster`; it parses a
+  deprecated JSON shape), but the test fixtures reference
+  legacy field names. Confirm at the Phase 6b checkpoint that
+  the grep-grep for `neo_qa4raster` correctly excludes
+  `tests/analysis_reader/` legacy-config paths per intent doc
+  § Success criteria 2.
 
 ## Multi-agent collaboration
 
@@ -298,6 +525,40 @@ before starting. The short version:
   can run concurrently because they share no files until `ref-tests`
   needs both. Use `subagent` (background) for each, not `workflow`,
   unless the work is genuinely many-way fan-out.
+
+### Phase 6 fan-out (deprecation cleanup)
+
+Phase 6 has two independent tracks after Task 20 lands:
+
+- **Track A (Layer 1 — ref-tests update).** Tasks 21–30. Serial
+  inside the track: the per-metric refs (Tasks 22–24) must land
+  before the build-script rewrites (Tasks 25–26), which must land
+  before the golden regeneration (Task 27) and the test rewrites
+  (Tasks 28–29). Task 30 (clean-machine verification) is the gate.
+- **Track B (Layer 2 — convert reader vendoring).** Tasks 31–34.
+  Independent of Track A — touches only `tools/convert/` and a
+  new `next_qa4raster_convert.readers` subpackage. A second agent
+  can own this track in parallel with Track A from Task 20 onward.
+- **Phase 6d (Layer 0 close-out).** Task 35 is independent of
+  both tracks and can also be worked in parallel.
+
+A solo implementer works the tracks in the order Track A → Track B
+→ Phase 6d, with Task 20 (the audit) gating all three. A
+small team can split Track A and Track B across two agents
+once Task 20 lands.
+
+Skill profile for Phase 6 work:
+
+- **Track A (Tasks 21–30)** — `test-driven-development` +
+  `constraint-driven-development` + `doubt-driven-development`.
+  Per-metric refs are the contracts; the audit must be airtight.
+- **Track B (Tasks 31–34)** — `incremental-implementation` +
+  `test-driven-development` + `deprecation-and-migration`.
+  Reader ports are byte-equivalent (with the PyTorch paths
+  dropped) and tests prove it.
+- **Phase 6d (Task 35)** — `test-driven-development` +
+  `source-driven-development`. Schema parity against the local
+  Rust source, not a deprecated sibling.
 
 ## Handoff
 
