@@ -1,200 +1,497 @@
-//! Schema-equivalence smoke test.
+//! Schema-consistency smoke test.
 //!
-//! Verifies that every metric name in `rust-core`'s typed schema
-//! (`PAIRWISE_METRICS`, `TCOL_METRICS`, `STABILITY_METRICS`) matches the
-//! corresponding Python schema in `neo_qa4raster/io/schema.py`, in both
-//! directions:
+//! Verifies that the metric schema exposed by `rust-core` is
+//! internally consistent and matches the authoritative inventory in
+//! [`specs/SCHEMA.md`] (the source of truth per
+//! `docs/intent/deprecate-neo_qa4raster.md` § "Success criteria 4").
 //!
-//! - **Forward**: every Rust `metric_name()` exists as a Python key.
-//! - **Reverse**: every Python key has a matching Rust variant.
+//! Concretely:
+//!
+//! - **Internal consistency.** Every variant of `PairwiseMetric`,
+//!   `TcolMetric`, and `StabilityMetric` has a unique, non-empty
+//!   `metric_name()`; every name round-trips through `Display` +
+//!   `FromStr`; `kind()` is internally consistent (pairwise scalars
+//!   except `mse_decomposition` which is a tuple4; all tcol are vec3;
+//!   all stability are scalar); and the public `metric_kind(name)`
+//!   dispatcher returns the same answer for every variant.
+//! - **`specs/SCHEMA.md` cross-check.** Every metric name produced by
+//!   the Rust schema appears in the authoritative spec, and the
+//!   spec's "Inventory shape summary" table agrees with the Rust
+//!   inventory one-for-one (so a metric added to either side without
+//!   the other fails the build).
+//!
+//! There is intentionally **no** filesystem walk to a sibling repo
+//! and **no** skip-if-missing fallback. The test is self-contained:
+//! the only file read is `specs/SCHEMA.md`, embedded at compile time
+//! via `include_str!`, which lives inside the workspace and is
+//! therefore always available.
 //!
 //! Per `specs/SPEC-rust-core.md` § Acceptance criteria and § Testing
-//! Strategy, and per `AGENTS.md` "Authoritative external reference" and
-//! "Always: Pin to pytesmo semantics". Drift in either direction fails
-//! the build.
-//!
-//! Location of the Python source is fixed by convention:
-//!
-//!   `<workspace>/../neo_qa4raster/src/neo_qa4raster/io/schema.py`
-//!
-//! where `<workspace>` is the directory holding `Cargo.toml`. If that
-//! path doesn't exist the test is skipped with a printed warning — this
-//! matches the policy in `crates/ref-tests/` of allowing the test to
-//! pass when the reference repo is absent (the ref-tests crate owns the
-//! strict-equivalence gate; this test is the "schema didn't drift"
-//! gate).
+//! Strategy. Drift between the Rust schema and the spec — in either
+//! direction — fails the build.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 
 use rust_core::dataset::schema::{
-    metric_kind, PairwiseMetric, SchemaKind, StabilityMetric, TcolMetric,
+    metric_kind, PairwiseMetric, SchemaKind, StabilityMetric, TcolMetric, UnknownMetric,
 };
 
-/// Resolve the `neo_qa4raster` schema source by walking up from this
-/// crate's manifest dir to the workspace root, then across to the
-/// sibling repo.
-fn python_schema_path() -> Option<PathBuf> {
-    // CARGO_MANIFEST_DIR is set by Cargo at compile time to the
-    // absolute path of this crate's directory.
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    // crates/rust-core -> crates -> <workspace>
-    let workspace_root = manifest_dir.parent()?.parent()?;
-    let candidate = workspace_root
-        .parent()?
-        .join("neo_qa4raster/src/neo_qa4raster/io/schema.py");
-    if candidate.is_file() {
-        Some(candidate)
-    } else {
-        None
+/// The authoritative metric inventory spec, embedded at compile time
+/// so the test stays self-contained (no runtime filesystem walk).
+const SCHEMA_SPEC: &str = include_str!("../../../specs/SCHEMA.md");
+
+/// Every metric name produced by the Rust schema (in schema-stable
+/// order, for nicer failure messages).
+fn rust_metric_names() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = Vec::new();
+    names.extend(PairwiseMetric::all().iter().map(|m| m.metric_name()));
+    names.extend(TcolMetric::all().iter().map(|m| m.metric_name()));
+    names.extend(StabilityMetric::all().iter().map(|m| m.metric_name()));
+    names
+}
+
+/// Every (family, metric_name) tuple produced by the Rust schema.
+fn rust_inventory() -> Vec<(&'static str, &'static str)> {
+    let mut inv = Vec::new();
+    for m in PairwiseMetric::all() {
+        inv.push(("pairwise", m.metric_name()));
+    }
+    for m in TcolMetric::all() {
+        inv.push(("tcol", m.metric_name()));
+    }
+    for m in StabilityMetric::all() {
+        inv.push(("stability", m.metric_name()));
+    }
+    inv
+}
+
+#[test]
+fn pairwise_metric_names_are_unique_and_non_empty() {
+    let names: Vec<&str> = PairwiseMetric::all().iter().map(|m| m.metric_name()).collect();
+    // None of the existing names is the empty string, but we want the
+    // build to fail loudly if a future variant accidentally returns
+    // one rather than silently passing `BTreeSet` deduplication.
+    for n in &names {
+        assert!(!n.is_empty(), "PairwiseMetric::metric_name() returned an empty string");
+    }
+    let unique: BTreeSet<&str> = names.iter().copied().collect();
+    assert_eq!(
+        unique.len(),
+        names.len(),
+        "PairwiseMetric::metric_name() returned duplicate values: {names:?}",
+    );
+}
+
+#[test]
+fn tcol_metric_names_are_unique_and_non_empty() {
+    let names: Vec<&str> = TcolMetric::all().iter().map(|m| m.metric_name()).collect();
+    for n in &names {
+        assert!(!n.is_empty(), "TcolMetric::metric_name() returned an empty string");
+    }
+    let unique: BTreeSet<&str> = names.iter().copied().collect();
+    assert_eq!(
+        unique.len(),
+        names.len(),
+        "TcolMetric::metric_name() returned duplicate values: {names:?}",
+    );
+}
+
+#[test]
+fn stability_metric_names_are_unique_and_non_empty() {
+    let names: Vec<&str> = StabilityMetric::all().iter().map(|m| m.metric_name()).collect();
+    for n in &names {
+        assert!(!n.is_empty(), "StabilityMetric::metric_name() returned an empty string");
+    }
+    let unique: BTreeSet<&str> = names.iter().copied().collect();
+    assert_eq!(
+        unique.len(),
+        names.len(),
+        "StabilityMetric::metric_name() returned duplicate values: {names:?}",
+    );
+}
+
+#[test]
+fn no_metric_name_collides_across_families() {
+    // `metric_kind`'s dispatcher tries Stability first, then
+    // Pairwise, then Tcol. A name that exists in two families would
+    // resolve to the wrong `SchemaKind` for one of them. Catching
+    // this at test time keeps the dispatch order honest.
+    let pairwise: BTreeSet<&str> =
+        PairwiseMetric::all().iter().map(|m| m.metric_name()).collect();
+    let tcol: BTreeSet<&str> =
+        TcolMetric::all().iter().map(|m| m.metric_name()).collect();
+    let stability: BTreeSet<&str> =
+        StabilityMetric::all().iter().map(|m| m.metric_name()).collect();
+
+    for name in &pairwise {
+        assert!(
+            !tcol.contains(name),
+            "metric name {name:?} appears in both PairwiseMetric and TcolMetric \
+             (metric_kind() dispatch order would resolve it to the wrong family)",
+        );
+        // Stability names carry the `bulk|` prefix, so a raw
+        // pairwise/tcol name shouldn't appear in the stability set —
+        // but we still check in case the prefix convention is
+        // ever relaxed.
+        assert!(
+            !stability.contains(name),
+            "metric name {name:?} appears in both PairwiseMetric and StabilityMetric \
+             (metric_kind() dispatch order would resolve it to the wrong family)",
+        );
+    }
+    for name in &tcol {
+        assert!(
+            !stability.contains(name),
+            "metric name {name:?} appears in both TcolMetric and StabilityMetric",
+        );
     }
 }
 
-/// Extract the set of string-literal keys from a Python dict literal
-/// in `source`. Recognises top-level `{ "key": ..., "key2": ... }` —
-/// enough for the schema.py file which uses no nested dicts or
-/// expressions on the LHS.
-fn extract_dict_keys(source: &str, dict_name: &str) -> Result<BTreeSet<String>, String> {
-    // Find `DICT_NAME = {` then scan until matching `}` at column 0.
-    let header = format!("{dict_name} = {{");
-    let start = source
-        .find(&header)
-        .ok_or_else(|| format!("could not find `{dict_name}` dict header"))?;
-    let body_start = start + header.len();
-    let mut depth: i32 = 1;
-    let mut body_end = body_start;
-    for (i, ch) in source[body_start..].char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    body_end = body_start + i;
-                    break;
-                }
-            }
-            _ => {}
+#[test]
+fn pairwise_kind_distribution_is_correct() {
+    // Mirror of the schema intent: every pairwise metric except
+    // `mse_decomposition` is a scalar; `mse_decomposition` is the
+    // lone tuple4.
+    for m in PairwiseMetric::all() {
+        let name = m.metric_name();
+        let kind = m.kind();
+        if *m == PairwiseMetric::MseDecomposition {
+            assert_eq!(
+                kind,
+                SchemaKind::Tuple4,
+                "pairwise metric {name:?} expected Tuple4, got {kind}",
+            );
+        } else {
+            assert_eq!(
+                kind,
+                SchemaKind::Scalar,
+                "pairwise metric {name:?} expected Scalar, got {kind}",
+            );
         }
     }
-    if depth != 0 {
-        return Err(format!("unterminated `{dict_name}` dict"));
-    }
-    let body = &source[body_start..body_end];
+}
 
-    // Now extract `"..."` keys. Naive but correct for this file:
-    // each key is the first `"..."` on its logical line.
-    let mut keys = BTreeSet::new();
-    for line in body.lines() {
-        let trimmed = line.trim_start();
-        if !trimmed.starts_with('"') {
+#[test]
+fn tcol_kind_distribution_is_correct() {
+    for m in TcolMetric::all() {
+        assert_eq!(
+            m.kind(),
+            SchemaKind::Vec3,
+            "tcol metric {:?} expected Vec3, got {}",
+            m.metric_name(),
+            m.kind(),
+        );
+    }
+}
+
+#[test]
+fn stability_kind_distribution_is_correct() {
+    for m in StabilityMetric::all() {
+        assert_eq!(
+            m.kind(),
+            SchemaKind::Scalar,
+            "stability metric {:?} expected Scalar, got {}",
+            m.metric_name(),
+            m.kind(),
+        );
+    }
+}
+
+#[test]
+fn metric_kind_dispatcher_matches_enum_kind_for_every_variant() {
+    // Mirrors the no-longer-existing `python_schema_path()` check:
+    // for every enum variant, `metric_kind(name)` must return the
+    // same `SchemaKind` as the variant's own `kind()` method. This
+    // is the contract `metric_kind()` is documented to fulfil.
+    for m in PairwiseMetric::all() {
+        let name = m.metric_name();
+        let dispatched =
+            metric_kind(name).unwrap_or_else(|| panic!("metric_kind({name}) returned None"));
+        assert_eq!(
+            dispatched,
+            m.kind(),
+            "metric_kind({name}) returned {dispatched} but PairwiseMetric::kind() says {}",
+            m.kind(),
+        );
+    }
+    for m in TcolMetric::all() {
+        let name = m.metric_name();
+        let dispatched =
+            metric_kind(name).unwrap_or_else(|| panic!("metric_kind({name}) returned None"));
+        assert_eq!(
+            dispatched,
+            m.kind(),
+            "metric_kind({name}) returned {dispatched} but TcolMetric::kind() says {}",
+            m.kind(),
+        );
+    }
+    for m in StabilityMetric::all() {
+        let name = m.metric_name();
+        let dispatched =
+            metric_kind(name).unwrap_or_else(|| panic!("metric_kind({name}) returned None"));
+        assert_eq!(
+            dispatched,
+            m.kind(),
+            "metric_kind({name}) returned {dispatched} but StabilityMetric::kind() says {}",
+            m.kind(),
+        );
+    }
+}
+
+#[test]
+fn metric_kind_dispatcher_returns_none_for_unknown_names() {
+    // The dispatcher's contract is `None` for unknown names (not
+    // panicking). Guard with a few representative bad inputs that
+    // would previously have come from the Python schema's `KeyError`
+    // path.
+    assert_eq!(metric_kind("not_a_metric"), None);
+    assert_eq!(metric_key_for_pairwise_unknown(), None);
+    // Empty string is the canonical "missing key" failure mode.
+    assert_eq!(metric_kind(""), None);
+    // `FromStr` on the bad input should produce the same
+    // `UnknownMetric { family: "pairwise", .. }` error so callers
+    // can render a useful message.
+    let err: UnknownMetric = "not_a_metric".parse().unwrap_err();
+    assert_eq!(err.family, "pairwise");
+}
+
+/// Helper: exercises the dispatcher via the `FromStr` path that
+/// mirrors the Python dispatcher's `KeyError` on lookup miss.
+fn metric_key_for_pairwise_unknown() -> Option<SchemaKind> {
+    let parsed: Result<PairwiseMetric, _> = "definitely_not_a_real_metric".parse();
+    parsed.ok().map(|m| m.kind())
+}
+
+#[test]
+fn display_and_fromstr_round_trip_for_every_variant() {
+    for m in PairwiseMetric::all() {
+        let s = m.to_string();
+        let parsed: PairwiseMetric = s
+            .parse()
+            .unwrap_or_else(|e| panic!("PairwiseMetric round-trip failed for {s:?}: {e}"));
+        assert_eq!(*m, parsed, "PairwiseMetric round-trip drifted for {s:?}");
+    }
+    for m in TcolMetric::all() {
+        let s = m.to_string();
+        let parsed: TcolMetric = s
+            .parse()
+            .unwrap_or_else(|e| panic!("TcolMetric round-trip failed for {s:?}: {e}"));
+        assert_eq!(*m, parsed, "TcolMetric round-trip drifted for {s:?}");
+    }
+    for m in StabilityMetric::all() {
+        let s = m.to_string();
+        let parsed: StabilityMetric = s
+            .parse()
+            .unwrap_or_else(|e| panic!("StabilityMetric round-trip failed for {s:?}: {e}"));
+        assert_eq!(*m, parsed, "StabilityMetric round-trip drifted for {s:?}");
+    }
+}
+
+#[test]
+fn schema_kinds_have_canonical_as_str_values() {
+    // The shape tags (Scalar / Vec3 / Tuple4) are part of the public
+    // surface — downstream Python readers and zarr writers compare
+    // against these strings. Pin them so an accidental rename breaks
+    // the build rather than quietly desynchronising downstream.
+    assert_eq!(SchemaKind::Scalar.as_str(), "scalar");
+    assert_eq!(SchemaKind::Vec3.as_str(), "vec3");
+    assert_eq!(SchemaKind::Tuple4.as_str(), "tuple4");
+    assert_eq!(SchemaKind::Scalar.to_string(), "scalar");
+    assert_eq!(SchemaKind::Vec3.to_string(), "vec3");
+    assert_eq!(SchemaKind::Tuple4.to_string(), "tuple4");
+}
+
+/// Pull every backtick-quoted string that the spec uses as a code
+/// identifier, deduplicate, and return as a sorted `BTreeSet`. The
+/// spec uses `` `name` `` for metric names, shape tags, and families,
+/// so this is a reasonable (if liberal) "name universe" to cross-
+/// check against.
+///
+/// We intentionally do **not** try to parse Markdown tables; the
+/// spec's prose is descriptive enough that the names appear in code
+/// quotes throughout, and the table-parser would be brittle.
+fn spec_name_universe() -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut chars = SCHEMA_SPEC.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '`' {
             continue;
         }
-        let after_quote = &trimmed[1..];
-        let end = after_quote
-            .find('"')
-            .ok_or_else(|| format!("unterminated string on line: {trimmed:?}"))?;
-        keys.insert(after_quote[..end].to_string());
+        let mut buf = String::new();
+        for inner in chars.by_ref() {
+            if inner == '`' {
+                break;
+            }
+            buf.push(inner);
+        }
+        // Drop empties and overly long "code" tokens that aren't
+        // metric names; the metric inventory itself is the lower-
+        // bound cross-check.
+        if buf.is_empty() || buf.len() > 64 {
+            continue;
+        }
+        names.insert(buf);
     }
-    Ok(keys)
+    names
 }
 
 #[test]
-fn schema_matches_python_source() {
-    let Some(path) = python_schema_path() else {
-        eprintln!(
-            "skipping: neo_qa4raster schema not found at the conventional sibling path. \
-             Schema drift is gated by crates/ref-tests/ in CI.",
-        );
-        return;
-    };
-
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-
-    let pairwise = extract_dict_keys(&source, "PAIRWISE_METRICS").expect("PAIRWISE_METRICS");
-    let tcol = extract_dict_keys(&source, "TCOL_METRICS").expect("TCOL_METRICS");
-    let stability = extract_dict_keys(&source, "STABILITY_METRICS").expect("STABILITY_METRICS");
-
-    // Forward: every Rust name exists in the Python source.
-    for m in PairwiseMetric::all() {
-        let name = m.metric_name();
+fn every_rust_metric_name_appears_in_spec() {
+    // Forward direction: the Rust schema cannot have a metric that
+    // the spec doesn't list. This is the loud-failure path for
+    // "added to Rust, forgot to update spec/SCHEMA.md".
+    let names = spec_name_universe();
+    for m in rust_metric_names() {
         assert!(
-            pairwise.contains(name),
-            "PairwiseMetric::{m:?} ({name}) missing from PAIRWISE_METRICS in {}. \
-             Either the Python schema was renamed or rust-core is stale.",
-            path.display(),
-        );
-    }
-    for m in TcolMetric::all() {
-        let name = m.metric_name();
-        assert!(
-            tcol.contains(name),
-            "TcolMetric::{m:?} ({name}) missing from TCOL_METRICS in {}",
-            path.display(),
-        );
-    }
-    for m in StabilityMetric::all() {
-        let name = m.metric_name();
-        assert!(
-            stability.contains(name),
-            "StabilityMetric::{m:?} ({name}) missing from STABILITY_METRICS in {}",
-            path.display(),
-        );
-    }
-
-    // Reverse: every Python key maps to a Rust variant. Catches the
-    // "added to Python, forgot to update Rust" direction of drift.
-    let rust_pairwise: BTreeSet<&str> = PairwiseMetric::all()
-        .iter()
-        .map(|m| m.metric_name())
-        .collect();
-    let rust_tcol: BTreeSet<&str> = TcolMetric::all().iter().map(|m| m.metric_name()).collect();
-    let rust_stability: BTreeSet<&str> = StabilityMetric::all()
-        .iter()
-        .map(|m| m.metric_name())
-        .collect();
-
-    for k in &pairwise {
-        assert!(
-            rust_pairwise.contains(k.as_str()),
-            "PAIRWISE_METRICS key {k:?} has no matching PairwiseMetric variant in rust-core. \
-             Add the variant to crates/rust-core/src/dataset/schema.rs and to the .all() slice.",
-        );
-    }
-    for k in &tcol {
-        assert!(
-            rust_tcol.contains(k.as_str()),
-            "TCOL_METRICS key {k:?} has no matching TcolMetric variant in rust-core.",
-        );
-    }
-    for k in &stability {
-        assert!(
-            rust_stability.contains(k.as_str()),
-            "STABILITY_METRICS key {k:?} has no matching StabilityMetric variant in rust-core.",
+            names.contains(m),
+            "rust-core metric {m:?} does not appear in specs/SCHEMA.md. \
+             Add a row to the relevant table in the spec, then bump the inventory here.",
         );
     }
 }
 
 #[test]
-fn metric_kind_matches_python_dispatch_for_every_pairwise() {
-    // For every pairwise metric, metric_kind(name) should return
-    // Some(SchemaKind::Scalar) (or Tuple4 for mse_decomposition).
-    // This mirrors the dispatch in neo_qa4raster.io.schema.metric_kind
-    // and guards against accidentally dropping a case.
-    for m in PairwiseMetric::all() {
-        let name = m.metric_name();
-        let kind = metric_kind(name).unwrap_or_else(|| panic!("metric_kind({name}) returned None"));
-        assert_eq!(
-            kind,
-            m.kind(),
-            "metric_kind({name}) returned {kind} but enum says {}",
-            m.kind(),
+fn total_metric_count_matches_spec_inventory_table() {
+    // The spec's "Inventory shape summary" table lists every metric
+    // exactly once, split across three rows of the markdown table
+    // where the lines look like:
+    //   | `pearson_r` | pairwise | `scalar` |
+    // We count those rows (regardless of table position) and assert
+    // the totals agree with the Rust schema.
+    //
+    // 13 pairwise + 3 tcol + 3 stability = 19 metrics total per
+    // the spec's "Counts" footer.
+
+    let pairwise_rows = count_table_rows_for_family("pairwise");
+    let tcol_rows = count_table_rows_for_family("tcol");
+    let stability_rows = count_table_rows_for_family("stability");
+
+    assert_eq!(
+        pairwise_rows,
+        PairwiseMetric::all().len(),
+        "specs/SCHEMA.md inventory table lists {pairwise_rows} pairwise metrics; \
+         rust-core has {}. Update one to match the other.",
+        PairwiseMetric::all().len(),
+    );
+    assert_eq!(
+        tcol_rows,
+        TcolMetric::all().len(),
+        "specs/SCHEMA.md inventory table lists {tcol_rows} tcol metrics; \
+         rust-core has {}.",
+        TcolMetric::all().len(),
+    );
+    assert_eq!(
+        stability_rows,
+        StabilityMetric::all().len(),
+        "specs/SCHEMA.md inventory table lists {stability_rows} stability metrics; \
+         rust-core has {}.",
+        StabilityMetric::all().len(),
+    );
+
+    let total = pairwise_rows + tcol_rows + stability_rows;
+    let rust_total = rust_metric_names().len();
+    assert_eq!(
+        total, rust_total,
+        "specs/SCHEMA.md inventory total ({total}) differs from rust-core \
+         total ({rust_total})",
+    );
+}
+
+/// Count markdown table rows whose second column equals `family`.
+/// The spec's pairwise / tcol / stability tables all use a
+/// "Name | Family | Shape tag" layout, but they each appear in two
+/// places — the per-family table and the consolidated "Inventory
+/// shape summary" table — so we collapse both occurrences.
+fn count_table_rows_for_family(family: &str) -> usize {
+    SCHEMA_SPEC
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            // Skip the table-separator rows (`|---|---|---|`).
+            if trimmed.starts_with("|---") {
+                return false;
+            }
+            if !trimmed.starts_with('|') || !trimmed.ends_with('|') {
+                return false;
+            }
+            let cells: Vec<&str> = trimmed
+                .split('|')
+                // The leading/trailing empty cells come from the
+                // outer `|`s; drop them so the metric name is at
+                // index 0 and the family is at index 1.
+                .filter(|s| !s.is_empty())
+                .map(|s| s.trim())
+                .collect();
+            cells.get(1).copied() == Some(family)
+        })
+        .count()
+}
+
+#[test]
+fn inventory_table_rows_match_rust_metric_names_one_for_one() {
+    // Per-row cross-check: the consolidated "Inventory shape
+    // summary" table lists every metric by (family, name, shape
+    // tag). Each row's `name` cell must equal a Rust metric name;
+    // each Rust metric name must appear in exactly one row with the
+    // correct family.
+
+    // Collect (family, name) pairs from the consolidated table only
+    // (the per-family tables also have rows, but they happen to
+    // duplicate the summary). We identify the consolidated table by
+    // a signature line: it lives under "## Inventory shape summary".
+    let marker = "## Inventory shape summary";
+    let after_marker = SCHEMA_SPEC
+        .find(marker)
+        .unwrap_or_else(|| panic!("`{marker}` heading missing from specs/SCHEMA.md"));
+    let after = &SCHEMA_SPEC[after_marker..];
+
+    let mut spec_rows: Vec<(String, String)> = Vec::new();
+    for line in after.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("|---") || !trimmed.starts_with('|') {
+            continue;
+        }
+        if !trimmed.ends_with('|') {
+            continue;
+        }
+        let cells: Vec<String> = trimmed
+            .split('|')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.trim().trim_matches('`').to_string())
+            .collect();
+        // Expected layout: `| `name` | family | `shape` |`
+        if cells.len() == 3 {
+            spec_rows.push((cells[1].clone(), cells[0].clone()));
+        }
+    }
+
+    let rust: std::collections::BTreeSet<(&'static str, &'static str)> =
+        rust_inventory().into_iter().collect();
+    let spec_set: std::collections::BTreeSet<(String, String)> =
+        spec_rows.iter().cloned().collect();
+
+    assert_eq!(
+        spec_rows.len(),
+        rust_metric_names().len(),
+        "specs/SCHEMA.md inventory summary table has {} rows; rust-core has {}. \
+         Add or remove a row in the spec's `Inventory shape summary` section to match.",
+        spec_rows.len(),
+        rust_metric_names().len(),
+    );
+
+    for entry in &rust {
+        let (family, name) = entry;
+        assert!(
+            spec_set.contains(&(*family, *name)),
+            "rust-core metric ({family}, {name}) is missing from the \
+             `Inventory shape summary` table in specs/SCHEMA.md",
         );
     }
-    for m in TcolMetric::all() {
-        assert_eq!(metric_kind(m.metric_name()), Some(SchemaKind::Vec3));
-    }
-    for m in StabilityMetric::all() {
-        assert_eq!(metric_kind(m.metric_name()), Some(SchemaKind::Scalar));
+    for (family, name) in &spec_set {
+        assert!(
+            rust.contains(&(family.as_str(), name.as_str())),
+            "specs/SCHEMA.md inventory summary table lists ({family}, {name}) \
+             which has no matching variant in rust-core",
+        );
     }
 }
