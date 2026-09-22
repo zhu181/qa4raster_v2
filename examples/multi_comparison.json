@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "smap_spl3smpe",
+    "dataset_zarr": "F:/DATA/zarr/smap_spl3smpe.zarr",
+    "variable": "soil_moisture"
+  },
+  "comparisons": [
+    {
+      "short_name": "ismn_header",
+      "dataset_zarr": "F:/DATA/zarr/ismn_header.zarr",
+      "variable": "soil_moisture",
+      "window_hours": 12.0
+    },
+    {
+      "short_name": "ismn_kovalevskaya",
+      "dataset_zarr": "F:/DATA/zarr/ismn_kovalevskaya.zarr",
+      "variable": "soil_moisture",
+      "window_hours": 12.0
+    },
+    {
+      "short_name": "nsmc_fy3d",
+      "dataset_zarr": "F:/DATA/zarr/nsmc_fy3d.zarr",
+      "variable": "soil_moisture",
+      "window_hours": 24.0
+    },
+    {
+      "short_name": "nsmc_fy3e",
+      "dataset_zarr": "F:/DATA/zarr/nsmc_fy3e.zarr",
+      "variable": "soil_moisture",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "pairwise",
+    "pairwise": ["pearson_r", "spearman_r", "kendall_tau", "bias", "rmsd", "ubrmsd"],
+    "tcol": false,
+    "stability": false
+  },
+  "time_range": ["2019-06-01", "2022-05-31"],
+  "bbox": {"south": 30.0, "west": 100.0, "north": 50.0, "east": 130.0},
+  "output": "F:/DATA/runs/multi_comparison.zarr"
+}

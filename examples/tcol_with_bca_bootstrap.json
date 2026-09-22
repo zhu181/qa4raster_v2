@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "smap_spl3smpe",
+    "dataset_zarr": "F:/DATA/zarr/smap_spl3smpe.zarr",
+    "variable": "soil_moisture"
+  },
+  "comparisons": [
+    {
+      "short_name": "ismn_header",
+      "dataset_zarr": "F:/DATA/zarr/ismn_header.zarr",
+      "variable": "soil_moisture",
+      "window_hours": 12.0
+    }
+  ],
+  "metrics": {
+    "scope": "all",
+    "tcol": true,
+    "stability": true,
+    "bootstrap": {
+      "n_resamples": 2000,
+      "method": "bca"
+    }
+  },
+  "time_range": ["2018-01-01", "2020-12-31"],
+  "bbox": {"south": 30.0, "west": 100.0, "north": 45.0, "east": 125.0},
+  "output": "F:/DATA/runs/tcol_bca.zarr"
+}

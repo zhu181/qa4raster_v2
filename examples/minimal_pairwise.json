@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "smap",
+    "dataset_zarr": "F:/DATA/zarr/smap.zarr",
+    "variable": "soil_moisture"
+  },
+  "comparisons": [
+    {
+      "short_name": "ismn",
+      "dataset_zarr": "F:/DATA/zarr/ismn.zarr",
+      "variable": "soil_moisture",
+      "window_hours": 12.0
+    }
+  ],
+  "metrics": {
+    "scope": "pairwise",
+    "pairwise": ["pearson_r", "bias", "rmsd"],
+    "tcol": false,
+    "stability": false
+  },
+  "output": "F:/DATA/runs/minimal_pairwise.zarr"
+}

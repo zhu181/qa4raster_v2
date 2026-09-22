@@ -1,0 +1,28 @@
+{
+  "validation_run": {
+    "datasets": [
+      {
+        "short_name": "ref",
+        "reader": "smap_spl3smpe",
+        "storage_path": "F:/DATA/raw/smap_spl3smpe.h5"
+      },
+      {
+        "short_name": "cmp",
+        "reader": "ismn_header",
+        "storage_path": "F:/DATA/raw/ismn_header.csv"
+      }
+    ],
+    "interval_from": "2017-01-01",
+    "interval_to": "2021-12-31",
+    "tcol": true,
+    "bootstrap_tcol_cis": true,
+    "temporal_matching": 12.0,
+    "min_lat": 33.0,
+    "min_lon": 110.0,
+    "max_lat": 38.0,
+    "max_lon": 115.0,
+    "metrics": ["pearson_r", "bias", "rmsd"],
+    "output_root": "F:/DATA/runs",
+    "run_id": "legacy_run_001"
+  }
+}

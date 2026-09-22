@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "smap_spl3smpe",
+    "dataset_zarr": "F:/DATA/zarr/smap_spl3smpe.zarr",
+    "variable": "soil_moisture"
+  },
+  "comparisons": [
+    {
+      "short_name": "ismn_header",
+      "dataset_zarr": "F:/DATA/zarr/ismn_header.zarr",
+      "variable": "soil_moisture",
+      "window_hours": 12.0
+    },
+    {
+      "short_name": "nsmc_fy3d",
+      "dataset_zarr": "F:/DATA/zarr/nsmc_fy3d.zarr",
+      "variable": "soil_moisture",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "pairwise",
+    "pairwise": ["pearson_r", "spearman_r", "bias", "rmsd"],
+    "tcol": true,
+    "stability": false,
+    "bootstrap": {
+      "n_resamples": 1000,
+      "method": "percentile"
+    }
+  },
+  "time_range": ["2017-01-01", "2021-12-31"],
+  "bbox": {"south": 33.0, "west": 110.0, "north": 38.0, "east": 115.0},
+  "output": "F:/DATA/runs/2025_smap_vs_ismn.zarr"
+}
