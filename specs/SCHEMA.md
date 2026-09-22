@@ -102,19 +102,19 @@ value column byte-for-byte.
 
 | Name                 | Shape tag | Pixel-batch shape | Reference                                        | Notes |
 |----------------------|-----------|-------------------|--------------------------------------------------|-------|
-| `pearson_r`          | `scalar`  | `(N,)`            | TBD                                              |       |
+| `pearson_r`          | `scalar`  | `(N,)`            | pytesmo                                         |       |
 | `spearman_r`         | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: scipy-style average ranks; `neo_qa4raster`'s PyTorch path uses ordinal ranks and diverges from pytesmo on tied data. |
 | `kendall_tau`        | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: scipy-style τ-b; `neo_qa4raster` uses hand-rolled O(N²) concordance that diverges on tied ranks. |
-| `bias`               | `scalar`  | `(N,)`            | TBD                                              | Mean error (comparison − reference). |
-| `rmsd`               | `scalar`  | `(N,)`            | TBD                                              | Root-mean-square deviation. |
-| `ubrmsd`             | `scalar`  | `(N,)`            | TBD                                              | Unbiased RMSD (after bias removal). |
-| `mse_decomposition`  | `tuple4`  | `(N, 4)`          | TBD                                              | The 4-tuple is `(mse, bias², variance, correlation²)`. The only pairwise metric that is not a scalar. |
-| `nrmsd`              | `scalar`  | `(N,)`            | TBD                                              | Normalised RMSD (RMSD / range of reference). |
-| `aad`                | `scalar`  | `(N,)`            | TBD                                              | Average absolute deviation. |
+| `bias`               | `scalar`  | `(N,)`            | pytesmo                                         | Mean error (comparison − reference). |
+| `rmsd`               | `scalar`  | `(N,)`            | pytesmo                                         | Root-mean-square deviation. |
+| `ubrmsd`             | `scalar`  | `(N,)`            | pytesmo                                         | Unbiased RMSD (after bias removal). |
+| `mse_decomposition`  | `tuple4`  | `(N, 4)`          | pytesmo                                         | The 4-tuple is `(mse, bias², variance, correlation²)`. The only pairwise metric that is not a scalar. |
+| `nrmsd`              | `scalar`  | `(N,)`            | pytesmo                                         | Normalised RMSD (RMSD / range of reference). |
+| `aad`                | `scalar`  | `(N,)`            | pytesmo                                         | Average absolute deviation. |
 | `mad`                | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: R-type-7 quantile (interpolates between the two middle values for even-sized inputs); `neo_qa4raster`'s `tensor.median()` returns the lower middle value. |
-| `msd`                | `scalar`  | `(N,)`            | TBD                                              | Median signed deviation. |
-| `nash_sutcliffe`     | `scalar`  | `(N,)`            | TBD                                              | Nash–Sutcliffe model efficiency. |
-| `index_of_agreement` | `scalar`  | `(N,)`            | TBD                                              | Willmott's index of agreement. |
+| `msd`                | `scalar`  | `(N,)`            | pytesmo                                         | Median signed deviation. |
+| `nash_sutcliffe`     | `scalar`  | `(N,)`            | pytesmo                                         | Nash–Sutcliffe model efficiency. |
+| `index_of_agreement` | `scalar`  | `(N,)`            | pytesmo                                         | Willmott's index of agreement. |
 
 When bootstrap is `Some`, every pairwise metric also produces a CI
 array. See [Bootstrap CI shape (cross-cutting)](#bootstrap-ci-shape-cross-cutting)
@@ -132,9 +132,9 @@ sibling's `TCOL_METRICS` value column.
 
 | Name      | Shape tag | Pixel-batch shape | Reference | Notes |
 |-----------|-----------|-------------------|-----------|-------|
-| `snr`     | `vec3`    | `(N, 3)`          | TBD       | Signal-to-noise ratio per dataset of the triple. |
-| `err_std` | `vec3`    | `(N, 3)`          | TBD       | Error standard deviation per dataset. |
-| `beta`    | `vec3`    | `(N, 3)`          | TBD       | Sensitivity (β) per dataset. |
+| `snr`     | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 (proposed) | Signal-to-noise ratio per dataset of the triple. The per-metric ref encodes the `err_std * beta` scaling convention; see `docs/audits/per-metric-classification.md`. |
+| `err_std` | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 (proposed) | Error standard deviation per dataset, emitted as `err_std * beta` per the historical `neo_qa4raster` schema (the `err_std` column carries the *scaled* value); see `docs/audits/per-metric-classification.md`. |
+| `beta`    | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 (proposed) | Sensitivity (β) per dataset; `beta[ref_ind] == 1.0` by definition. Per-metric ref encodes the `err_std * beta` scaling convention used by the kernel; see `docs/audits/per-metric-classification.md`. |
 
 When bootstrap is `Some`, every tcol metric also produces a CI array.
 See [Bootstrap CI shape (cross-cutting)](#bootstrap-ci-shape-cross-cutting)
@@ -154,8 +154,8 @@ the full prefixed key.
 | Name             | Shape tag | Pixel-batch shape | Reference                                          | Notes |
 |------------------|-----------|-------------------|--------------------------------------------------|-------|
 | `bulk|slopeR`    | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0012         | Slope of the reference itself. The per-metric simpler-Python ref is the canonical reference target because the Rust hand-rolls the year axis (Julian-year approximation) rather than depending on `chrono` / `time`; ADR-0012 documents the formula. |
-| `bulk|slopeBIAS` | `scalar`  | `(N,)`            | TBD                                              | Slope of the bias series. |
-| `bulk|slopeurmsd`| `scalar`  | `(N,)`            | TBD                                              | Slope of the unbiased RMSD series. |
+| `bulk|slopeBIAS` | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0012         | Slope of the bias series. Same Theil-Sen kernel as `bulk|slopeR`; the per-metric ref encodes the hand-rolled Julian-year axis (ADR-0012). |
+| `bulk|slopeurmsd`| `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0012         | Slope of the unbiased RMSD series. Same Theil-Sen kernel as `bulk|slopeR`; the per-metric ref encodes the hand-rolled Julian-year axis (ADR-0012). |
 
 Stability CIs are intentionally **not** emitted in v1. See
 [Bootstrap CI shape (cross-cutting)](#bootstrap-ci-shape-cross-cutting)
