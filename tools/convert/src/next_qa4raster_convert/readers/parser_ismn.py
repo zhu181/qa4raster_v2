@@ -1,0 +1,220 @@
+"""Pure parsers for ISMN ``.stm`` files (no I/O beyond opening the file).
+
+Vendored from the deprecated sibling
+``D:/1_Sources/neo_qa4raster/src/neo_qa4raster/readers/ismn_header/parser.py``
+(sibling license: MIT). The only change from the sibling is the import
+rewrite at the top of the file (``neo_qa4raster.readers.ismn_header.schema``
+→ ``next_qa4raster_convert.readers.schema_ismn``); the parser logic itself
+is preserved verbatim because it is pure stdlib + a vendored schema
+module that has no further dependencies.
+
+The format is documented inline. We split header parsing from value parsing
+so the converter can stream large files without keeping the whole thing
+in memory.
+
+Public API:
+    * :class:`StmHeader` — static header fields for one ``.stm`` file.
+    * :class:`SensorRows` — a sensor + its parsed rows.
+    * :func:`parse_header` — parse the first line of a ``.stm`` file.
+    * :func:`iter_value_rows` — yield ``(timestamp, value, flag, orig_flag)``
+      rows from data lines.
+    * :func:`parse_stm_file` — parse one ``.stm`` file end-to-end.
+"""
+
+# Vendored from the sibling verbatim; docstring examples contain literal
+# ISMN header lines that exceed the project's 100-column line limit.
+# ruff: noqa: E501
+
+from __future__ import annotations
+
+import datetime as _dt
+import logging
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from next_qa4raster_convert.readers.schema_ismn import (
+    SensorId,
+    parse_sensor_filename,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class StmHeader:
+    """Static header fields for one station's ``.stm`` file."""
+
+    network: str
+    station: str
+    lat: float
+    lon: float
+    elevation: float
+    depth_from: float
+    depth_to: float
+    instrument: str
+
+
+@dataclass
+class SensorRows:
+    """A sensor and its parsed rows (one per timestamp).
+
+    ``rows`` is a list of ``(timestamp, value, flag, orig_flag)`` tuples.
+    ``flag`` is the ISMN flag (e.g. ``"G"`` for "good"); ``orig_flag`` is
+    the provider's original flag. Both default to ``""`` when the source
+    line omits them.
+    """
+
+    sensor: SensorId
+    rows: list[tuple[_dt.datetime, float, str, str]] = field(default_factory=list)
+
+
+# The first header line uses fixed-width tokens with ``>=1`` whitespace
+# separators. The first three fields (network, network, station) may
+# themselves contain spaces — we therefore scan from the right and split
+# off the five numeric/short trailing tokens. The instrument may span
+# several whitespace-separated tokens, so its token count must be derived
+# from the filename (one `_`-separated token) — see ``parse_header`` below.
+
+
+def parse_header(line: str, instrument_token_count: int | None = None) -> StmHeader:
+    """Parse the first line of a ``.stm`` file.
+
+    The line looks like (verbatim, may exceed 100 columns)::
+
+        AACES      AACES      Farm01          -34.77682 143.66369                 72.0 0.0000 0.0500 ThetaProbe ML2X
+
+    The numeric fields occupy 5 consecutive tokens somewhere after the
+    station name. The instrument occupies whatever follows depth_to. We
+    locate the numeric run by scanning for the first index where 5
+    consecutive tokens parse cleanly as floats — that index is the
+    position of ``lat``. The first 2 tokens are the doubled network
+    prefix; everything between them and ``lat`` is the (possibly
+    multi-token) station name.
+    """
+    parts = line.split()
+    if len(parts) < 8:
+        raise ValueError(f"Malformed .stm header: {line!r}")
+
+    # Find the index of ``lat`` by looking for a run of 5 floats.
+    lat_idx = None
+    for i in range(2, len(parts) - 4):
+        try:
+            if all(_is_float(parts[i + j]) for j in range(5)):
+                lat_idx = i
+                break
+        except ValueError:
+            continue
+    if lat_idx is None:
+        raise ValueError(f"Could not find numeric tail in: {line!r}")
+
+    lat = float(parts[lat_idx])
+    lon = float(parts[lat_idx + 1])
+    elev = float(parts[lat_idx + 2])
+    depth_from = float(parts[lat_idx + 3])
+    depth_to = float(parts[lat_idx + 4])
+    instrument = " ".join(parts[lat_idx + 5:])
+
+    network = parts[0]
+    station = " ".join(parts[2:lat_idx])
+    return StmHeader(
+        network=network,
+        station=station,
+        lat=lat,
+        lon=lon,
+        elevation=elev,
+        depth_from=depth_from,
+        depth_to=depth_to,
+        instrument=instrument,
+    )
+
+
+def _is_float(s: str) -> bool:
+    try:
+        float(s)
+    except ValueError:
+        return False
+    return True
+
+
+def iter_value_rows(
+    lines: Iterable[str],
+) -> Iterator[tuple[_dt.datetime, float, str, str]]:
+    """Yield ``(timestamp, value, flag, orig_flag)`` rows from data lines.
+
+    Tolerates any whitespace separator. Bad rows (wrong arity, unparsable
+    numbers) are logged at WARNING and skipped — the converter must keep
+    running over a corrupt .stm rather than aborting the whole station.
+    """
+    for lineno, raw in enumerate(lines, start=2):
+        line = raw.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) < 3:
+            _LOGGER.warning("Skipping malformed .stm row at line %d: %r", lineno, raw)
+            continue
+        try:
+            ts = _dt.datetime.strptime(f"{parts[0]} {parts[1]}", "%Y/%m/%d %H:%M")
+        except ValueError:
+            _LOGGER.warning("Skipping unparseable timestamp at line %d: %r", lineno, raw)
+            continue
+        try:
+            value = float(parts[2])
+        except ValueError:
+            _LOGGER.warning("Skipping unparseable value at line %d: %r", lineno, raw)
+            continue
+        flag = parts[3] if len(parts) >= 4 else ""
+        orig_flag = parts[4] if len(parts) >= 5 else ""
+        yield ts, value, flag, orig_flag
+
+
+def parse_stm_file(path: Path) -> tuple[StmHeader | None, list[SensorRows]]:
+    """Parse one ``.stm`` file.
+
+    Returns ``(header, sensors)``. ``header`` is ``None`` if the file's
+    filename does not match the ISMN convention (caller should skip the
+    file). Each :class:`SensorRows` entry holds the parsed rows for one
+    sensor. Multiple sensors may appear in one file (one row group per
+    (variable, depth, instrument)); we return one entry per sensor so the
+    converter can stream rows directly into a columnar table.
+    """
+    sensor_id = parse_sensor_filename(path)
+    if sensor_id is None:
+        return None, []
+
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+    except OSError as exc:
+        _LOGGER.warning("Could not read %s: %s", path, exc)
+        return None, []
+
+    if not lines:
+        return None, []
+
+    # Instrument token count is unknown until we parse the header. Let
+    # ``parse_header`` figure it out by scanning the numeric tail.
+    try:
+        header = parse_header(lines[0])
+    except ValueError as exc:
+        _LOGGER.warning("Could not parse header in %s: %s", path, exc)
+        return None, []
+
+    rows = list(iter_value_rows(lines[1:]))
+    # Stamp the in-header depth/instrument back into the SensorId (filename
+    # is the source of truth for the variable, but depths/instrument may
+    # have been auto-formatted slightly differently from the file).
+    sensor_id = SensorId(
+        network=sensor_id.network,
+        station=sensor_id.station,
+        variable=sensor_id.variable,
+        variable_short_name=sensor_id.variable_short_name,
+        depth_from=header.depth_from,
+        depth_to=header.depth_to,
+        instrument=header.instrument,
+        gpi=sensor_id.gpi,
+    )
+
+    sensor_rows = SensorRows(sensor=sensor_id, rows=rows)
+    return header, [sensor_rows]

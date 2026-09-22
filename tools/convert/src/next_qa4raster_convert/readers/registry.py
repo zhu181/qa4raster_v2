@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from next_qa4raster_convert.readers.base import BaseReader, ReaderError
 from next_qa4raster_convert.readers.geo_raster_file import GeoRasterFileReader
+from next_qa4raster_convert.readers.ismn_stm import IsmnStmReader
 from next_qa4raster_convert.readers.models import Dataset
 from next_qa4raster_convert.readers.samples import CsvStations, SyntheticReader
 
@@ -32,6 +33,7 @@ READER_REGISTRY: dict[str, type[BaseReader]] = {
     "synthetic": SyntheticReader,
     "csv_stations": CsvStations,
     "geo_raster_file": GeoRasterFileReader,
+    "ismn_stm": IsmnStmReader,  # ADR-0030: ISMN data_separate_files_header (STM-direct, no pyarrow)
 }
 
 
