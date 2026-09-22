@@ -25,6 +25,7 @@ class DatasetConfig:
     variable: str
     storage_path: str
     bbox: list[float]  # (south, west, north, east)
+    reader_options: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -116,6 +117,7 @@ def parse_config(blob: dict[str, Any], *, source_path: Path | None = None) -> Co
         variable=str(var_name),
         storage_path=str(_req("storage_path")),
         bbox=_parse_bbox(dataset.get("bbox")),
+        reader_options=dict(dataset.get("reader_options") or {}),
     )
 
     tr = blob.get("time_range")

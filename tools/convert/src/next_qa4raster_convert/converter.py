@@ -64,6 +64,7 @@ def build_reader(config: ConvertConfig) -> Any:
         reader=config.dataset.reader,
         storage_path=config.dataset.storage_path,
         variable=DatasetVariable(short_name=config.dataset.variable),
+        reader_options=dict(config.dataset.reader_options),
     )
     try:
         factory = get_reader(config.dataset.reader)
