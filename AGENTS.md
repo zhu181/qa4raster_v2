@@ -23,10 +23,14 @@ post-run analysis. The full intent is in
 ```
 next_qa4raster/
 ├── AGENTS.md                  ← you are here
-├── README.md                  ← user-facing overview (TBD)
+├── README.md                  ← user-facing overview (install / quick start / commands / architecture)
+├── CHANGELOG.md               ← release notes (Keep A Changelog)
 ├── docs/
-│   └── intent/
-│       └── next-qa4raster.md   ← confirmed project intent (outcome / user / why / scope)
+│   ├── STATUS.md              ← single-page snapshot of where v1 sits
+│   ├── intent/
+│   │   └── next-qa4raster.md  ← confirmed project intent (outcome / user / why / scope)
+│   └── decisions/             ← ADR index (docs/decisions/README.md)
+│       └── NNNN-<topic>.md    ← architecture decision records (see index)
 ├── specs/                     ← all design specifications
 │   ├── SPEC.md                ← capability map: 7 modules, dependencies, build order (APPROVED, v2)
 │   ├── SPEC-rust-core.md      ← build order 2/7 — Rust metric kernel + streaming (APPROVED, OQ3 revised v2)
@@ -39,10 +43,14 @@ next_qa4raster/
 └── tasks/                     ← (planned, populated after planning-and-task-breakdown)
 ```
 
-The crate workspace (`crates/rust-core/`, `crates/pyo3-bindings/`)
-does **not exist yet** — implementation begins only after the spec
-phase is complete. If you find code under `crates/`, treat it as
-fresh work and check it against the spec before merging.
+The crate workspace (`crates/rust-core/`, `crates/pyo3-bindings/`,
+`crates/ref-tests/`) **exists and is implemented**. All 19 tasks in
+`tasks/todo.md` are `[DONE]`; v1 is shippable pending the manual
+PyPI trusted-publisher configuration + first tagged release. See
+[`docs/STATUS.md`](docs/STATUS.md) for the current state and
+[`CHANGELOG.md`](CHANGELOG.md) for the release notes. Any new code
+under `crates/` should still be checked against
+`specs/SPEC-<module-id>.md` before merging.
 
 ## How to navigate the spec phase
 
@@ -217,15 +225,20 @@ stale state and conflicting edits, every agent follows:
 
 ## What you don't need to do
 
-- Don't write a README yet. The user-facing README will be written
-  after the spec phase is complete and we know what the install /
-  quick-start flow actually looks like.
-- Don't create `crates/` directories until `SPEC-rust-core.md` is
-  approved and the task breakdown exists. Premature scaffolding is
-  misleading.
-- Don't add CI configuration until `SPEC-dist.md` is approved.
+- Don't write a *new* user-facing README — one already exists at
+  `README.md`. Refresh it (install / quick-start / commands /
+  architecture) only when an actual change warrants it.
+- Don't re-author the spec phase. All 7 specs are approved; new
+  modules need a fresh `SPEC-<id>.md` + an entry in
+  `specs/SPEC.md` capability map, not a re-debate of the existing
+  ones.
 - Don't move `docs/intent/next-qa4raster.md`. Its path is the
   canonical pointer referenced from this file.
+- Don't bypass `docs/decisions/` when adding a new architectural
+  choice. Every new load-bearing decision gets an ADR under
+  `docs/decisions/NNNN-<topic>.md` (template at the bottom of
+  `docs/decisions/README.md`); the relevant spec's Changelog
+  gets a one-line back-reference.
 
 ## Toolchain layout (sandbox-aware)
 
