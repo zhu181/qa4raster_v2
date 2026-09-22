@@ -29,6 +29,13 @@ dependencies = [
     "zarr>=3.0",
     "numpy>=2.0",
     "pyyaml",
+    # h5py>=3.10 enables the vendored geo_raster_file reader's
+    # hdf5_smap format branch (per ADR-0030 / commit 96f9b72,
+    # used to ingest F:\DATA\smap\ SMAP L3 SPL3SMP_E files).
+    # New runtime dep, gated on AGENTS.md "Ask first" -- user
+    # confirmed. Does NOT pull in pyarrow; the ISMN reader goes
+    # STM-direct per ADR-0030.
+    "h5py>=3.10",
 ]
 
 [project.optional-dependencies]
