@@ -1,0 +1,54 @@
+[project]
+# Task 21 of Phase 6 deprecation cleanup. Tiny package metadata so the
+# per-metric simpler-Python references under
+# ``crates/ref-tests/references/`` are importable as
+# ``next_qa4raster_refs.<metric>.compute`` from anywhere — ref-tests,
+# ``scripts/build_references.py`` (Task 25), ``crates/rust-core/tests/
+# generate_expected.py`` (Task 26), and the clean-machine gauntlet
+# (Task 30).
+#
+# Per ADR-0029, the per-metric refs are the contract for documented
+# divergences from pytesmo (Spearman / Kendall / MAD per ADR-0014,
+# Theil-Sen stability per ADR-0012, tcol scaling per ADR-0030). They
+# live here so the Rust kernel + ref-tests can pin against one
+# committed reference implementation per metric instead of against
+# the deprecated ``D:/1_Sources/neo_qa4raster/`` sibling.
+#
+# See:
+# - ``docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md``
+#   § "Decision" (naming and home for per-metric refs).
+# - ``docs/audits/per-metric-classification.md`` (which 5 metrics need
+#   per-metric refs and which 14 are pytesmo targets).
+# - ``tasks/plan.md`` § Phase 6b (Tasks 21–30).
+#
+# This ``pyproject.toml`` is intentionally minimal — no runtime
+# dependencies beyond ``numpy`` (which the workspace root
+# ``pyproject.toml`` already pins). Per AGENTS.md "Ask first", adding
+# a new dependency is a deliberate act; this package does not introduce
+# any. SciPy is **not** a dependency even though some per-metric refs
+# encode scipy-style semantics (Spearman/Kendall average ranks per
+# ADR-0014); the per-metric ref re-implements the algorithm in plain
+# NumPy so the ref itself is the contract, not a transitive dep.
+name = "next_qa4raster_refs"
+version = "0.1.0-dev"
+description = "Per-metric simpler-Python references for next_qa4raster's Rust metric kernel."
+requires-python = ">=3.11"
+license = { text = "MIT" }
+readme = "README.md"
+dependencies = [
+    "numpy>=2.0",
+]
+
+[build-system]
+# Pure-Python package, no compiled extension. hatchling is the lightest
+# backend that handles the trivial ``src/``-less layout under
+# ``crates/ref-tests/references/`` without surprises.
+requires = ["hatchling"]
+build-backend = "hatchling"
+
+[tool.hatch.build.targets.wheel]
+# Ship every module in this directory. The five stub modules
+# (``spearman_r.py``, ``kendall_tau.py``, ``mad.py``,
+# ``theil_sen_per_decade.py``, ``tcol.py``) plus ``__init__.py`` are the
+# whole surface today; Tasks 22–24 fill in the stubs.
+packages = ["."]
