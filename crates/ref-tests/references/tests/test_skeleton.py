@@ -112,11 +112,27 @@ def test_theil_sen_ref_returns_finite_float_on_linear_input():
     assert got == pytest.approx(1.0, abs=1.0e-12)
 
 
-def test_tcol_ref_raises_not_implemented():
-    """Tcol stub raises ``NotImplementedError`` until Task 24 fills
-    in the ``(snr, err_std * beta, beta)`` convention per ADR-0030."""
-    ref = np.array([0.1, 0.2, 0.3])
-    cmp1 = np.array([0.11, 0.21, 0.31])
-    cmp2 = np.array([0.09, 0.19, 0.29])
-    with pytest.raises(NotImplementedError):
-        tcol.compute(ref, cmp1, cmp2)
+def test_tcol_ref_returns_three_tuple_with_beta_one_at_ref_ind():
+    """Tcol ref is now implemented (Task 24). On a non-degenerate
+    three-way input the per-metric ref returns ``(snr, err_std_scaled, beta)``
+    for the reference dataset (``ref_ind = 0``), and the load-bearing
+    invariant ``beta == 1.0`` holds — the per-metric ref encodes the
+    ``err_std * beta`` scaling convention per
+    [`ADR-0030`](../../docs/decisions/0030-tcol-err-std-beta-scaling.md)
+    (the historical ``neo_qa4raster`` schema + ``specs/SCHEMA.md``).
+
+    The minimum behaviour pin is a 3-tuple of ``float`` with
+    ``beta[ref_ind] == 1.0`` exactly (within ``1e-12``). The full
+    algorithm-correctness tests — including the
+    ``err_std_scaled = err_std * beta`` ADR-0030 cross-check — live in
+    ``test_tcol.py``.
+    """
+    ref = np.array([0.1, 0.2, 0.3, 0.4, 0.5])
+    cmp1 = np.array([0.11, 0.21, 0.31, 0.41, 0.51])
+    cmp2 = np.array([0.09, 0.19, 0.29, 0.39, 0.49])
+    snr, err_std_scaled, beta = tcol.compute(ref, cmp1, cmp2)
+    assert isinstance(snr, float)
+    assert isinstance(err_std_scaled, float)
+    assert isinstance(beta, float)
+    # ``beta[ref_ind] == 1.0`` is the load-bearing ADR-0030 invariant.
+    assert beta == pytest.approx(1.0, abs=1.0e-12)

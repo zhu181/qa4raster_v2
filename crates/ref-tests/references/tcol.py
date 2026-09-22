@@ -2,29 +2,73 @@
 
 Implements the algorithm described in
 [`ADR-0030`](../../docs/decisions/0030-tcol-err-std-beta-scaling.md)
-(the tcol ``err_std * beta`` scaling convention; ADR is in flight per
-``docs/audits/per-metric-classification.md`` § "Flagged for new ADR"):
+(the tcol ``err_std * beta`` scaling convention):
 
-- SNR formula itself is pytesmo-faithful:
-  ``10 * (1 / |reference - cmp|).log10()`` averaged over the relevant
-  pairs (matches ``pytesmo.metrics.tcol``).
-- ``beta[ref_ind] == 1.0`` by definition, matching pytesmo's
-  "reference series has beta = 1 by definition" contract.
+- **SNR formula** is pytesmo-faithful (matches
+  ``pytesmo.metrics.tcol.tcol`` as ported into
+  ``crates/rust-core/src/metrics/tcol.rs``): for each dataset ``i``,
+  ``snr[i] = 10 * log10(1 / |ratio - 1|)`` where
+  ``ratio = (cov[i][i] * cov[j][k]) / (cov[i][j] * cov[i][k])``
+  for the two other indices ``j, k``, with ``cov`` the 3×3 sample
+  covariance matrix (``ddof = 1``). When ``|ratio - 1|`` is below
+  machine epsilon the input is degenerate and SNR is ``+inf``
+  (pytesmo's contract for the 0/0 case).
+
+- **err_var / err_std** uses the same covariance matrix:
+  ``err_var[i] = cov[i][i] - (cov[i][j] * cov[i][k]) / cov[j][k]``,
+  clamped to ``>= 0`` to absorb floating-point round-off, then
+  ``err_std[i] = sqrt(err_var[i])``.
+
+- **beta** for ``ref_ind = 0`` (the reference series): ``beta[0] = 1.0``
+  by definition (the regression of reference against itself = identity);
+  for ``i in {1, 2}`` (the two comparison series),
+  ``beta[i] = cov[ref][partner] / cov[i][partner]`` where ``partner``
+  is the other non-reference index. ``beta[ref_ind]`` is therefore
+  always exactly ``1.0`` — the load-bearing invariant for ADR-0030.
+
 - **Scaled error std** is emitted to the ``err_std`` column:
   ``err_std_scaled = err_std * beta`` per
   ``crates/rust-core/src/metrics/tcol.rs::TcolResult.err_std_scaled``
   and the historical ``neo_qa4raster`` schema (preserved here for
   downstream compatibility).
 
-Task 21 creates this stub; Task 24 fills in the body once ADR-0030
-is filed.
+All-NaN result on degenerate inputs (``n < 2``, mismatched lengths,
+empty arrays), matching the Rust kernel's ``TcolResult::nan()`` guard.
+
+The per-metric ref is the **scalar (ref-only) projection** of the
+Rust kernel's ``TcolResult``: callers pass the per-pixel time series
+``(reference, cmp1, cmp2)`` and get back the reference triple
+``(snr[0], err_std_scaled[0], beta[0])``. The kernel iterates this over
+every pixel; the per-metric ref makes the single-pixel case explicit
+so unit tests can pin each branch of the algorithm without a
+streaming fixture.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Tuple
 
 import numpy as np
+
+
+# Position of the reference series in the input tuple. The per-metric
+# ref signature pins ``(reference, cmp1, cmp2)`` and ``reference`` is
+# always index 0 in the Rust kernel's ``tcol(x, y, z, ref_ind=0)`` call,
+# matching pytesmo's default ``ref_ind = 0``.
+_REF_IND = 0
+
+
+def _cov_ddof1(a: np.ndarray, b: np.ndarray) -> float:
+    """Sample covariance with ``ddof=1`` (matches ``numpy.cov(..., ddof=1)``).
+
+    Returns a Python ``float`` so the downstream ``abs(...)`` and
+    arithmetic don't carry dtype subtleties. ``n == 1`` would divide
+    by zero — the caller's ``n < 2`` guard short-circuits before we
+    reach here.
+    """
+    n = a.size
+    return float(np.sum((a - a.mean()) * (b - b.mean())) / (n - 1))
 
 
 def compute(
@@ -45,9 +89,101 @@ def compute(
     -------
     tuple of (float, float, float)
         ``(snr, err_std_scaled, beta)`` — the 3-tuple the Rust kernel
-        emits per (pixel, dataset) slot. ``err_std_scaled`` is
-        ``err_std * beta`` (the scaled convention matching the
-        historical ``neo_qa4raster`` schema and ``specs/SCHEMA.md``);
-        ``beta[ref_ind]`` is ``1.0``.
+        emits for the reference dataset per
+        ``TcolResult.{snr, err_std_scaled, beta}[0]``.
+        ``err_std_scaled`` is ``err_std * beta`` (the scaled convention
+        matching the historical ``neo_qa4raster`` schema and
+        ``specs/SCHEMA.md``); ``beta[ref_ind]`` is ``1.0`` exactly.
+
+        Returns ``(nan, nan, nan)`` on degenerate inputs (``n < 2``,
+        mismatched lengths, empty arrays), matching the Rust kernel's
+        ``TcolResult::nan()`` guard.
     """
-    raise NotImplementedError("Task 24 will implement this")
+    reference = np.asarray(reference, dtype=np.float64).ravel()
+    cmp1 = np.asarray(cmp1, dtype=np.float64).ravel()
+    cmp2 = np.asarray(cmp2, dtype=np.float64).ravel()
+    n = reference.size
+    if n < 2 or cmp1.size != n or cmp2.size != n:
+        return (float("nan"), float("nan"), float("nan"))
+
+    cols = (reference, cmp1, cmp2)
+
+    # 3x3 covariance matrix with ddof=1 (matches
+    # ``crates/rust-core/src/metrics/tcol.rs::cov3`` and pytesmo).
+    cov = [[_cov_ddof1(cols[i], cols[j]) for j in range(3)] for i in range(3)]
+
+    # SNR: per-dataset signal-to-noise ratio. ``ratio`` is the
+    # Gruber-formula covariance ratio (1.0 when the three datasets
+    # share perfect signal); the ``+inf`` branch handles the literal
+    # 0/0 case (degenerate / identical / constant datasets) the same
+    # way the Rust kernel's ``absdiff > 1.0e-300`` guard does — in
+    # Rust, ``0.0_f64 / 0.0_f64`` evaluates to NaN, the absdiff chain
+    # yields NaN, and the ``NaN > 1.0e-300`` comparison is ``false``,
+    # so the else branch fires ``f64::INFINITY``. Python raises
+    # ``ZeroDivisionError`` on literal ``0.0 / 0.0`` so we replicate
+    # the Rust behaviour explicitly: detect the degenerate branch
+    # (denominator zero, ratio zero, or NaN) and emit ``+inf``.
+    snr_out = [0.0, 0.0, 0.0]
+    for i in range(3):
+        other = [j for j in range(3) if j != i]
+        denom = cov[i][other[0]] * cov[i][other[1]]
+        numer = cov[i][i] * cov[other[0]][other[1]]
+        if denom == 0.0 or numer == 0.0:
+            # Degenerate: matches Rust's ``0/0 → NaN → +inf`` path.
+            snr_out[i] = float("inf")
+            continue
+        ratio = numer / denom
+        absdiff = abs(abs(ratio) - 1.0)
+        snr_out[i] = (
+            float("inf") if absdiff <= 1.0e-300 else 10.0 * math.log10(1.0 / absdiff)
+        )
+
+    # err_var / err_std: variance of the regression residual when
+    # regressing dataset i against the geometric mean of the other
+    # two. Clamped at 0 to absorb floating-point round-off (a negative
+    # ``err_var`` from round-off would make ``sqrt`` return NaN).
+    err_var = [0.0, 0.0, 0.0]
+    for i in range(3):
+        other = [j for j in range(3) if j != i]
+        denom = cov[other[0]][other[1]]
+        if denom == 0.0:
+            # Degenerate: ``0/0`` would be NaN; clamp to 0 (the
+            # residual variance is undefined but the residual std
+            # converges to 0 for a constant series anyway).
+            err_var[i] = 0.0
+        else:
+            err_var[i] = cov[i][i] - (cov[i][other[0]] * cov[i][other[1]]) / denom
+    err_std = [max(0.0, v) ** 0.5 for v in err_var]
+
+    # beta: 1.0 for the reference series by construction; for the
+    # comparison series, the OLS slope of (reference, partner)
+    # covariance against (this, partner) covariance, where ``partner``
+    # is the OTHER non-reference index. A near-zero denominator
+    # returns NaN (matches the Rust kernel's ``denom.abs() < 1.0e-300``
+    # guard).
+    other_a = (_REF_IND + 1) % 3
+    other_b = (_REF_IND + 2) % 3
+    beta_out = [0.0, 0.0, 0.0]
+    for i in range(3):
+        if i == _REF_IND:
+            beta_out[i] = 1.0
+        else:
+            partner = other_a if i == other_b else other_b
+            denom = cov[i][partner]
+            beta_out[i] = (
+                float("nan") if abs(denom) < 1.0e-300 else cov[_REF_IND][partner] / denom
+            )
+
+    # Scaled error std per ADR-0030: emit ``err_std * beta`` to the
+    # ``err_std`` column. NaN beta * finite err_std → NaN; that is
+    # the documented behaviour for the degenerate 0/0 branch.
+    err_scaled = [
+        (err_std[i] * beta_out[i]) if beta_out[i] == beta_out[i] else float("nan")
+        for i in range(3)
+    ]
+
+    return (
+        float(snr_out[_REF_IND]),
+        float(err_scaled[_REF_IND]),
+        float(beta_out[_REF_IND]),
+    )
