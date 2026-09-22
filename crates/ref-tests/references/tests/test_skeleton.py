@@ -61,18 +61,32 @@ def test_tcol_signature():
     assert callable(tcol.compute)
 
 
-# --- NotImplementedError pins -----------------------------------------
+# --- Behaviour pins (Task 22 — pairwise refs are now implemented) ----
 
 
-def test_pairwise_refs_raise_not_implemented():
-    """Pairwise stubs raise ``NotImplementedError`` until Task 22
-    fills in scipy-style average ranks (Spearman, Kendall) and
-    R-type-7 quantile (MAD)."""
-    x = np.array([1.0, 2.0, 3.0])
-    y = np.array([1.0, 2.0, 3.0])
-    for module in [spearman_r, kendall_tau, mad]:
-        with pytest.raises(NotImplementedError):
-            module.compute(x, y)
+def test_pairwise_refs_return_finite_float_on_identity_input():
+    """Pairwise refs are now implemented (Task 22). On a perfect-
+    identity input (``x == y``) the three pairwise refs must return a
+    finite ``float`` matching the documented scipy-style / R-type-7
+    semantics:
+
+    - ``spearman_r`` — 1.0 (Pearson on the averaged ranks).
+    - ``kendall_tau`` — 1.0 (all pairs concordant).
+    - ``mad`` — 0.0 (all per-element absolute differences are zero).
+
+    These are the minimum behaviour pins for a working Task 22
+    implementation; the algorithm-correctness tests in
+    ``test_tie_handling.py`` cover the documented divergence from
+    ``neo_qa4raster``'s PyTorch path (ADR-0014).
+    """
+    x = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+    y = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+    assert isinstance(spearman_r.compute(x, y), float)
+    assert spearman_r.compute(x, y) == pytest.approx(1.0, abs=1.0e-12)
+    assert isinstance(kendall_tau.compute(x, y), float)
+    assert kendall_tau.compute(x, y) == pytest.approx(1.0, abs=1.0e-12)
+    assert isinstance(mad.compute(x, y), float)
+    assert mad.compute(x, y) == pytest.approx(0.0, abs=1.0e-12)
 
 
 def test_theil_sen_ref_raises_not_implemented():

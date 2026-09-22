@@ -33,6 +33,18 @@ def compute(x: np.ndarray, y: np.ndarray) -> float:
     -------
     float
         The median of ``|x - y|`` using the R-type-7 quantile
-        (``method='linear'``, the NumPy default).
+        (``method='linear'``, the NumPy default). Returns ``NaN``
+        for empty input.
     """
-    raise NotImplementedError("Task 22 will implement this")
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if x.size != y.size:
+        return float("nan")
+    abs_diff = np.abs(x - y)
+    if abs_diff.size == 0:
+        return float("nan")
+    # ``np.quantile`` defaults to ``method='linear'`` (R type 7) — the
+    # interpolated median. This is the documented ADR-0014
+    # divergence from ``neo_qa4raster``'s ``tensor.median()``, which
+    # returns the lower-middle element of an even-sized array.
+    return float(np.quantile(abs_diff, 0.5))
