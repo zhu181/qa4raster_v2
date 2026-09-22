@@ -89,17 +89,27 @@ def test_pairwise_refs_return_finite_float_on_identity_input():
     assert mad.compute(x, y) == pytest.approx(0.0, abs=1.0e-12)
 
 
-def test_theil_sen_ref_raises_not_implemented():
-    """Theil-Sen stub raises ``NotImplementedError`` until Task 23
-    fills in the hand-rolled Julian-year axis + median-of-pairwise-
-    slopes + per-decade scaling (per ADR-0012)."""
+def test_theil_sen_ref_returns_finite_float_on_linear_input():
+    """Theil-Sen ref is now implemented (Task 23). On a perfect-linear
+    input at one-year spacing the per-decade slope is exactly the
+    per-year slope × 10.
+
+    Per ADR-0012 the per-metric ref reproduces the Rust kernel's
+    hand-rolled Julian-year axis (no ``chrono`` / ``time`` dep) and
+    the median-of-pairwise-slopes + ×10 per-decade scaling. The
+    minimum behaviour pin is a finite ``float`` matching
+    ``scipy.stats.theilslopes`` semantics (which the Rust kernel
+    targets per ``stats::theil_sen_per_decade``'s docstring). The
+    algorithm-correctness tests live in ``test_theil_sen.py``.
+    """
     values = np.array([0.1, 0.2, 0.3])
-    times_ns = np.array(
-        [0, 86_400 * 1_000_000_000, 86_400 * 2_000_000_000],
-        dtype=np.int64,
-    )
-    with pytest.raises(NotImplementedError):
-        theil_sen_per_decade.compute(values, times_ns)
+    # One Julian year = 31_557_600 s of ns = 31_557_600_000_000_000 ns.
+    one_year_ns = 31_557_600 * 1_000_000_000
+    times_ns = np.array([0, one_year_ns, 2 * one_year_ns], dtype=np.int64)
+    got = theil_sen_per_decade.compute(values, times_ns)
+    assert isinstance(got, float)
+    # slope per year = 0.1; per-decade = 1.0.
+    assert got == pytest.approx(1.0, abs=1.0e-12)
 
 
 def test_tcol_ref_raises_not_implemented():
