@@ -1,17 +1,49 @@
 #!/usr/bin/env python
 """Generate expected metric values for cross-language verification.
 
-Run via neo_qa4raster's venv:
+Per ``docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md``
+(``ADR-0029``) and ``docs/audits/per-metric-classification.md``,
+the canonical reference targets are:
+
+- **pytesmo** (``pytesmo.metrics.pairwise``) for the 14 metrics
+  where pytesmo's documented output matches the Rust kernel's
+  contract.
+- **Per-metric simpler-Python references** under
+  ``crates/ref-tests/references/`` (importable as
+  ``next_qa4raster_refs``) for the 5 documented divergences:
+  ``spearman_r`` / ``kendall_tau`` / ``mad`` (ADR-0014),
+  ``theil_sen_per_decade`` (ADR-0012), ``tcol`` covering
+  ``snr`` / ``err_std`` / ``beta`` (ADR-0030).
+
+Run via the workspace ``.venv`` (or any venv with ``pytesmo`` and
+``next_qa4raster_refs`` installed)::
 
     .venv/Scripts/python.exe crates/rust-core/tests/generate_expected.py
 
-Writes `crates/rust-core/tests/expected/standard_pairwise.json` and
-sibling files. The Rust test in `crates/rust-core/tests/ref_smoke.rs`
-loads each JSON and asserts the Rust output matches within the
-1e-6 / 1e-9 tolerance from SPEC-rust-core.md.
+Writes ``crates/rust-core/tests/expected/standard_*.json`` and
+``crates/rust-core/tests/expected/tiny_pairwise_ref_vs_cmp.json``.
+The Rust test in ``crates/rust-core/tests/ref_smoke.rs`` loads
+each JSON and asserts the Rust output matches within the 1e-6
+/ 1e-9 tolerance from SPEC-rust-core.md.
 
 This is a one-shot, hand-recorded ground-truth generator. Re-run
 only when the metric kernels or the fixture builder change.
+
+# TODO(workspace-deps): ensure ``pytesmo`` is added to
+# ``pyproject.toml`` (workspace root) and / or
+# ``crates/ref-tests/references/pyproject.toml`` as a runtime
+# dependency so this script can run in a fresh venv. The
+# doc-refresh task owns this; per the brief for Tasks 25/26 the
+# pyproject.toml edit is out of scope here.
+
+# TODO(regen-output-shape): the tcol output block used to write
+# a 3-element list of length N per (pair, metric) — one entry per
+# dataset of the triple. The per-metric ref ``tcol_compute``
+# (ADR-0030) returns the scalar ``ref_ind = 0`` projection, so
+# the JSON structure collapses from ``[[v0, v1, ...], [v0, v1, ...],
+# [v0, v1, ...]]`` (3 lists of length N) to ``[v0, v1, ...]`` (one
+# list of length N). Task 27 (regen) will produce the new-shape
+# JSON; ``ref_smoke.rs`` is expected to read the new shape too.
 """
 
 from __future__ import annotations
@@ -21,8 +53,20 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import torch
+
+# Per-metric simpler-Python references (ADR-0029). Pytesmo is
+# the default reference target for the 14 pytesmo-faithful
+# metrics; the 5 divergence metrics come from
+# ``next_qa4raster_refs``.
+import pytesmo.metrics.pairwise as _pt_pairwise
 import zarr
+from next_qa4raster_refs import (
+    kendall_tau_compute,
+    mad_compute,
+    spearman_r_compute,
+    tcol_compute,
+    theil_sen_per_decade_compute,
+)
 
 # Locate fixtures and output dir relative to this script.
 HERE = Path(__file__).resolve().parent
@@ -42,79 +86,81 @@ def load_time_ns(dataset: str) -> np.ndarray:
     return np.asarray(group["time"])
 
 
-def to_tensor(arr: np.ndarray) -> torch.Tensor:
-    return torch.from_numpy(arr.astype(np.float64))
+def _col_as_pair(ref: np.ndarray, cmp_: np.ndarray, p: int) -> tuple[np.ndarray, np.ndarray]:
+    """Slice pixel ``p`` from ``(T, N)`` arrays as float64 1-D
+    columns. Replaces the old ``torch.as_tensor(...)`` round-trip
+    so the committed JSON output is plain JSON serialisable
+    (no numpy / torch scalars)."""
+    return (
+        np.asarray(ref[:, p], dtype=np.float64),
+        np.asarray(cmp_[:, p], dtype=np.float64),
+    )
 
 
-def pearson(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.pearson_r(x, y)
+def pearson(x: np.ndarray, y: np.ndarray) -> float:
+    return float(_pt_pairwise.pearson_r(x, y))
 
 
-def spearman(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.spearman_r(x, y)
+def spearman(x: np.ndarray, y: np.ndarray) -> float:
+    return float(spearman_r_compute(x, y))
 
 
-def kendall(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.kendall_tau(x, y)
+def kendall(x: np.ndarray, y: np.ndarray) -> float:
+    return float(kendall_tau_compute(x, y))
 
 
-def bias(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.bias(x, y)
+def bias(x: np.ndarray, y: np.ndarray) -> float:
+    return float(_pt_pairwise.bias(x, y))
 
 
-def rmsd(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.rmsd(x, y)
+def rmsd(x: np.ndarray, y: np.ndarray) -> float:
+    return float(_pt_pairwise.rmsd(x, y))
 
 
-def ubrmsd(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.ubrmsd(x, y)
+def ubrmsd(x: np.ndarray, y: np.ndarray) -> float:
+    return float(_pt_pairwise.ubrmsd(x, y))
 
 
-def mse_decomposition(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    mse, _bias, _var, _corr = p.mse_decomposition(x, y)
+def mse_decomposition(x: np.ndarray, y: np.ndarray) -> float:
+    mse, _bias, _var, _corr = _pt_pairwise.mse_decomposition(x, y)
     return float(mse)
 
 
-def nrmsd(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.nrmsd(x, y)
+def nrmsd(x: np.ndarray, y: np.ndarray) -> float:
+    return float(_pt_pairwise.nrmsd(x, y))
 
 
-def aad(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.aad(x, y)
+def aad(x: np.ndarray, y: np.ndarray) -> float:
+    return float(_pt_pairwise.aad(x, y))
 
 
-def mad(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.mad(x, y)
+def mad(x: np.ndarray, y: np.ndarray) -> float:
+    return float(mad_compute(x, y))
 
 
-def msd(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.msd(x, y)
+def msd(x: np.ndarray, y: np.ndarray) -> float:
+    return float(_pt_pairwise.msd(x, y))
 
 
-def nash(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.nash_sutcliffe(x, y)
+def nash(x: np.ndarray, y: np.ndarray) -> float:
+    return float(_pt_pairwise.nash_sutcliffe(x, y))
 
 
-def ioa(x: torch.Tensor, y: torch.Tensor) -> float:
-    from neo_qa4raster.indicators import pairwise as p
-    return p.index_of_agreement(x, y)
+def ioa(x: np.ndarray, y: np.ndarray) -> float:
+    return float(_pt_pairwise.index_of_agreement(x, y))
 
 
-def tcol(x: torch.Tensor, y: torch.Tensor, z: torch.Tensor, ref_ind: int = 0):
-    from neo_qa4raster.indicators import tcol as t
-    return t.tcol(x, y, z, ref_ind)
+def tcol(x: np.ndarray, y: np.ndarray, z: np.ndarray):
+    """Per-metric ref ``tcol_compute`` returns the scalar
+    ``ref_ind = 0`` projection ``(snr[0], err_std_scaled[0],
+    beta[0])`` per ADR-0030. The old ``neo_qa4raster`` tcol
+    returned three length-3 tensors; the per-metric ref returns
+    three scalars. Callers that need the full 3-vector must
+    use ``pytesmo.metrics.tcol.tcol`` directly — see
+    ``docs/audits/per-metric-classification.md`` for why we
+    use the per-metric ref instead (the ADR-0030 scaling
+    convention)."""
+    return tcol_compute(x, y, z)
 
 
 # Pairwise metric registry — name → callable.
@@ -144,8 +190,7 @@ def compute_pairwise_expected(ref: np.ndarray, cmps: list[np.ndarray]) -> dict:
         for name, fn in PAIRWISE.items():
             per_pixel = []
             for p in range(N):
-                x = to_tensor(ref[:, p])
-                y = to_tensor(cmp[:, p])
+                x, y = _col_as_pair(ref, cmp, p)
                 v = fn(x, y)
                 per_pixel.append(v)
             cmp_out["metrics"][name] = per_pixel
@@ -154,7 +199,14 @@ def compute_pairwise_expected(ref: np.ndarray, cmps: list[np.ndarray]) -> dict:
 
 
 def compute_tcol_expected(ref: np.ndarray, cmps: list[np.ndarray], ref_ind: int = 0) -> dict:
-    """Compute triple-collocation expected values per (pair, dataset, pixel)."""
+    """Compute triple-collocation expected values per (pair, dataset, pixel).
+
+    The per-metric ref ``tcol_compute`` returns the scalar
+    ``ref_ind = 0`` projection per ADR-0030, so each (pair, pixel)
+    slot stores one scalar per metric (not a 3-element list of
+    per-dataset values, as the historical ``neo_qa4raster``-driven
+    JSON had).
+    """
     if len(cmps) < 2:
         return {"n_pixels": int(ref.shape[1]), "pairs": []}
     T, N = ref.shape
@@ -162,37 +214,27 @@ def compute_tcol_expected(ref: np.ndarray, cmps: list[np.ndarray], ref_ind: int 
     for pair_idx in range(len(cmps) - 1):
         a = cmps[pair_idx]
         b = cmps[pair_idx + 1]
-        snr_per_pixel = [[], [], []]
-        err_per_pixel = [[], [], []]
-        beta_per_pixel = [[], [], []]
+        snr_per_pixel = []
+        err_per_pixel = []
+        beta_per_pixel = []
         for p in range(N):
-            x = to_tensor(ref[:, p])
-            ya = to_tensor(a[:, p])
-            yb = to_tensor(b[:, p])
-            # neo_qa4raster.tcol returns (snr, err_std * beta, beta),
-            # each a length-3 tensor indexed by dataset of the triple.
-            snr_t, err_t, beta_t = tcol(x, ya, yb, ref_ind)
-            for k in range(3):
-                snr_per_pixel[k].append(float(snr_t[k]))
-                err_per_pixel[k].append(float(err_t[k]))
-                beta_per_pixel[k].append(float(beta_t[k]))
-        pairs.append({
-            "pair_index": pair_idx,
-            "snr": snr_per_pixel,
-            "err_std": err_per_pixel,
-            "beta": beta_per_pixel,
-        })
+            x, ya = _col_as_pair(ref, a, p)
+            _, yb = _col_as_pair(ref, b, p)
+            # Per-metric ref returns the reference triple:
+            # (snr[0], err_std_scaled[0], beta[0]).
+            snr_v, err_v, beta_v = tcol_compute(x, ya, yb)
+            snr_per_pixel.append(float(snr_v))
+            err_per_pixel.append(float(err_v))
+            beta_per_pixel.append(float(beta_v))
+        pairs.append(
+            {
+                "pair_index": pair_idx,
+                "snr": snr_per_pixel,
+                "err_std": err_per_pixel,
+                "beta": beta_per_pixel,
+            }
+        )
     return {"n_pixels": int(N), "pairs": pairs}
-
-
-def decode_years_from_ns(ns: np.ndarray) -> list[float]:
-    """Decode nanosecond timestamps into fractional calendar years.
-
-    Mirrors `DatasetStore::decode_years` in rust-core: `1970 +
-    epoch_seconds / 31_557_600`.
-    """
-    secs = ns.astype(np.float64) / 1.0e9
-    return (1970.0 + secs / 31_557_600.0).tolist()
 
 
 def compute_stability_expected(
@@ -206,31 +248,30 @@ def compute_stability_expected(
     the first comparison whose (ref, cmp) series produces finite
     Theil-Sen slopes for all three series, and emit that triple.
 
-    Years are decoded from the fixture's `time` array via the same
-    formula as `DatasetStore::decode_years`.
+    The per-metric ref ``theil_sen_per_decade_compute`` takes the
+    nanosecond time axis directly (ADR-0012), so this script
+    passes ``time_ns`` straight through without the historical
+    ``decode_years_from_ns`` step.
     """
-    from neo_qa4raster.indicators import stability as s
     import math
 
-    def theil(values: list[float], ys: list[float]) -> float:
-        return s.theil_sen_per_decade(values, ys)
+    def theil(values: np.ndarray, ns: np.ndarray) -> float:
+        return float(theil_sen_per_decade_compute(values, ns))
 
     T, N = ref.shape
-    years = decode_years_from_ns(time_ns)
     out = {"n_pixels": N, "series": []}
     for p in range(N):
-        ref_p = ref[:, p].tolist()
+        ref_p = ref[:, p]
         chosen = {"R": float("nan"), "BIAS": float("nan"), "urmsd": float("nan")}
         for cmp in cmps:
-            cmp_p = cmp[:, p].tolist()
-            slope_r = theil(ref_p, years)
-            bias_series = [a - b for a, b in zip(ref_p, cmp_p)]
-            slope_bias = theil(bias_series, years)
-            baseline = sum(bias_series) / len(bias_series)
-            urmsd_series = [(d - baseline) ** 2 for d in bias_series]
-            slope_urmsd = theil(urmsd_series, years)
-            if (math.isfinite(slope_r) and math.isfinite(slope_bias)
-                    and math.isfinite(slope_urmsd)):
+            cmp_p = cmp[:, p]
+            slope_r = theil(ref_p, time_ns)
+            bias_series = ref_p - cmp_p
+            slope_bias = theil(bias_series, time_ns)
+            baseline = float(bias_series.mean())
+            urmsd_series = (bias_series - baseline) ** 2
+            slope_urmsd = theil(urmsd_series, time_ns)
+            if math.isfinite(slope_r) and math.isfinite(slope_bias) and math.isfinite(slope_urmsd):
                 chosen = {
                     "R": slope_r,
                     "BIAS": slope_bias,
