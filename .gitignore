@@ -59,3 +59,8 @@ Thumbs.db
 
 # OS
 desktop.ini
+
+# Local run configs; not tracked.
+# presets/ holds per-machine validation run configs that aren't
+# intended to be shared and contain absolute paths + dataset ids.
+presets/
