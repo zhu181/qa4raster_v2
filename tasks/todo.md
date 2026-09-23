@@ -21,10 +21,14 @@
 > workflow + trusted publishing + TestPyPI) are **complete**.
 > v1 is shippable pending the manual owner-side steps
 > documented in Task 19 Implementation Notes (PyPI OIDC
-> configuration + first tagged release). Checkboxes in
-> completed tasks are marked `[x]`.
+> configuration + first tagged release). Phase 7 Task 36
+> (sparse SMAP + ISMN e2e integration test) is **in
+> progress**; the failing test
+> ``crates/ref-tests/python/test_sparse_e2e.py`` is committed
+> as the ADR-0031 integration gate. Checkboxes in completed
+> tasks are marked `[x]`.
 
-**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent. **Task 14 owner:** incremental-implementation + test-driven-development agent. **Task 15 owner:** incremental-implementation + test-driven-development agent. **Task 16 owner:** incremental-implementation + test-driven-development agent. **Task 17 owner:** incremental-implementation + test-driven-development agent.
+**Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent. **Task 14 owner:** incremental-implementation + test-driven-development agent. **Task 15 owner:** incremental-implementation + test-driven-development agent. **Task 16 owner:** incremental-implementation + test-driven-development agent. **Task 17 owner:** incremental-implementation + test-driven-development agent. **Task 36 owner:** incremental-implementation + test-driven-development agent.
 
 ## Phase 1 — Workspace foundation
 
@@ -1663,6 +1667,574 @@ maturin, source dists via `uv build`, publish via
 - [x] **v1 ready for tag and release** (workflows + changelog
       in place; pending manual PyPI OIDC configuration by the
       owner before the first tag is pushed).
+
+---
+
+## Phase 7 — ADR-0031 Implementation (Regrid in Convert + Sparse Default + Preprocess Module + Flat ISMN)
+
+> Implements the four architectural commitments from
+> [`docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md`](../docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md)
+> (PROPOSED → ACCEPTED when the first task lands and the integration
+> test passes). Source specs (all APPROVED):
+> - `specs/SPEC-convert.md` rev D
+> - `specs/SPEC-align.md` rev B
+> - `specs/SPEC-preprocess.md` (new)
+> - `specs/SPEC-rust-core.md` rev per ADR-0031
+> - `specs/SPEC-analysis-reader.md` rev per ADR-0031
+> - `specs/SPEC.md` v3 (capability map + build order)
+>
+> Suggested first slice (TDD): write the failing `ref-tests`
+> integration test for the sparse end-to-end pipeline, then
+> implement features to make it pass.
+
+### Task 36: ref-tests integration test for sparse SMAP + ISMN end-to-end  [IN-PROGRESS]
+
+**Description:** Add a new integration test in `crates/ref-tests/`
+that exercises the full `convert → align → rust-core` pipeline on a
+synthetic SMAP (reference) + ISMN (comparison) pair using the NEW
+sparse land-pixel output form from `convert` rev D. The test:
+- Generates synthetic SMAP-like data on the SMAP 9 km EASE-Grid 2.0
+  grid (identity regrid) and synthetic ISMN-like station data
+- Runs `next_qa4raster_convert` for both datasets (producing
+  sparse-form zarr with `.q4r/land_mask.json` and
+  `.q4r/ismn_stations.json`)
+- Runs `align.reference_driven` (grid-equality check should pass
+  trivially)
+- Runs `rust-core` via `_native.run` on the aligned zarr
+- Asserts metric values match the per-metric tolerance (same as
+  existing `test_pipeline_e2e.py`)
+
+This test is written FIRST (TDD) and will fail until the
+implementation tasks below land. It becomes the acceptance gate for
+the whole ADR-0031 workstream.
+
+**Owner:** incremental-implementation + test-driven-development
+agent.
+
+**Implementation notes:**
+- Five test functions in
+  `crates/ref-tests/python/test_sparse_e2e.py`, each with a
+  focused RED diagnostic that pinpoints one ADR-0031 feature:
+  1. `test_convert_smap_emits_land_pixel_id_array` —
+     `land_pixel_id` array (Task 37).
+  2. `test_convert_writes_land_mask_json_sidecar` —
+     `.q4r/land_mask.json` sidecar (Task 37).
+  3. `test_convert_ismn_writes_ismn_stations_json_sidecar` —
+     `.q4r/ismn_stations.json` sidecar (Task 39); this test
+     builds a minimal synthetic ISMN STM tree under tmp and
+     invokes the real `next_qa4raster_convert convert` CLI
+     against the vendored `ismn_stm` reader.
+  4. `test_align_grid_equality_passes_on_sparse_form_inputs` —
+     real convert SMAP output + manually-built sparse-form ISMN
+     on a different grid; today align raises
+     `RuntimeError: Reference and comparison must share the same
+     lat grid` (after Tasks 37 + 39 land, both convert outputs
+     are on the SMAP grid → align succeeds).
+  5. `test_sparse_e2e_pipeline_full_round_trip` — full
+     convert → align → `_native.run` round-trip; today the
+     convert assertion fails RED.
+- ISMN STM tree uses the strict
+  `<NET>_<NET>_<STATION>_<var>_<from>_<to>_<instr>_<from_date>_<to_date>.stm`
+  filename pattern and the `YYYY/MM/DD HH:MM <value> G` value
+  line format (slash-separated date) that the vendored
+  `parser_ismn` requires.
+- All synthetic data uses a fixed seed (`SEED = 1729`) so the
+  test is deterministic.
+- Manual sparse-form zarr construction uses zarr v3 (matches
+  the convert writer).
+
+**Acceptance criteria:**
+
+- [ ] New test file `crates/ref-tests/python/test_sparse_e2e.py`
+      (or similar) with the end-to-end scenario.
+- [ ] Test uses the real `next_qa4raster_convert` CLI, real
+      `align.reference_driven`, real `_native.run`.
+- [ ] Test asserts the output zarr is sparse-form (`N_land_pixels`
+      not full grid) and carries `.q4r/land_mask.json` and
+      `.q4r/ismn_stations.json`.
+- [ ] Test asserts `n_matched_rows + n_unmatched_rows == T_reference`
+      invariant holds.
+- [ ] Test fails initially (before implementation lands).
+
+**Verification:**
+
+- [ ] `pytest crates/ref-tests/python/test_sparse_e2e.py` runs and
+      fails with clear errors (missing regrid, missing sparse form,
+      missing sidecars, etc.).
+
+**Dependencies:** None (can start immediately; all specs approved).
+
+**Files likely touched:**
+
+- `crates/ref-tests/python/test_sparse_e2e.py` (new)
+- `crates/ref-tests/fixtures/` (may need a new sparse fixture
+  generator)
+
+**Estimated scope:** M
+
+---
+
+### Task 37: convert rev D — SMAP identity regrid + sparse land-pixel output  [ ]
+
+**Description:** Implement the regrid-to-SMAP-grid step in
+`tools/convert` for the SMAP reader (identity transform) and the
+sparse land-pixel output form. This is the foundational task that
+unblocks everything else.
+
+Sub-tasks:
+1. Add SMAP 9 km EASE-Grid 2.0 grid definition (constants: grid
+   shape, lat/lon arrays, land mask) to
+   `tools/convert/src/next_qa4raster_convert/grids/`.
+2. Modify `writer.py` to emit the sparse layout from
+   `SPEC-convert.md` § "Sparse land-pixel layout (rev D)":
+   - `land_pixel_id` array (1-D int64, sparse index into SMAP grid)
+   - `lat`, `lon`, `gpi` arrays of length `N_land_pixels`
+   - `soil_moisture` shape `(T, N_land_pixels)`
+   - `.q4r/land_mask.json` sidecar with `n_full_pixels`,
+     `n_land_pixels`, `land_pixel_ids`
+3. For SMAP reader (`geo_raster_file` with `hdf5_smap` format):
+   - Read native SMAP grid
+   - Apply identity transform (no spatial interpolation)
+   - Filter to land pixels using the SMAP land mask
+   - Write sparse zarr + sidecars
+4. Update `config.py` to include the target grid info in JSON
+   config (fixed to SMAP 9 km EASE-Grid 2.0).
+5. Add idempotency + cross-format smoke tests for the new sparse
+   SMAP output.
+
+**Acceptance criteria:**
+
+- [ ] `python -m next_qa4raster_convert convert --config
+      tools/convert/examples/smap_spl3smpe.json --output
+      /tmp/smap.zarr` produces a sparse zarr.
+- [ ] Output zarr has `land_pixel_id`, `lat`, `lon`, `gpi` of
+      length `N_land_pixels` (~2.9M for global SMAP).
+- [ ] `.q4r/land_mask.json` exists with correct `n_full_pixels`,
+      `n_land_pixels`, `land_pixel_ids`.
+- [ ] Output opens in `zarr-python` and `zarrs` (cross-format
+      smoke).
+- [ ] Idempotency: re-run is a no-op.
+- [ ] Existing `tools/convert/tests/` still pass.
+
+**Verification:**
+
+- [ ] `pytest tools/convert/tests/` passes.
+- [ ] `cargo test -p rust-core --test cross_format_smoke` passes
+      (opens the sparse zarr via `zarrs`).
+
+**Dependencies:** Task 36 (test written first).
+
+**Files likely touched:**
+
+- `tools/convert/src/next_qa4raster_convert/grids/` (new directory
+  with SMAP grid definition)
+- `tools/convert/src/next_qa4raster_convert/writer.py`
+- `tools/convert/src/next_qa4raster_convert/config.py`
+- `tools/convert/src/next_qa4raster_convert/readers/geo_raster_file.py`
+- `tools/convert/examples/smap_spl3smpe.json` (new example config)
+- `tools/convert/tests/test_sparse_smoke.py` (new)
+- `tools/convert/tests/test_land_mask_sidecar.py` (new)
+
+**Estimated scope:** L
+
+---
+
+### Task 38: convert rev D — NSMC bilinear + FY-3 temporal compositing  [ ]
+
+**Description:** Extend the `geo_raster_file` reader to regrid NSMC
+and FY-3 data onto the SMAP 9 km EASE-Grid 2.0 target grid.
+
+- **NSMC / ESA CCI** (0.25° lat/lon): bilinear interpolation via
+  `scipy.ndimage.map_coordinates` (or equivalent) from the native
+  0.25° grid to the SMAP grid. Output only land pixels.
+- **FY-3 MWRI** (daily GeoTIFF strips, WGS-84 3600×1800): temporal
+  compositing within a configurable window. For each SMAP pixel and
+  each target timestamp, find all swath observations whose
+  footprint overlaps the pixel and whose observation time falls
+  inside the window; compute the mean. If no observations, emit
+  NaN. Configurable window size via `reader_options` in JSON config.
+- Both write sparse output with `.q4r/land_mask.json` (same as
+  SMAP task).
+
+**Acceptance criteria:**
+
+- [ ] NSMC config produces sparse zarr on SMAP grid with bilinear
+      values.
+- [ ] FY-3 config produces sparse zarr on SMAP grid with temporal
+      compositing (mean over swath passes).
+- [ ] Both carry `.q4r/land_mask.json`.
+- [ ] Both open in `zarr-python` and `zarrs`.
+
+**Verification:**
+
+- [ ] `pytest tools/convert/tests/test_nsmc_regrid.py` passes.
+- [ ] `pytest tools/convert/tests/test_fy3_compositing.py` passes.
+- [ ] `cargo test -p rust-core --test cross_format_smoke` passes
+      for both outputs.
+
+**Dependencies:** Task 37 (SMAP sparse infrastructure must exist
+first).
+
+**Files likely touched:**
+
+- `tools/convert/src/next_qa4raster_convert/readers/geo_raster_file.py`
+- `tools/convert/src/next_qa4raster_convert/grids/smap_grid.py`
+- `tools/convert/examples/nsmc_cci.json` (new)
+- `tools/convert/examples/fy3_mwri.json` (new)
+- `tools/convert/tests/test_nsmc_regrid.py` (new)
+- `tools/convert/tests/test_fy3_compositing.py` (new)
+
+**Estimated scope:** L
+
+---
+
+### Task 39: convert rev D — ISMN point-to-grid + ismn_stations.json  [ ]
+
+**Description:** Extend the `ismn_stm` reader to assign each ISMN
+station to its containing SMAP pixel (point-to-grid) and write the
+sparse zarr with the `.q4r/ismn_stations.json` sidecar.
+
+- Each station × network × depth combination becomes its own
+  pseudo-pixel in the N axis (flat 2-D `(T, N)`, no aggregation).
+- Multiple stations in the same SMAP pixel get distinct N entries
+  (no mean, no collapse).
+- Write `.q4r/ismn_stations.json` with columns:
+  `land_pixel_id`, `network`, `depth_m`, `station_id`, `lat`,
+  `lon`, `original_timestamp_index`.
+- The `lat`/`lon`/`gpi` arrays in the zarr root correspond 1:1
+  with the rows in `ismn_stations.json` (parallel arrays).
+- Sparse output uses the same `land_pixel_id` indexing as SMAP.
+
+**Acceptance criteria:**
+
+- [ ] ISMN config produces sparse zarr with flat 2-D `(T, N)`.
+- [ ] `.q4r/ismn_stations.json` exists with correct columns and
+      rows parallel to `lat`/`lon`/`gpi`.
+- [ ] Multiple stations in same pixel → distinct N entries
+      (verified by test).
+- [ ] Output opens in `zarr-python` and `zarrs`.
+
+**Verification:**
+
+- [ ] `pytest tools/convert/tests/test_ismn_point_to_grid.py` passes.
+- [ ] `pytest tools/convert/tests/test_ismn_stations_sidecar.py` passes.
+- [ ] `cargo test -p rust-core --test cross_format_smoke` passes.
+
+**Dependencies:** Task 37 (SMAP sparse infrastructure).
+
+**Files likely touched:**
+
+- `tools/convert/src/next_qa4raster_convert/readers/ismn_stm.py`
+- `tools/convert/src/next_qa4raster_convert/grids/smap_grid.py`
+- `tools/convert/examples/ismn_header.json` (new)
+- `tools/convert/tests/test_ismn_point_to_grid.py` (new)
+- `tools/convert/tests/test_ismn_stations_sidecar.py` (new)
+
+**Estimated scope:** L
+
+---
+
+### Task 40: align rev B — grid-equality regression test for sparse form  [ ]
+
+**Description:** Verify that `align.reference_driven` passes its
+grid-equality check trivially when both inputs are `convert` rev D
+sparse outputs (both already on SMAP grid). No code change needed
+in `align` — this is a regression test that the grid-equality
+assertion in `align/core.py` (lines 304-307) passes for the new
+sparse form.
+
+The test should:
+- Use two `convert` rev D outputs (e.g., SMAP sparse + ISMN sparse)
+- Call `align.reference_driven` and assert it succeeds without
+  `ValueError` for grid mismatch.
+- Assert the aligned output carries `.q4r/land_mask.json` (copied
+  from the reference).
+
+**Acceptance criteria:**
+
+- [ ] `pytest tests/align/test_sparse_grid_equality.py` passes.
+- [ ] The aligned zarr has `.q4r/land_mask.json`.
+
+**Verification:**
+
+- [ ] `pytest tests/align/test_sparse_grid_equality.py` passes.
+- [ ] `cargo test -p rust-core --test cross_format_smoke` passes
+      on the aligned sparse output.
+
+**Dependencies:** Tasks 37, 39 (need sparse SMAP + ISMN convert
+outputs).
+
+**Files likely touched:**
+
+- `tests/align/test_sparse_grid_equality.py` (new)
+
+**Estimated scope:** S
+
+---
+
+### Task 41: preprocess — CDF matching implementation  [ ]
+
+**Description:** Implement the CDF matching transform per
+`SPEC-preprocess.md` § Transforms → CDF matching.
+
+- `src/next_qa4raster/preprocess/cdf_match.py`: per-pixel
+  empirical CDF matching algorithm (`match_one_pixel`).
+- `src/next_qa4raster/preprocess/sidecar.py`: write/parse
+  `.q4r/preprocess.json`.
+- `src/next_qa4raster/preprocess/writer.py`: atomic write of
+  preprocessed zarr (copies `time`, `lat`, `lon`, `gpi`,
+  `reference`, `comparison_flag` verbatim; transforms only
+  `comparison`).
+- `src/next_qa4raster/preprocess/core.py`: orchestrate the
+  per-pixel loop over the aligned zarr.
+- `src/next_qa4raster/preprocess/__init__.py`: export
+  `apply_transforms`, `PreprocessSpec`, `CdfMatchSpec`,
+  `SlidingWindowAnomalySpec`.
+- Unit tests for `match_one_pixel`: ties (midrank per ADR-0014),
+  all-equal reference, NaN-only training, empty training window.
+
+**Acceptance criteria:**
+
+- [ ] `apply_transforms(aligned_zarr, output, spec=PreprocessSpec(
+      cdf_match=CdfMatchSpec(enabled=True, ...)))` produces a
+      valid preprocessed zarr.
+- [ ] Output shape is `(T, N)` — identical to input.
+- [ ] `reference` column is byte-identical to input.
+- [ ] `.q4r/preprocess.json` records the transform provenance.
+- [ ] All unit tests pass.
+
+**Verification:**
+
+- [ ] `pytest tests/preprocess/test_cdf_match.py` passes.
+- [ ] `pytest tests/preprocess/test_sidecar.py` passes.
+- [ ] `pytest tests/preprocess/test_integration.py` passes (no-op
+      + CDF-only runs).
+
+**Dependencies:** Task 40 (need aligned sparse zarr as input).
+
+**Files likely touched:**
+
+- `src/next_qa4raster/preprocess/__init__.py` (new)
+- `src/next_qa4raster/preprocess/core.py` (new)
+- `src/next_qa4raster/preprocess/cdf_match.py` (new)
+- `src/next_qa4raster/preprocess/anomaly.py` (stub for now)
+- `src/next_qa4raster/preprocess/writer.py` (new)
+- `src/next_qa4raster/preprocess/sidecar.py` (new)
+- `tests/preprocess/` (new directory with test files)
+- `pyproject.toml` (add `scipy` if using `scipy.stats.rankdata`)
+
+**Estimated scope:** L
+
+---
+
+### Task 42: preprocess — sliding-window anomaly implementation  [ ]
+
+**Description:** Implement the sliding-window anomaly transform per
+`SPEC-preprocess.md` § Transforms → Sliding-window anomaly.
+
+- `src/next_qa4raster/preprocess/anomaly.py`: `anomaly_one_pixel`
+  using `pandas.Series.rolling` (centered or trailing, configurable
+  window size, `min_periods=window_size`).
+- Integrate into `core.py` (apply after CDF matching if both
+  enabled).
+- Update `writer.py` + `sidecar.py` to include anomaly in
+  `.q4r/preprocess.json`.
+- Unit tests: window larger than T, all-NaN pixel, NaN runs,
+  trailing vs centered.
+
+**Acceptance criteria:**
+
+- [ ] `apply_transforms(..., spec=PreprocessSpec(anomaly=SlidingWindowAnomalySpec(enabled=True, ...)))` works.
+- [ ] Both transforms enabled together works (CDF then anomaly).
+- [ ] Output shape `(T, N)` preserved; `reference` byte-identical.
+- [ ] Edge-case warnings recorded in sidecar
+      (`preprocess_warnings`).
+
+**Verification:**
+
+- [ ] `pytest tests/preprocess/test_anomaly.py` passes.
+- [ ] `pytest tests/preprocess/test_integration.py` passes (both
+      transforms).
+- [ ] `pytest tests/preprocess/test_properties.py` passes
+      (hypothesis: shape preserved, NaN positions preserved).
+
+**Dependencies:** Task 41.
+
+**Files likely touched:**
+
+- `src/next_qa4raster/preprocess/anomaly.py`
+- `src/next_qa4raster/preprocess/core.py`
+- `src/next_qa4raster/preprocess/writer.py`
+- `src/next_qa4raster/preprocess/sidecar.py`
+- `tests/preprocess/test_anomaly.py` (new)
+- `tests/preprocess/test_integration.py` (extend)
+
+**Estimated scope:** M
+
+---
+
+### Task 43: rust-core — internal `DatasetStore.land_pixel_id` + land_mask.json reader  [ ]
+
+**Description:** Update `crates/rust-core` to read the sparse-form
+input zarr and thread the `land_pixel_id` mapping through
+`DatasetStore`.
+
+- `crates/rust-core/src/dataset/reader.rs`: when opening a zarr,
+  check for `.q4r/land_mask.json`. If present, parse
+  `land_pixel_ids` into `DatasetStore.land_pixel_id: Vec<i64>`
+  (length = N). If absent (legacy dense fixture), leave empty.
+- `crates/rust-core/src/dataset/mod.rs`: add the optional field to
+  `DatasetStore` (default empty `Vec`).
+- The streaming runner (`stream/mod.rs`) does NOT branch on the
+  form — it always iterates N columns. The `land_pixel_id` is used
+  only by the result-store writer to emit per-pixel full-grid
+  coordinates in auxiliary arrays (per ADR-0027).
+- Update the `cross_format_smoke` test to verify sparse + dense
+  fixtures both work.
+
+**Acceptance criteria:**
+
+- [ ] `DatasetStore.land_pixel_id` populated from
+      `.q4r/land_mask.json` for sparse inputs.
+- [ ] Legacy dense fixtures still work (`land_pixel_id` empty).
+- [ ] Streaming runner iterates N columns identically for both
+      forms.
+- [ ] Result zarr emits `lat`/`lon`/`gpi` auxiliary arrays with
+      full-grid coordinates when `land_pixel_id` is present.
+
+**Verification:**
+
+- [ ] `cargo test -p rust-core` passes.
+- [ ] `cargo test -p rust-core --test cross_format_smoke` passes
+      for both sparse and dense fixtures.
+- [ ] New test `crates/rust-core/tests/sparse_dense_equivalence.rs`
+      verifies identical metric values for sparse vs dense form of
+      the same data.
+
+**Dependencies:** Task 37 (convert produces sparse zarr with
+`land_mask.json`).
+
+**Files likely touched:**
+
+- `crates/rust-core/src/dataset/mod.rs`
+- `crates/rust-core/src/dataset/reader.rs`
+- `crates/rust-core/src/output/writer.rs`
+- `crates/rust-core/tests/sparse_dense_equivalence.rs` (new)
+- `crates/rust-core/tests/fixtures/` (add sparse fixture)
+
+**Estimated scope:** M
+
+---
+
+### Task 44: analysis-reader — ISMN aggregate_by_* + ismn_aggregate_by config  [ ]
+
+**Description:** Implement the ISMN re-bucketing methods on
+`ResultReader` per `SPEC-analysis-reader.md` rev per ADR-0031.
+
+- `ResultReader.aggregate_by_station(metric, network=None,
+  depth_m=None)` → `pandas.DataFrame` indexed by
+  `(land_pixel_id, network, depth_m, station_id)`.
+- `ResultReader.aggregate_by_network(metric, depth_m=None)` →
+  `pandas.DataFrame` indexed by `(land_pixel_id, network,
+  depth_m)`.
+- `ResultReader.aggregate_by_pixel(metric)` → `pandas.DataFrame`
+  indexed by `land_pixel_id`.
+- All three read `.q4r/ismn_stations.json` (from the aligned
+  zarr) and `.q4r/land_mask.json` to map from sparse N to
+  `(pixel_id, network, depth, station_id)`.
+- Add `ismn_aggregate_by: list[Literal["station", "network",
+  "pixel"]]` to the JSON config schema (default `["station"]`).
+- During `run_validation`, if any comparison is ISMN-derived,
+  compute the requested aggregates and write them to
+  `.q4r/ismn_aggregates.json` in the result zarr.
+
+**Acceptance criteria:**
+
+- [ ] All three `aggregate_by_*` methods work on a real ISMN
+      result zarr.
+- [ ] `ismn_aggregate_by` config field controls which aggregates
+      are pre-computed.
+- [ ] Non-ISMN comparisons: `aggregate_by_pixel` returns the
+      single metric value (no aggregation needed).
+- [ ] `KeyError` raised if called on non-ISMN comparison.
+
+**Verification:**
+
+- [ ] `pytest tests/analysis_reader/test_ismn_aggregates.py` passes.
+- [ ] `pytest tests/analysis_reader/test_e2e.py` extended to cover
+      ISMN aggregates.
+
+**Dependencies:** Tasks 39, 43 (need ISMN sparse convert output
+and rust-core that writes aux coords).
+
+**Files likely touched:**
+
+- `src/next_qa4raster/analysis/reader.py`
+- `src/next_qa4raster/config/schema.py`
+- `src/next_qa4raster/pipeline/run_validation.py`
+- `tests/analysis_reader/test_ismn_aggregates.py` (new)
+- `tests/analysis_reader/test_e2e.py` (extend)
+
+**Estimated scope:** M
+
+---
+
+### Task 45: ref-tests — sparse end-to-end pipeline test passes  [ ]
+
+**Description:** The integration test from Task 36 should now pass.
+This task is the verification gate: run the full
+`convert → align → preprocess → rust-core` pipeline on the
+synthetic SMAP + ISMN sparse pair and assert all metric values
+match the per-metric tolerance.
+
+Also verify:
+- `preprocess` transforms (CDF + anomaly) can be applied on the
+  sparse aligned zarr and the kernel consumes it unchanged.
+- The result zarr carries auxiliary `lat`/`lon`/`gpi` arrays
+  with full-grid coordinates (from `land_pixel_id`).
+- ISMN aggregates are emitted to `.q4r/ismn_aggregates.json`.
+
+**Acceptance criteria:**
+
+- [ ] `pytest crates/ref-tests/python/test_sparse_e2e.py` passes.
+- [ ] All metrics within tolerance (same as existing
+      `test_pipeline_e2e.py`).
+- [ ] Result zarr has `lat`/`lon`/`gpi` aux arrays with full-grid
+      coordinates.
+- [ ] `.q4r/ismn_aggregates.json` present for ISMN comparison.
+
+**Verification:**
+
+- [ ] `cargo test -p ref-tests` passes.
+- [ ] `pytest crates/ref-tests/python/` passes.
+
+**Dependencies:** Tasks 37, 38, 39, 40, 41, 42, 43, 44 (all
+implementation tasks complete).
+
+**Files likely touched:**
+
+- None (verification-only task; the test was written in Task 36).
+
+**Estimated scope:** S (verification)
+
+---
+
+### Checkpoint: ADR-0031 Implementation Complete
+
+- [ ] Task 36: sparse e2e integration test written (fails initially).
+- [ ] Task 37: convert SMAP sparse + land_mask.json.
+- [ ] Task 38: convert NSMC bilinear + FY-3 compositing.
+- [ ] Task 39: convert ISMN point-to-grid + ismn_stations.json.
+- [ ] Task 40: align grid-equality regression test passes.
+- [ ] Task 41: preprocess CDF matching.
+- [ ] Task 42: preprocess sliding-window anomaly.
+- [ ] Task 43: rust-core land_pixel_id + land_mask.json reader.
+- [ ] Task 44: analysis-reader ISMN aggregate_by_* + config field.
+- [ ] Task 45: sparse e2e integration test passes.
+- [ ] **Mark ADR-0031 ACCEPTED** in `docs/decisions/README.md` and
+      ADR front matter (status: ACCEPTED).
+- [ ] **Human review before proceeding to Phase 6 (deprecation
+      cleanup) or release.**
 
 ---
 
