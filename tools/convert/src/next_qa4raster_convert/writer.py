@@ -1,13 +1,28 @@
 """Atomic zarr v3 writer for a per-dataset convert output.
 
-The on-disk array layout (`time`, `lat`, `lon`, `gpi`, `<variable>`,
-optional `<variable>_flag`), chunking, and the atomic tmp+rename
-strategy are all pinned in `SPEC-convert.md` § On-Disk Layout and §
-Code Style.
+Two on-disk forms are supported (SPEC-convert.md rev D, per ADR-0031):
+
+* ``write_dataset_zarr`` — **legacy dense form** (the v1 output
+  shape). Writes ``time``, ``lat``, ``lon``, ``gpi``, ``<variable>``
+  arrays + ``.q4r/{chunk_hint,source}.json`` sidecars. Retained
+  behind the ``--dense`` CLI flag for legacy support (Task 37 brief).
+* ``write_sparse_dataset_zarr`` — **sparse land-pixel form (the v1
+  default after rev D)**. Adds the ``land_pixel_id`` 1-D ``int64``
+  sparse-index array, trims ``lat``/``lon``/``gpi`` to the
+  land-pixel subset, and writes the ``.q4r/land_mask.json`` sidecar
+  per ``SPEC-convert.md`` § ".q4r/land_mask.json (NEW, per ADR-0031
+  #7)".
+
+The atomic tmp+rename strategy is shared between both writers — see
+``_publish``. ``SPEC-convert.md` § Code Style pins the strategy; the
+``os.replace`` rename is atomic on POSIX and best-effort on Windows
+(``*.old`` shuffle restores the previous store on mid-publish
+failure).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from collections.abc import Sequence
@@ -26,6 +41,10 @@ TIME_UNITS = "nanoseconds since 1970-01-01T00:00:00Z"
 #: zarr chunk size along the time axis for the `<variable>` array.
 #: (SPEC-convert.md: variable chunked `(min(T, 365), min(N, chunk))`).
 VARIABLE_TIME_CHUNK = 365
+
+#: Sidecar filename for the sparse→full-grid mapping (rev D, per
+#: ADR-0031 #7). Sibling to ``chunk_hint.json`` + ``source.json``.
+LAND_MASK_FILENAME = "land_mask.json"
 
 
 def write_dataset_zarr(
@@ -127,6 +146,198 @@ def write_dataset_zarr(
     return output_dir
 
 
+def write_sparse_dataset_zarr(
+    *,
+    output_dir: Path,
+    time_ns: np.ndarray,
+    lat: np.ndarray,
+    lon: np.ndarray,
+    gpi: np.ndarray,
+    land_pixel_ids: np.ndarray,
+    values: dict[str, np.ndarray],
+    flags: dict[str, np.ndarray] | None = None,
+    chunk_hint_pixels: int = 256,
+    config: ConvertConfig | None = None,
+    files: Sequence[Path] | None = None,
+    land_mask_payload: dict[str, Any] | None = None,
+) -> Path:
+    """Atomically write the sparse land-pixel form of a per-dataset zarr.
+
+    Implements ``SPEC-convert.md`` § "Sparse land-pixel layout (rev
+    D, per ADR-0031 #7)":
+
+    * ``time`` — 1-D ``int64`` ns, single chunk of full ``T``.
+    * ``land_pixel_id`` — 1-D ``int64``, sparse index into the SMAP
+      full grid (length = ``N_land_pixels``).
+    * ``lat``, ``lon``, ``gpi`` — 1-D, length = ``N_land_pixels``
+      (only land pixels).
+    * ``<variable>`` — 2-D ``float64`` of shape ``(T, N_land_pixels)``,
+      NaN where missing.
+    * ``<variable>_flag`` (optional) — 2-D ``uint8`` same shape.
+    * ``.q4r/land_mask.json`` — sparse→full-grid mapping sidecar per
+      ``SPEC-convert.md`` § ".q4r/land_mask.json".
+    * ``.q4r/chunk_hint.json`` + ``.q4r/source.json`` — same as the
+      dense form.
+
+    All arrays share the ``units`` attributes pinned by
+    ``SPEC-convert.md`` § On-Disk Layout. The atomic
+    tmp+rename strategy is the same as the dense form
+    (``_publish``).
+
+    Parameters
+    ----------
+    land_pixel_ids
+        1-D ``int64`` array of full-grid pixel indices that the
+        sparse N axis indexes into. Length must equal ``len(lat)``
+        and the second axis of every value / flag array.
+    land_mask_payload
+        Optional override for the ``.q4r/land_mask.json`` payload.
+        When ``None`` (the default), the writer builds the payload
+        from ``land_pixel_ids`` + the ``SMAP_GRID_NAME`` /
+        ``SMAP_FULL_N_PIXELS`` constants in
+        :mod:`next_qa4raster_convert.grids.smap_grid`. Tests pass
+        custom payloads to assert specific sidecar shapes.
+    """
+    if not values:
+        raise ConvertError("no value arrays to write")
+    n_t, n_p = next(iter(values.values())).shape
+    if land_pixel_ids.shape[0] != n_p:
+        raise ConvertError(
+            "land_pixel_ids length must match the N axis",
+            context={"land_pixel_ids_len": int(land_pixel_ids.shape[0]), "n_p": int(n_p)},
+        )
+    if lat.shape[0] != n_p or lon.shape[0] != n_p or gpi.shape[0] != n_p:
+        raise ConvertError(
+            "lat/lon/gpi length must match the N axis",
+            context={"n_p": int(n_p), "lat_len": int(lat.shape[0]), "lon_len": int(lon.shape[0]), "gpi_len": int(gpi.shape[0])},
+        )
+    for name, arr in values.items():
+        if arr.shape != (n_t, n_p):
+            raise ConvertError(
+                f"value array {name!r} shape {arr.shape} != ({n_t}, {n_p})",
+                context={"name": name},
+            )
+    if flags:
+        for name, arr in flags.items():
+            if arr.shape != (n_t, n_p):
+                raise ConvertError(
+                    f"flag array {name!r} shape {arr.shape} != ({n_t}, {n_p})",
+                    context={"name": name},
+                )
+
+    output_dir = Path(output_dir)
+    tmp = output_dir.with_name(output_dir.name + ".tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+
+    try:
+        root = zarr.open_group(tmp, mode="w", zarr_format=3)
+        _create_array(
+            root, "time", time_ns, chunks=(time_ns.shape[0],), attributes={"units": TIME_UNITS}
+        )
+        _create_array(
+            root,
+            "land_pixel_id",
+            land_pixel_ids,
+            chunks=(n_p,),
+            attributes={"units": "full_grid_pixel_index"},
+        )
+        _create_array(root, "lat", lat, chunks=(n_p,), attributes={"units": "degrees"})
+        _create_array(root, "lon", lon, chunks=(n_p,), attributes={"units": "degrees"})
+        _create_array(root, "gpi", gpi, chunks=(n_p,), attributes={"units": "gpi_index"})
+
+        var_chunks = (min(n_t, VARIABLE_TIME_CHUNK), min(n_p, int(chunk_hint_pixels)))
+        for name, arr in values.items():
+            _create_array(root, name, arr, chunks=var_chunks)
+        if flags:
+            for name, arr in flags.items():
+                _create_array(root, name, arr, chunks=var_chunks)
+
+        # Sidecars: the two always-present + the sparse-only
+        # ``land_mask.json``. Order is irrelevant for runtime — the
+        # writers are all on the same JSON dict and the files are
+        # independent — but we write ``land_mask.json`` first so it
+        # is visible even if a later sidecar writer fails.
+        _write_land_mask_json(
+            tmp,
+            land_pixel_ids,
+            payload=land_mask_payload,
+        )
+        if config is not None:
+            sidecars.write_sidecars(
+                tmp,
+                config,
+                n_pixels=n_p,
+                n_timesteps=n_t,
+                converter_version="next_qa4raster_convert " + _version(),
+                files=files,
+            )
+        else:
+            _write_minimal_sidecars(tmp, n_t, n_p, chunk_hint_pixels)
+
+        _write_q4r_attrs(root, n_t, n_p)
+
+        _publish(tmp, output_dir)
+    except Exception as exc:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if isinstance(exc, ConvertError):
+            raise
+        raise ConvertError(
+            "failed to write sparse dataset zarr",
+            context={"tmp": str(tmp), "detail": str(exc)},
+        ) from exc
+
+    return output_dir
+
+
+def _write_land_mask_json(
+    output_dir: Path,
+    land_pixel_ids: np.ndarray,
+    *,
+    payload: dict[str, Any] | None = None,
+) -> Path:
+    """Write the ``.q4r/land_mask.json`` sidecar per ``SPEC-convert.md``.
+
+    The schema is fixed:
+
+    * ``version`` — integer (locked at 1 for v1).
+    * ``target_grid`` — the canonical grid identifier
+      (``"smap_9km_ease_grid_2"``).
+    * ``n_full_pixels`` — the SMAP full-grid pixel count.
+    * ``n_land_pixels`` — the SMAP land-pixel count (``len(land_pixel_ids)``).
+    * ``land_pixel_ids`` — the sparse→full-grid index list.
+
+    When ``payload`` is ``None`` (the default), the writer builds
+    the payload from the grid constants in
+    :mod:`next_qa4raster_convert.grids.smap_grid`. When supplied,
+    the payload is used verbatim — tests pass synthetic payloads to
+    assert specific shapes (e.g. the small 10×10 bbox subset used
+    by the ref-tests smoke).
+
+    Returns the path of the written file.
+    """
+    if payload is None:
+        from next_qa4raster_convert.grids.smap_grid import (
+            SMAP_FULL_N_PIXELS,
+            SMAP_GRID_NAME,
+            smap_land_mask_summary,
+        )
+
+        payload = smap_land_mask_summary()
+        payload["land_pixel_ids"] = np.asarray(land_pixel_ids, dtype=np.int64).tolist()
+        payload["n_land_pixels"] = int(land_pixel_ids.shape[0])
+        payload["n_full_pixels"] = int(SMAP_FULL_N_PIXELS)
+        payload["target_grid"] = SMAP_GRID_NAME
+        payload["version"] = 1
+
+    q4r = output_dir / ".q4r"
+    q4r.mkdir(parents=True, exist_ok=True)
+    sidecar = q4r / LAND_MASK_FILENAME
+    sidecar.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    return sidecar
+
+
 def _write_minimal_sidecars(tmp: Path, n_t: int, n_p: int, chunk_hint_pixels: int) -> None:
     """Sidecars when no full config is available (direct tests call write())."""
     from next_qa4raster_convert import chunk_hint as chunk_hint_mod
@@ -180,9 +391,21 @@ def _publish(tmp: Path, output: Path) -> None:
         os.replace(tmp, output)
 
 
-def array_names(values: dict[str, Any] | None, flags: dict[str, Any] | None = None) -> list[str]:
-    """Public helpers / test inspection: names of arrays a write produces."""
-    base = ["time", "lat", "lon", "gpi"] + (list(values) if values else [])
+def array_names(
+    values: dict[str, Any] | None,
+    flags: dict[str, Any] | None = None,
+    *,
+    sparse: bool = False,
+) -> list[str]:
+    """Public helpers / test inspection: names of arrays a write produces.
+
+    ``sparse=True`` adds the ``land_pixel_id`` array to the list
+    (the sparse form always carries it).
+    """
+    base = ["time", "lat", "lon", "gpi"]
+    if sparse:
+        base.append("land_pixel_id")
+    base.extend(list(values) if values else [])
     if flags:
         base.extend(flags)
     return base

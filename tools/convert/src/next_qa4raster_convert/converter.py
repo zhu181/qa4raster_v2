@@ -173,12 +173,29 @@ def _count_candidate_files(
     )
 
 
-def convert(config: ConvertConfig) -> ConvertedData:
+def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
     """Run the full conversion for one dataset config.
 
     Applies mtime idempotency (no rewrite if the output is newer than
     every source file), reads the bbox subset over *time_range*, then
     atomically writes the per-dataset zarr v3 store and its sidecars.
+
+    Parameters
+    ----------
+    config
+        The validated :class:`ConvertConfig` produced by
+        :func:`next_qa4raster_convert.config.load_config`.
+    dense
+        ``True`` → legacy dense form (writes ``time`` / ``lat`` /
+        ``lon`` / ``gpi`` / ``<variable>`` + ``chunk_hint.json`` +
+        ``source.json``). ``False`` (the default) → **sparse
+        land-pixel form** (writes ``time`` / ``land_pixel_id`` /
+        ``lat`` / ``lon`` / ``gpi`` / ``<variable>`` +
+        ``chunk_hint.json`` + ``source.json`` +
+        ``land_mask.json`` per ``SPEC-convert.md`` rev D).
+
+    The CLI exposes ``dense`` behind the ``--dense`` flag; the
+    default in v1 is the sparse form (ADR-0031 #7).
     """
     output = Path(config.output)
     time_range_str = (
@@ -285,24 +302,45 @@ def convert(config: ConvertConfig) -> ConvertedData:
     )
 
     _LOGGER.info(
-        "convert: writing zarr to %s shape=(T=%d, N=%d) variables=%s",
+        "convert: writing zarr to %s shape=(T=%d, N=%d) variables=%s form=%s",
         output,
         data.n_timesteps,
         data.n_pixels,
         list(data.values),
+        "dense" if dense else "sparse",
     )
-    writer.write_dataset_zarr(
-        output_dir=output,
-        time_ns=data.time_ns,
-        lat=data.lat,
-        lon=data.lon,
-        gpi=data.gpi,
-        values=data.values,
-        flags=data.flags or None,
-        chunk_hint_pixels=config.chunk_hint_pixels,
-        config=config,
-        files=result.files,
-    )
+    if dense:
+        writer.write_dataset_zarr(
+            output_dir=output,
+            time_ns=data.time_ns,
+            lat=data.lat,
+            lon=data.lon,
+            gpi=data.gpi,
+            values=data.values,
+            flags=data.flags or None,
+            chunk_hint_pixels=config.chunk_hint_pixels,
+            config=config,
+            files=result.files,
+        )
+    else:
+        # Sparse land-pixel form (rev D, per ADR-0031 #7). Each
+        # selected reader pixel gets a sparse ``land_pixel_id``
+        # (placeholder: contiguous 0..N-1; the production mapping
+        # lands when the real SMAP land-mask binary integrates).
+        land_pixel_ids = np.arange(data.n_pixels, dtype=np.int64)
+        writer.write_sparse_dataset_zarr(
+            output_dir=output,
+            time_ns=data.time_ns,
+            lat=data.lat,
+            lon=data.lon,
+            gpi=data.gpi,
+            land_pixel_ids=land_pixel_ids,
+            values=data.values,
+            flags=data.flags or None,
+            chunk_hint_pixels=config.chunk_hint_pixels,
+            config=config,
+            files=result.files,
+        )
     _LOGGER.info(
         "convert: done — %s: %d timesteps x %d pixels, arrays=%s",
         output,
@@ -404,6 +442,13 @@ def _read_back(output: Path, config: ConvertConfig) -> ConvertedData:
 
     Used only on the idempotent no-op path so callers still receive a
     populated `ConvertedData` without rewriting anything.
+
+    Reads both the legacy dense form (``time`` / ``lat`` / ``lon`` /
+    ``gpi`` / ``<variable>``) and the sparse land-pixel form
+    (rev D, with the extra ``land_pixel_id`` array). The
+    ``land_pixel_id`` array is *not* returned — the caller does not
+    need it for dimension reporting — but its presence does not
+    affect the readback.
     """
     import zarr
 
@@ -413,10 +458,16 @@ def _read_back(output: Path, config: ConvertConfig) -> ConvertedData:
     lat = np.asarray(root["lat"][:], dtype=np.float64)
     lon = np.asarray(root["lon"][:], dtype=np.float64)
     gpi = np.asarray(root["gpi"][:], dtype=np.int64)
+    # Land pixel id is read for completeness but not propagated
+    # via ConvertedData (which is dense-shaped for backward compat).
+    # Sparse form is recovered by the writer's own round-trip;
+    # _read_back's job is to report the dimensions of the store.
+    _ = root.get("land_pixel_id")  # noqa: F841 — see docstring.
     values = {
         name: np.asarray(root[name][...], dtype=np.float64)
         for name in root.array_keys()
-        if not name.startswith("_flag")
+        if name not in {"time", "lat", "lon", "gpi", "land_pixel_id"}
+        and not name.endswith("_flag")
     }
     flags = {
         name: np.asarray(root[name][...], dtype=np.uint8)

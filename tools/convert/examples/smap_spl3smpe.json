@@ -1,0 +1,14 @@
+{
+  "_doc": "Example config for SMAP L3 SPL3SMP_E convert (rev D, per ADR-0031). The `reader` here is `synthetic` for the example only — production runs use the `hdf5_smap` format of the vendored `geo_raster_file` reader. The JSON shape (bbox, time_range, chunk_hint_pixels, idempotency, output) is identical between the two readers; only `reader` and `storage_path` change. Output is the sparse land-pixel form per SPEC-convert.md § 'Sparse land-pixel layout (rev D)'.",
+  "dataset": {
+    "short_name": "smap_spl3smpe_demo",
+    "reader": "synthetic",
+    "storage_path": "synthetic://ignore",
+    "variable": { "short_name": "soil_moisture" },
+    "bbox": [-90.0, -180.0, 90.0, 180.0]
+  },
+  "time_range": ["2020-01-01", "2020-01-10"],
+  "chunk_hint_pixels": 256,
+  "idempotency": "mtime",
+  "output": "F:/DATA/zarr/smap_spl3smpe_demo.zarr"
+}

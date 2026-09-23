@@ -16,7 +16,24 @@ module-level error type.
 from next_qa4raster_convert.config import ConvertConfig, load_config
 from next_qa4raster_convert.converter import convert
 from next_qa4raster_convert.errors import ConvertError
+from next_qa4raster_convert.grids import (
+    SMAP_FULL_N_PIXELS,
+    SMAP_GRID_NAME,
+    SMAP_LAND_PIXELS,
+    land_pixel_ids,
+    smap_land_mask_summary,
+)
 
-__all__ = ["ConvertConfig", "ConvertError", "convert", "load_config"]
+__all__ = [
+    "ConvertConfig",
+    "ConvertError",
+    "SMAP_FULL_N_PIXELS",
+    "SMAP_GRID_NAME",
+    "SMAP_LAND_PIXELS",
+    "convert",
+    "land_pixel_ids",
+    "load_config",
+    "smap_land_mask_summary",
+]
 
 __version__ = "0.1.0-dev"

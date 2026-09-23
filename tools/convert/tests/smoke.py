@@ -30,8 +30,20 @@ def test_convert_produces_expected_arrays(tmp_path):
     assert data.time_ns.shape == (10,)
 
     g = zarr.open_group(out, mode="r")
-    assert set(g.array_keys()) == {"time", "lat", "lon", "gpi", "soil_moisture"}
+    # Sparse land-pixel form is the v1 default (rev D, per ADR-0031
+    # #7). The dense form is preserved behind `dense=True` on the
+    # converter call and the CLI `--dense` flag.
+    assert set(g.array_keys()) == {
+        "time",
+        "land_pixel_id",
+        "lat",
+        "lon",
+        "gpi",
+        "soil_moisture",
+    }
     assert g["time"].dtype == np.int64
+    assert g["land_pixel_id"].dtype == np.int64
+    assert g["land_pixel_id"].shape == (5,)
     assert g["lat"].dtype == np.float64
     assert g["lon"].dtype == np.float64
     assert g["gpi"].dtype == np.int64
@@ -40,6 +52,7 @@ def test_convert_produces_expected_arrays(tmp_path):
 
     # time units attribute (SPEC OQ1 = A, int64-ns + units).
     assert g["time"].attrs["units"] == "nanoseconds since 1970-01-01T00:00:00Z"
+    assert g["land_pixel_id"].attrs["units"] == "full_grid_pixel_index"
 
     # NaN is present where observations are missing -> synthetic is full.
     assert bool(np.isfinite(g["soil_moisture"][:]).all())
@@ -47,6 +60,27 @@ def test_convert_produces_expected_arrays(tmp_path):
     # first timestep should decode near 2020-01-01.
     t0 = data.time_ns[0]
     assert 1_577_836_800_000_000_000 <= t0 <= 1_577_923_200_000_000_000
+
+
+def test_convert_dense_legacy_form_still_supported(tmp_path):
+    """``dense=True`` keeps the v1 dense form working.
+
+    Per the Task 37 brief, the legacy ``write_dataset_zarr`` (dense)
+    path is preserved behind the converter's ``dense=True`` flag and
+    the CLI's ``--dense`` flag. The legacy form is what the Phase-2
+    fixtures and the existing `cross_format_smoke` Rust test produce;
+    we want the contract to remain intact for those callers.
+    """
+    out = tmp_path / "syn_dense.zarr"
+    cfg = make_synthetic_config(out)
+    data = convert(cfg, dense=True)
+    assert data.n_pixels == 5
+
+    g = zarr.open_group(out, mode="r")
+    assert "land_pixel_id" not in g.array_keys()
+    assert set(g.array_keys()) == {"time", "lat", "lon", "gpi", "soil_moisture"}
+    # Dense form does NOT write `.q4r/land_mask.json`.
+    assert not (out / ".q4r" / "land_mask.json").exists()
 
 
 def test_convert_writes_sidecars(tmp_path):
