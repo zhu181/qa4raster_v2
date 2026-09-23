@@ -32,14 +32,15 @@ next_qa4raster/
 │   └── decisions/             ← ADR index (docs/decisions/README.md)
 │       └── NNNN-<topic>.md    ← architecture decision records (see index)
 ├── specs/                     ← all design specifications
-│   ├── SPEC.md                ← capability map: 7 modules, dependencies, build order (APPROVED, v2)
-│   ├── SPEC-rust-core.md      ← build order 2/7 — Rust metric kernel + streaming (APPROVED, OQ3 revised v2)
-│   ├── SPEC-pyo3-bindings.md  ← build order 3/7 — Python FFI surface (APPROVED)
-│   ├── SPEC-convert.md        ← build order 1/7 — per-dataset zarr converter (APPROVED)
-│   ├── SPEC-align.md          ← build order 4/7 — pair-aligned zarr producer (APPROVED)
-│   ├── SPEC-ref-tests.md      ← build order 5/7 — integration gate (APPROVED)
-│   ├── SPEC-analysis-reader.md← build order 6/7 — user-facing Python surface (APPROVED)
-│   └── SPEC-dist.md           ← build order 7/7 — packaging + CI + release (APPROVED)
+│   ├── SPEC.md                ← capability map: 8 modules, dependencies, build order (APPROVED, v3)
+│   ├── SPEC-rust-core.md      ← build order 2/8 — Rust metric kernel + streaming (APPROVED, OQ3 revised v2; rev per ADR-0031)
+│   ├── SPEC-pyo3-bindings.md  ← build order 3/8 — Python FFI surface (APPROVED)
+│   ├── SPEC-convert.md        ← build order 1/8 — per-dataset zarr converter (APPROVED, rev D per ADR-0031)
+│   ├── SPEC-align.md          ← build order 4/8 — pair-aligned zarr producer (APPROVED, rev B per ADR-0031)
+│   ├── SPEC-preprocess.md     ← build order 5/8 — optional CDF / anomaly transforms (APPROVED, rev A per ADR-0031)
+│   ├── SPEC-ref-tests.md      ← build order 6/8 — integration gate (APPROVED)
+│   ├── SPEC-analysis-reader.md← build order 7/8 — user-facing Python surface (APPROVED, rev per ADR-0031)
+│   └── SPEC-dist.md           ← build order 8/8 — packaging + CI + release (APPROVED)
 └── tasks/                     ← (planned, populated after planning-and-task-breakdown)
 ```
 
@@ -255,7 +256,7 @@ stale state and conflicting edits, every agent follows:
 - Don't write a *new* user-facing README — one already exists at
   `README.md`. Refresh it (install / quick-start / commands /
   architecture) only when an actual change warrants it.
-- Don't re-author the spec phase. All 7 specs are approved; new
+- Don't re-author the spec phase. All 8 specs are approved; new
   modules need a fresh `SPEC-<id>.md` + an entry in
   `specs/SPEC.md` capability map, not a re-debate of the existing
   ones.

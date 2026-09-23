@@ -5,7 +5,7 @@
 > Parent capability map: `specs/SPEC.md` (v2)
 > Depends on: `specs/SPEC-rust-core.md`, `specs/SPEC-pyo3-bindings.md`,
 > `specs/SPEC-convert.md`, `specs/SPEC-align.md`
-> Status: approved (open questions resolved: Q1=A single validate subcommand, Q2=A one-per-field-per-session warnings, Q3=A auxiliary lat/lon coords)
+> Status: approved (open questions resolved: Q1=A single validate subcommand, Q2=A one-per-field-per-session warnings, Q3=A auxiliary lat/lon coords; rev per ADR-0031 adds ISMN re-bucketing responsibility: aggregate_by_station / aggregate_by_network / aggregate_by_pixel + ismn_aggregate_by config field)
 
 ## Objective
 
@@ -21,6 +21,17 @@ responsibilities:
 3. **CLI.** Provide a thin `python -m next_qa4raster validate ...`
    entry point so the user can run a validation from a terminal
    without writing Python.
+
+
+4. **ISMN re-bucketing (rev per ADR-0031).** When a comparison is
+   ISMN-derived, the analysis layer reads
+   `.q4r/ismn_stations.json` (per `SPEC-convert.md` rev D) and
+   re-buckets the per-N-entry metric results by `(pixel_id,
+   network, depth, station_id)` so the validation report can show
+   per-pixel, per-network, and per-depth aggregates. The kernel
+   emits uniform `(T, N)` per pixel; the per-station × network ×
+   depth identity is recovered here from the sidecar, not in the
+   kernel.
 
 `analysis-reader` does **not** compute metrics, do I/O orchestration
 inside the streaming loop, or define the on-disk format. Those
@@ -202,9 +213,60 @@ class ResultReader:
     def to_netcdf(self, path: Path) -> None:
         """Convert the xarray view to a single netCDF4 file.
 
-        Provided as a convenience for `qa4sm-reader` and other
-        downstream tools that prefer netCDF. Best-effort; does
         not preserve every zarr-specific detail.
+        """
+
+    # NEW (rev per ADR-0031)
+    def aggregate_by_station(
+        self,
+        metric: str,
+        *,
+        network: str | None = None,
+        depth_m: float | None = None,
+    ) -> pandas.DataFrame:
+        """Per-station aggregates for ISMN comparisons.
+
+        Returns a DataFrame indexed by
+        `(land_pixel_id, network, depth_m, station_id)` with one
+        row per unique combination, columns for the requested
+        metric's mean / std / count / n_nan.
+
+        If `network` is given, filter to that network only.
+        If `depth_m` is given, filter to that depth only.
+        Reads `.q4r/ismn_stations.json` from the aligned zarr.
+        Raises `KeyError` if the comparison is not ISMN-derived.
+        """
+
+    def aggregate_by_network(
+        self,
+        metric: str,
+        *,
+        depth_m: float | None = None,
+    ) -> pandas.DataFrame:
+        """Per-network aggregates for ISMN comparisons.
+
+        Returns a DataFrame indexed by
+        `(land_pixel_id, network, depth_m)` with one row per
+        unique combination, columns for the requested metric's
+        mean / std / count / n_nan / n_stations.
+
+        If `depth_m` is given, filter to that depth only.
+        Raises `KeyError` if the comparison is not ISMN-derived.
+        """
+
+    def aggregate_by_pixel(
+        self,
+        metric: str,
+    ) -> pandas.DataFrame:
+        """Per-pixel aggregates for ISMN comparisons.
+
+        Returns a DataFrame indexed by `land_pixel_id` with
+        columns for the requested metric's
+        mean / std / count / n_nan / n_stations / n_networks.
+
+        Works for any comparison, but for non-ISMN comparisons
+        the per-pixel value is the single metric value at that
+        pixel (no aggregation needed).
         """
 ```
 
@@ -303,11 +365,29 @@ The engineering surface is free to redesign. New canonical schema:
       "method": "percentile"
     }
   },
+  "ismn_aggregate_by": ["station", "network", "pixel"],
   "time_range": ["2017-01-01", "2021-12-31"],
   "bbox": {"south": 33.0, "west": 110.0, "north": 38.0, "east": 115.0},
   "output": "F:/DATA/runs/2025_smap_vs_ismn.zarr"
 }
 ```
+
+
+### ISMN re-bucketing config (rev per ADR-0031)
+
+`ismn_aggregate_by` is a list of one or more of `"station"`,
+`"network"`, `"pixel"` (default `["station"]`). It controls
+which of the new `ResultReader.aggregate_by_*` methods are
+pre-computed and written to the result zarr's
+`.q4r/ismn_aggregates.json` sidecar during `run_validation`.
+For each entry, the analysis layer reads
+`.q4r/ismn_stations.json` (per `SPEC-convert.md` rev D) and
+`.q4r/land_mask.json` and emits a per-N re-bucketing of the
+metric results.
+
+This field has no effect on non-ISMN comparisons — for SMAP,
+NSMC, and FY-3, the per-pixel aggregate is the single metric
+value at that pixel and no aggregation is needed.
 
 ### v1 backwards-compatibility with `neo_qa4raster` config
 
@@ -457,6 +537,14 @@ script under `tests/analysis_reader/build_fixtures.py`.
   v1+1. Legacy fields are accepted but emit
   `DeprecationWarning`.
 
+
+- When a comparison is ISMN-derived, compute the
+  `ismn_aggregate_by` aggregates during `run_validation` and
+  emit them to `.q4r/ismn_aggregates.json` (rev per ADR-0031).
+- For ISMN comparisons, `ResultReader` exposes per-station /
+  per-network / per-pixel aggregation methods that re-bucket
+  on `.q4r/ismn_stations.json` (rev per ADR-0031).
+
 ### Ask first
 
 - Adding a new top-level JSON config section. Touches every
@@ -525,12 +613,46 @@ Decisions resolved by user confirmation during draft review:
    is zero; the alternative is forcing every downstream user to
    re-attach coords themselves.
 
+
+4. **ISMN re-bucketing responsibility lives in `analysis-reader`,
+   not in `rust-core` (per ADR-0031 #8).** ISMN per-station ×
+   network × depth identity is preserved as separate N entries
+   in the kernel's uniform `(T, N)` shape. The analysis layer
+   recovers the identity by reading `.q4r/ismn_stations.json`
+   (per `SPEC-convert.md` rev D) and re-buckets the metric
+   results. The kernel does not learn a new tensor rank; the
+   analysis layer does the re-bucketing.
+
+5. **Three aggregation modes for ISMN (per ADR-0031).** The
+   analysis layer exposes `ResultReader.aggregate_by_station`,
+   `ResultReader.aggregate_by_network`,
+   `ResultReader.aggregate_by_pixel` for ISMN comparisons. All
+   three read `.q4r/ismn_stations.json` and `.q4r/land_mask.json`
+   to map back from sparse N to `(land_pixel_id, network,
+   depth_m, station_id)`. The `ismn_aggregate_by` config field
+   controls which of these are pre-computed and written to the
+   result zarr's `.q4r/ismn_aggregates.json` sidecar during
+   `run_validation`.
+
 ## Open Questions
 
 None at this revision. Future forks (multi-subcommand CLI,
 stricter deprecation policy, pixel-only coords) are v2+
 considerations and should be proposed as new decisions, not
 silently changed in place.
+
+## Changelog
+
+- **rev per ADR-0031:** ISMN re-bucketing is now a first-class
+  responsibility of the analysis layer. Three new methods on
+  `ResultReader`: `aggregate_by_station`, `aggregate_by_network`,
+  `aggregate_by_pixel`. New JSON config field
+  `ismn_aggregate_by` (default `["station"]`) controls which
+  aggregates are pre-computed and emitted to
+  `.q4r/ismn_aggregates.json`. The kernel (`SPEC-rust-core.md`),
+  `convert` (`SPEC-convert.md` rev D), and `align`
+  (`SPEC-align.md` rev B) are unchanged from their ADR-0031
+  revs.
 
 ## Handoff
 

@@ -8,6 +8,7 @@
 |-----------------|---------------------------------------------------------|---------------------------|
 | convert         | One-off Python tool that **vendors a subset of the format readers** (synthetic + csv_stations in v1; other formats are documented gaps per `docs/intent/deprecate-neo_qa4raster.md` § Success criteria 5) and writes **per-dataset** zarr on disk. Each output zarr is a self-contained, reusable asset with its own native time axis. Stays separate from the new lib; the lib never imports it. | —                         |
 | align           | Python module that takes one reference zarr + one or more comparison zarr (both produced by `convert`) and produces pair-aligned zarr ready for `rust-core`. Aligns via the reference's time axis using pytesmo's closest-pair semantics within `window_hours`. Owns temporal matching — `convert` and `rust-core` do not. Surface is a Python function; CLI comes later if needed. | convert (input zarr shape) |
+| preprocess      | Python module that applies **optional, run-time-selected transforms** to a pair-aligned zarr (output of `align`) before metric computation: **CDF matching** (per-pixel empirical CDF transform against a reference climatology) and **sliding-window anomaly** (rolling baseline subtraction). Both off by default, opt-in via `ValidationConfig`. Output shape is `(T, N)` — same as `align` output; only values are transformed. `rust-core` is not taught a new shape. | align (input zarr shape) |
 | rust-core       | The compiled library. Reads/writes zarr via `zarrs`, owns the streaming loop over chunks, implements the metric kernel (pairwise / tcol / stability / bootstrap CIs) per the schema in `specs/SCHEMA.md` (this repo's authoritative metric inventory). No knowledge of raw input formats, no temporal matching. Operates on pre-aligned `(T, N)` tensors. | —                         |
 | pyo3-bindings   | The pyo3 + maturin packaging layer that exposes the Rust core to Python. Defines the Python-callable surface: load dataset, declare metric spec, run, get results. Owns the Arrow/numpy zero-copy buffer convention. | rust-core                 |
 | analysis-reader | Python package that reads the output zarr (from Rust) as xarray / numpy and exposes it to downstream analysis / plotting code. Compatible with `qa4sm-reader` consumption patterns. | rust-core (output schema), convert (input schema must match), align (intermediate zarr) |
@@ -31,6 +32,11 @@ pyo3-bindings    exposes rust-core to Python; unblocks ref-tests + analysis-read
    ▼
 align            consumes convert outputs, produces pair-aligned zarr
                  unblocks ref-tests on real (reference, comparison) pairs
+   │
+   ▼
+preprocess       applies optional run-time transforms (CDF matching,
+                 sliding-window anomaly) on aligned zarr; output shape
+                 is unchanged (T, N); rust-core consumes unchanged
    │
    ▼
 ref-tests        pins science; gates every merge
@@ -94,3 +100,10 @@ the widest blast radius and depend on the most upstream contracts.
   self-contained per-dataset zarr with native time axes; `align`
   produces pair-aligned zarr from one reference + N comparisons.
   `rust-core` and `convert` contracts are unchanged.
+- v3 (per ADR-0031): added `preprocess` module (build order 5 of 8).
+  Capability map grows from 7 to 8 modules. `preprocess` applies
+  optional run-time transforms (CDF matching, sliding-window
+  anomaly) to aligned zarr before metric computation; output
+  shape is `(T, N)` — same as `align` output; `rust-core` is
+  not taught a new shape. No on-disk contracts changed for
+  existing modules.

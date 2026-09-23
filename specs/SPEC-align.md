@@ -4,7 +4,7 @@
 > Build order position: 4 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
 > Depends on: `specs/SPEC-convert.md` (input zarr shape + sidecars)
-> Status: approved (open questions resolved: Q1=B partial-success, Q2=A window_hours=0 allowed, Q3=A variable-only handling, harmonization out of scope for v1)
+> Status: approved (rev B: see Changelog; open questions resolved: Q1=B partial-success, Q2=A window_hours=0 allowed, Q3=A variable-only handling, harmonization out of scope for v1; rev B notes that convert now regrids to SMAP-grid sparse land pixels per ADR-0031, so the grid-equality check passes trivially)
 
 ## Objective
 
@@ -18,6 +18,14 @@ within `window_hours` of a reference timestamp.
 `align` owns temporal matching end-to-end. `convert` does not match
 (per-dataset zarr carry each dataset's native time axis). `rust-core`
 does not match (it operates on pre-aligned `(T, N)` tensors).
+
+Note (rev B, per ADR-0031): `align` continues to enforce grid
+equality between reference and comparison zarr via `array_equal(lat)`
+/ `array_equal(lon)`. After rev D of `convert`, both inputs are
+already on the SMAP 9 km EASE-Grid 2.0 sparse land-pixel grid, so
+the check passes trivially. `align` does not perform regridding
+(that's `convert`'s job per ADR-0003 + ADR-0031); it only does
+temporal matching.
 
 ### Acceptance criteria
 
@@ -120,6 +128,10 @@ def reference_driven(
             different spatial grids (different lat/lon arrays).
             Pair alignment only makes sense when the two datasets
             share the same grid.
+            (After rev D of `convert`, this should not happen in
+            practice — both inputs come from `convert` already
+            on the SMAP 9 km EASE-Grid 2.0 sparse land-pixel grid.
+            The check remains as a safety net.)
         FileNotFoundError: if a pair's reference or comparison path
             does not exist or is not a zarr group.
         RuntimeError: if writing any output fails partway through.
@@ -190,6 +202,29 @@ Why this shape:
 
 - `.q4r/inherits-from/` is human-readable provenance. `rust-core`
   does not read it; humans do.
+
+### Sparse land-pixel form (rev B, per ADR-0031)
+
+After `convert` rev D, both the reference and comparison zarr
+emit only SMAP land pixels. The aligned zarr's N axis is therefore
+`N_land_pixels`, not the full SMAP grid. The aligned zarr carries
+a `.q4r/land_mask.json` sidecar that mirrors the convert sidecar
+so the analysis layer can map back to full-grid coordinates:
+
+```
+.q4r/
+├── alignment.json
+├── inherits-from/
+│   ├── reference.txt
+│   └── comparison.txt
+└── land_mask.json       # NEW: copied / referenced from convert
+```
+
+`.q4r/land_mask.json` is identical in shape to the convert
+sidecar (see `SPEC-convert.md` § "Sparse land-pixel layout"). It
+records `n_full_pixels`, `n_land_pixels`, and `land_pixel_ids`.
+`rust-core` does not read this file; humans and the analysis
+layer (`SPEC-analysis-reader.md`) do.
 
 ## Matching Algorithm
 
@@ -364,6 +399,9 @@ Fixtures:
   matching, per ADR-0029. The Rust kernel's matching is tested
   against this reference (and against itself for reproducibility),
   not against the deprecated sibling.
+- Carry a `.q4r/land_mask.json` reference in the aligned zarr so
+  the sparse N axis can be mapped back to full-grid coordinates
+  (rev B, per ADR-0031).
 
 ### Ask first
 
@@ -451,6 +489,16 @@ mode, explicit window validation, harmonization as a separate
 step) are v2+ considerations and should be proposed as new
 decisions, not silently changed in place.
 
+## Changelog
+
+- **rev B (per ADR-0031):** Notes that `convert` rev D now
+  regrids every output to SMAP 9 km EASE-Grid 2.0 sparse
+  land-pixel form, so the grid-equality check passes trivially.
+  The aligned zarr's N axis is `N_land_pixels` (not full grid).
+  Adds a `.q4r/land_mask.json` reference sidecar. `align` does
+  not learn spatial responsibility; it continues to do temporal
+  matching only. ADR-0003 still governs.
+
 ## Handoff
 
 Downstream specs that consume this module's contract:
@@ -461,6 +509,9 @@ Downstream specs that consume this module's contract:
 - `specs/SPEC-ref-tests.md` — pins `_nearest_indices`
   reproducibility and the Rust kernel's matching agreement (per
   ADR-0029; no sibling comparison).
+- `specs/SPEC-convert.md` rev D — supplies the SMAP-grid
+  sparse land-pixel zarr that `align` consumes; the grid-
+  equality check now passes trivially.
 
 If the aligned zarr shape or the `nearest_indices` algorithm
 changes, every downstream spec must be re-reviewed.

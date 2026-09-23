@@ -3,7 +3,7 @@
 > Module id: `rust-core`
 > Build order position: 1 of 6
 > Parent capability map: `specs/SPEC.md`
-> Status: approved (OQ1=C, OQ2=B; OQ3 revised v2: alignment lives in `align` module; Phase 3 added decisions #8 time-range wiring and #9 int64-ns time axis)
+> Status: approved (OQ1=C, OQ2=B; OQ3 revised v2: alignment lives in `align` module; Phase 3 added decisions #8 time-range wiring and #9 int64-ns time axis; rev per ADR-0031 adds decisions #10 land-pixel iteration and #11 uniform (T, N) shape)
 
 ## Objective
 
@@ -19,6 +19,17 @@ authored in `specs/SCHEMA.md` (this repo's authoritative metric
 inventory, transcribed from the deprecated sibling's
 `neo_qa4raster/io/schema.py` `PAIRWISE_METRICS` / `TCOL_METRICS` /
 `STABILITY_METRICS` tables). The engineering side is free.
+
+
+As of rev per ADR-0031, the kernel's per-pixel iteration is over
+land pixels only (`N_land_pixels`), not the full SMAP grid.
+`DatasetStore` (internal, not in the public API) gains an optional
+`land_pixel_id: Vec<i64>` field (default empty for legacy
+dense-form fixtures) that maps the N-axis index to the full-grid
+SMAP pixel index. The kernel sees uniform `(T, N)` for every
+comparison regardless of dataset — ISMN is flat 2-D with
+per-station metadata in `.q4r/ismn_stations.json` (per
+ADR-0031 #8), not multi-dimensional.
 
 ### Acceptance criteria
 
@@ -99,6 +110,7 @@ crates/rust-core/
 │   ├── api.rs              # the stable surface pyo3-bindings consumes
 │   ├── dataset/
 │   │   ├── mod.rs          # DatasetStore: typed handle over a zarr group
+│   │   │                   # (rev per ADR-0031: gains optional land_pixel_id: Vec<i64>)
 │   │   ├── reader.rs       # zarrs read of a single dataset
 │   │   └── schema.rs       # metric schema; source-of-truth is specs/SCHEMA.md
 │   │                       # (this repo's authoritative metric inventory)
@@ -184,6 +196,29 @@ This API is deliberately small: one entry point, one config struct,
 one summary struct. Everything else (chunk sizing, parallel pool
 size, log level) goes through environment variables or a separate
 `tune()` function — not through `ValidationConfig`.
+
+
+### Sparse land-pixel form (rev per ADR-0031)
+
+The public API contract (`DatasetRef`, `ValidationConfig`,
+`MetricSpec`) is **unchanged** — the kernel's input boundary still
+sees `(T, N)` for every comparison. The difference between
+sparse-form (the v1 default after `convert` rev D) and
+dense-form (legacy fixtures) is captured internally in
+`DatasetStore` only:
+
+- For sparse-form datasets, `DatasetStore.land_pixel_id: Vec<i64>`
+  is populated from the input zarr's `.q4r/land_mask.json` sidecar
+  (length = N = N_land_pixels).
+- For dense-form legacy fixtures (or when the sidecar is absent),
+  `land_pixel_id` is an empty `Vec` and N is the full grid.
+
+The kernel does **not** branch on which form is in use — it
+always iterates N columns via the per-pixel-batch streaming model
+(decision #4). The `land_pixel_id` field exists solely so the
+result-store writer (`crates/rust-core/src/output/writer.rs`,
+per ADR-0027) can emit the per-pixel full-grid coordinates in
+its auxiliary arrays when the sidecar is present.
 
 ## Code Style
 
@@ -462,6 +497,29 @@ resolved by user confirmation:
    `datetime64[ns]` extension dtypes into the input stores — rust-core
    reads `int64`.
 
+10. **Per-pixel iteration over land pixels only (per ADR-0031).**
+    The kernel iterates over `N_land_pixels` columns for
+    sparse-form datasets (the v1 default after `convert` rev D).
+    For dense-form legacy fixtures (`land_pixel_id` empty), N is
+    the full SMAP grid. The kernel does not branch on the form;
+    it always iterates N columns. `DatasetStore.land_pixel_id:
+    Vec<i64>` (default empty, internal only) carries the
+    sparse→full mapping when present, populated from
+    `.q4r/land_mask.json` on the input zarr. The result-store
+    writer (per ADR-0027) emits the per-pixel full-grid
+    coordinates in its auxiliary arrays when the sidecar is
+    present.
+
+11. **Uniform `(T, N)` shape across all comparisons (per
+    ADR-0031 #8).** ISMN is flat 2-D `(T, N)`, not
+    multi-dimensional. Per-station × network × depth identity is
+    preserved as separate N entries in the kernel's uniform
+    `(T, N)` shape; per-pixel / per-network aggregates are
+    computed by the analysis layer (`SPEC-analysis-reader.md`) via
+    re-bucketing on `.q4r/ismn_stations.json`. The kernel does
+    not learn a new tensor rank and the public API
+    (`ValidationConfig`, `DatasetRef`) is unchanged.
+
 ## Handoff
 
 Downstream specs that consume this module's contract:
@@ -471,6 +529,10 @@ Downstream specs that consume this module's contract:
 - `specs/SPEC-ref-tests.md` — pins metric equivalence.
 - `specs/SPEC-dist.md` — packages this crate into wheels.
 
+- `specs/SPEC-convert.md` rev D — supplies sparse-form land-pixel-only zarr; `land_pixel_id` in `DatasetStore` is populated from the convert output's `.q4r/land_mask.json` sidecar.
+- `specs/SPEC-align.md` rev B — supplies pair-aligned zarr whose N axis is `N_land_pixels` (sparse); the grid-equality check now passes trivially because convert already regridded.
+- `specs/SPEC-analysis-reader.md` rev per ADR-0031 — re-buckets ISMN results on `.q4r/ismn_stations.json` for per-pixel / per-network / per-depth aggregates.
+- `specs/SPEC-preprocess.md` (new) — the kernel still consumes uniform `(T, N)`; preprocess transforms values only, not shape.
 After this spec is approved, the next step is to author the specs
 for the modules that depend on this one's contract — `pyo3-bindings`
 next, since it directly consumes the `api.rs` surface, then
@@ -499,3 +561,12 @@ follows its own spec approval.
   result schema gains three additive 1-D arrays (the ref-tests
   schema-compatibility exact-set assertion was updated in the
   same change).
+- rev per ADR-0031: Per-pixel iteration is over `N_land_pixels` for
+  sparse-form datasets (the v1 default after `convert` rev D).
+  `DatasetStore` gains optional `land_pixel_id: Vec<i64>` (default
+  empty, internal only). Uniform `(T, N)` shape across all
+  comparisons; ISMN is flat 2-D, not multi-dimensional. The kernel
+  does not branch on dataset form. The public API (`ValidationConfig`,
+  `DatasetRef`, `MetricSpec`) is unchanged. The per-pixel-batch
+  streaming model (decision #4) and the metric catalog
+  (`specs/SCHEMA.md` / ADR-0029) are unchanged.

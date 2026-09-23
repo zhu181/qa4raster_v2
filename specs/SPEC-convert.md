@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev B: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output)
+> Status: approved (rev D: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D)
 
 ## Objective
 
@@ -18,6 +18,16 @@ own native time axis — no reference- or pair-specific alignment
 happens here. The output zarr can then be mixed-and-matched across
 different (reference, comparison) configurations by the `align`
 module.
+
+As of rev D (per
+[`docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md`](../docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md)),
+`convert` is also responsible for re-gridding each input dataset
+onto a fixed target grid (SMAP 9 km EASE-Grid 2.0) and emitting a
+sparse land-pixel-only zarr by default. This is what makes
+cross-dataset validation possible: every convert output is on the
+same grid and indexed by the same land-pixel ordering, so `align`'s
+grid-equality check passes trivially and `rust-core` iterates
+over real data only.
 
 `convert` is **not** part of the runtime library. It is a one-off
 data-preparation tool. The library never imports it.
@@ -74,6 +84,7 @@ data-preparation tool. The library never imports it.
 | Reader reuse | Vendor the subset of format readers this repo actually exercises (synthetic + csv_stations in v1) | Don't re-implement format-specific quirks; per [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md) § Success criteria 5, other formats are documented gaps. |
 | zarr I/O | `zarr-python` v3 | Matches the Phase-2 fixtures (`fixtures/build.py`) and `rust-core`'s writer, both of which emit zarr v3. `zarrs` 0.23 auto-detects v2/v3, so a v3 output is readable by `rust-core` either way; choosing v3 keeps the whole pipeline consistent and halves the per-chunk file count. |
 | Numeric | `numpy` + `pandas` | Standard for the conversion layer. |
+| Regrid / re-sampling | `scipy.ndimage` (bilinear for NSMC), custom temporal compositing (FY-3), custom point-to-grid (ISMN) | Sparse re-projection onto SMAP 9 km EASE-Grid 2.0 grid; lives in `convert` per ADR-0031 #6 |
 | CLI | `argparse` | Standard. |
 | Packaging | Standalone Python package `next_qa4raster_convert`, installable via `pip install -e .` from `tools/convert/` | Keeps it cleanly out of the runtime library. |
 | Config | JSON, one dataset per file | Easy to template, easy to diff. |
@@ -193,6 +204,78 @@ Chunking:
   This is the data path; chunking here is what `rust-core` will
   pick up via `zarrs`.
 - `lat`, `lon`, `gpi` chunked as one chunk of full length.
+
+### Sparse land-pixel layout (rev D, per ADR-0031 #7)
+
+The default output form is sparse over SMAP land pixels. The on-disk
+shape is:
+
+```
+<output>.zarr/
+├── time                          # 1-D int64 ns, full T (single chunk)
+├── land_pixel_id                 # 1-D int64, sparse index into the SMAP grid (N entries)
+├── lat                           # 1-D float64, length N (only land pixels)
+├── lon                           # 1-D float64, length N (only land pixels)
+├── gpi                           # 1-D int64, length N (only land pixels)
+├── soil_moisture                 # 2-D float64, shape (T, N), NaN where missing
+├── soil_moisture_flag            # 2-D uint8, shape (T, N) (optional)
+├── zarr.json                     # zarr v3 group metadata
+└── .q4r/
+    ├── chunk_hint.json
+    ├── source.json
+    ├── land_mask.json            # NEW: full-grid index <-> sparse mapping
+    └── ismn_stations.json        # NEW: only present for ISMN convert outputs
+```
+
+Chunking under the sparse layout: same rules as the dense layout
+above (`time` single chunk of full T; `<variable>` chunked
+`(min(T, 365), min(N, chunk_hint_pixels))`; `land_pixel_id`,
+`lat`, `lon`, `gpi` single chunk of full length).
+
+#### `.q4r/land_mask.json` (NEW, per ADR-0031 #7)
+
+```json
+{
+  "version": 1,
+  "target_grid": "smap_9km_ease_grid_2",
+  "n_full_pixels": 9634952,
+  "n_land_pixels": 2942681,
+  "land_pixel_ids": [0, 1, 2, 7, 12, ...]
+}
+```
+
+- `land_pixel_ids` is the array of full-grid pixel indices that
+  are land (i.e. `convert`'s N entries correspond to these
+  full-grid indices in ascending order).
+- `rust-core` reads this to know the sparse→full mapping; the
+  analysis layer (`SPEC-analysis-reader.md`) also reads it to
+  map sparse N back to full-grid coordinates for plots.
+
+#### `.q4r/ismn_stations.json` (NEW, per ADR-0031 #8, only for ISMN)
+
+```json
+{
+  "version": 1,
+  "n_stations": 412,
+  "columns": ["land_pixel_id", "network", "depth_m", "station_id", "lat", "lon", "original_timestamp_index"],
+  "rows": [
+    [142857, "COSMOS", 0.05, "COSMOS-001", -33.61, 150.74, 0],
+    ...
+  ]
+}
+```
+
+- `rows` is parallel to the `lat` / `lon` arrays in the zarr
+  root — i.e. row K corresponds to `lat[K]`, `lon[K]`,
+  `gpi[K]`, and the N-th axis column of `soil_moisture`.
+- `original_timestamp_index` points into the `time` array for
+  each station's first observation; subsequent observations
+  follow the time axis.
+- The analysis layer (`SPEC-analysis-reader.md`) re-buckets
+  results by `(land_pixel_id, network, depth_m)` to produce
+  per-pixel / per-network / per-depth aggregates. **No
+  aggregation happens in `convert` or `rust-core`** — every
+  station × network × depth stays distinct.
 
 ### Sidecar hint format (`.q4r/chunk_hint.json`)
 
@@ -391,6 +474,13 @@ Fixtures:
   the **input** zarr; `align` writes the **intermediate** zarr;
   `rust-core` writes the **output** zarr. Three different stores
   with three different consumers.
+- Skip regridding. Every convert output must be on the SMAP 9 km
+  EASE-Grid 2.0 sparse land-pixel grid (rev D, per ADR-0031 #6
+  and #7). Datasets with no overlap to land pixels produce an
+  empty land-pixel zarr (N=0).
+- Aggregate ISMN stations within a pixel. Each station ×
+  network × depth is its own N entry; no mean anywhere (rev D,
+  per ADR-0031 #8).
 - Hold the GIL during long zarr writes in a way that other Python
   threads can't progress. (Not a Rust layer, but the principle
   applies: I/O-heavy Python code should yield.)
@@ -501,6 +591,43 @@ Decisions resolved by user confirmation during draft review:
    Cross-references: ADR-0030,
    [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md).
 
+6. **Regrid-to-SMAP-grid lives in `convert` (per ADR-0031).** Every
+   `convert` invocation re-grids its input onto the **SMAP 9 km
+   EASE-Grid 2.0** target grid as part of the convert step. SMAP
+   itself is the identity transform. NSMC and FY-3 use bilinear
+   re-sampling. ISMN uses point-to-grid (each station assigned to
+   its containing SMAP pixel). FY-3 swath → SMAP grid uses
+   temporal compositing within a configurable window (mean of all
+   swath observations whose footprint overlaps the pixel and
+   whose observation time falls inside the window; NaN if no
+   observations). Target grid is fixed (always SMAP 9 km EASE-Grid
+   2.0); ISMN-as-target is not supported in v1. The grid-equality
+   check in `align` now passes trivially because every convert
+   output is already on the SMAP grid. Per ADR-0003, temporal
+   matching stays in `align`; this decision moves *spatial*
+   alignment (not temporal) into `convert`.
+
+7. **Sparse land-pixel-only is the new default output form (per
+   ADR-0031).** The convert output zarr stores only the SMAP land
+   pixels (~30% of the full grid). The N axis is indexed by a
+   sparse `land_pixel_id`. A sidecar `.q4r/land_mask.json`
+   records the mapping back to full-grid pixel coordinates.
+   Storage shrinks by ~3.3× and the metric kernel iterates over
+   real data only. Dense full-grid output is **not supported** in
+   v1.
+
+8. **ISMN stays flat 2-D `(T, N)`, not multi-dimensional (per
+   ADR-0031).** Every ISMN station × network × depth combination
+   becomes its own pseudo-pixel in the N axis. **No mean /
+   aggregation anywhere**, even when multiple stations from the
+   same network at the same depth land in the same SMAP pixel.
+   A sidecar `.q4r/ismn_stations.json` maps each N index back to
+   `(pixel_id, network, depth, station_id, lat, lon,
+   original_timestamp)`. Per-pixel / per-network / per-depth
+   aggregates are computed by the analysis layer
+   (`SPEC-analysis-reader.md`) by re-bucketing on the sidecar
+   keys. `rust-core` sees uniform `(T, N)` for every comparison.
+
 ## Changelog
 
 - **rev A (original):** OQ1 = `datetime64[ns]`.
@@ -530,6 +657,19 @@ Decisions resolved by user confirmation during draft review:
   (new STM-direct reader, no pyarrow). `DatasetConfig` grows a
   `reader_options` field. Adds `h5py` to
   `tools/convert/pyproject.toml`.
+- **rev D (per ADR-0031):** Three contract additions. (#6)
+  Regrid-to-SMAP-grid lives in `convert` (NSMC bilinear, FY-3
+  temporal compositing, ISMN point-to-grid, SMAP identity). (#7)
+  Sparse land-pixel-only is the new default output form;
+  `.q4r/land_mask.json` records the sparse→full-grid mapping.
+  (#8) ISMN stays flat 2-D `(T, N)`; each station × network ×
+  depth is its own N entry with metadata in
+  `.q4r/ismn_stations.json`; per-pixel / per-network aggregates
+  are computed by the analysis layer (`SPEC-analysis-reader.md`)
+  via re-bucketing. The grid-equality check in `align` now
+  passes trivially. The temporal-matching responsibility stays
+  in `align` per ADR-0003.
+
 
 ## Open Questions
 
