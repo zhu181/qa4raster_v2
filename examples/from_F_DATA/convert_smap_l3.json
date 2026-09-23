@@ -3,7 +3,7 @@
     "short_name": "smap_spl3smpe_20170628",
     "reader": "geo_raster_file",
     "storage_path": "F:/DATA/smap",
-    "variable": "soil_moisture",
+    "variable": "sm",
     "bbox": [-90.0, -180.0, 90.0, 180.0],
     "reader_options": {
       "format": "hdf5_smap",
