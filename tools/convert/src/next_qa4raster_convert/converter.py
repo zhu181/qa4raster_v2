@@ -15,7 +15,11 @@ gaps. This module imports nothing from the deprecated sibling.
 
 from __future__ import annotations
 
+import logging
+import os
+import re
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +31,8 @@ from next_qa4raster_convert.errors import ConvertError
 from next_qa4raster_convert.readers.base import ReaderError
 from next_qa4raster_convert.readers.models import Dataset, DatasetVariable
 from next_qa4raster_convert.readers.registry import READER_REGISTRY, get_reader
+
+_LOGGER = logging.getLogger("next_qa4raster_convert")
 
 
 @dataclass
@@ -112,6 +118,61 @@ def _to_time_ns(times: Any) -> np.ndarray:
     return np.asarray(times.to_numpy(dtype="datetime64[ns]")).astype(np.int64)
 
 
+def _count_candidate_files(
+    storage_path: str,
+    filename_glob: str,
+    time_range: tuple[Any, Any],
+) -> tuple[int, str, str]:
+    """Walk ``storage_path`` and count files matching ``filename_glob`` whose
+    name parses to a date inside ``time_range``.
+
+    Best-effort pre-discovery used purely for user-visible progress logging
+    (``reader._list_files_for_period`` is the source of truth — this walk
+    exists so the user running a 23-year NSMC / 1400-day SMAP archive can
+    see the scope before the first per-file read begins). Returns the
+    matched count plus the earliest / latest date string observed
+    (formatted as ``YYYY-MM-DD``), or ``(0, "", "")`` when nothing matches.
+    """
+    root = Path(storage_path)
+    if not root.is_dir():
+        return 0, "", ""
+    start, end = sorted(time_range)
+    # Normalise to naive midnight so the half-open date compare below
+    # matches the reader's own date parsing (which yields ``datetime``).
+    import datetime as _dt
+
+    start_d = start.date() if isinstance(start, _dt.datetime) else start
+    end_d = end.date() if isinstance(end, _dt.datetime) else end
+
+    matched = 0
+    min_date: _dt.date | None = None
+    max_date: _dt.date | None = None
+    date_re = re.compile(r"(20\d{2})(\d{2})(\d{2})")
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            if not fnmatch(name, filename_glob):
+                continue
+            m = date_re.search(name)
+            if m is None:
+                m = date_re.search(dirpath)
+            if m is None:
+                continue
+            try:
+                d = _dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            except ValueError:
+                continue
+            if not (start_d <= d <= end_d):
+                continue
+            matched += 1
+            if min_date is None or d < min_date:
+                min_date = d
+            if max_date is None or d > max_date:
+                max_date = d
+    return matched, (min_date.isoformat() if min_date else ""), (
+        max_date.isoformat() if max_date else ""
+    )
+
+
 def convert(config: ConvertConfig) -> ConvertedData:
     """Run the full conversion for one dataset config.
 
@@ -120,12 +181,28 @@ def convert(config: ConvertConfig) -> ConvertedData:
     atomically writes the per-dataset zarr v3 store and its sidecars.
     """
     output = Path(config.output)
+    time_range_str = (
+        f"[{config.time_range[0].isoformat()}, {config.time_range[1].isoformat()}]"
+    )
+
+    _LOGGER.info(
+        "convert: dataset=%s reader=%s bbox=%s time_range=%s output=%s",
+        config.dataset.short_name,
+        config.dataset.reader,
+        config.dataset.bbox,
+        time_range_str,
+        output,
+    )
 
     if (
         config.idempotency == "mtime"
         and output.exists()
         and _output_is_up_to_date(output, config.dataset.storage_path)
     ):
+        _LOGGER.info(
+            "convert: output is up-to-date (mtime idempotency), skipping rewrite: %s",
+            output,
+        )
         return _read_back(output, config)
 
     reader = build_reader(config)
@@ -135,13 +212,49 @@ def convert(config: ConvertConfig) -> ConvertedData:
             "no grid points in the requested bbox",
             context={"bbox": config.dataset.bbox, "reader": config.dataset.reader},
         )
+    _LOGGER.info(
+        "convert: selected %d grid points from bbox=%s", len(gpis), config.dataset.bbox
+    )
 
+    # Pre-discover candidate files so the user sees the scope of the run
+    # before the first per-file read. This is a best-effort count only;
+    # the reader's own _list_files_for_period is the source of truth.
+    filename_glob = str(config.dataset.reader_options.get("filename_glob", "*"))
+    n_candidates, first_date, last_date = _count_candidate_files(
+        config.dataset.storage_path, filename_glob, config.time_range
+    )
+    if n_candidates > 0:
+        _LOGGER.info(
+            "convert: discovered %d candidate files in %s (date range %s .. %s)",
+            n_candidates,
+            config.dataset.storage_path,
+            first_date,
+            last_date,
+        )
+    else:
+        _LOGGER.warning(
+            "convert: discovered 0 candidate files in %s (glob=%s, time_range=%s); "
+            "reader.read() will report empty if no files exist on disk",
+            config.dataset.storage_path,
+            filename_glob,
+            time_range_str,
+        )
+
+    _LOGGER.info(
+        "convert: starting read for up to %d day(s) in %s", n_candidates, time_range_str
+    )
     result = reader.read(gpis, lons, lats, config.time_range)
     if result.is_empty():
         raise ConvertError(
             "reader returned no observations in the requested time range",
             context={"time_range": config.time_range},
         )
+    _LOGGER.info(
+        "convert: read complete, %d timesteps x %d gpis, variables=%s",
+        result.times.size,
+        len(gpis),
+        list(result.data),
+    )
 
     time_ns = _to_time_ns(result.times)
     var_names = list(result.data)
@@ -171,6 +284,13 @@ def convert(config: ConvertConfig) -> ConvertedData:
         flags=flags,
     )
 
+    _LOGGER.info(
+        "convert: writing zarr to %s shape=(T=%d, N=%d) variables=%s",
+        output,
+        data.n_timesteps,
+        data.n_pixels,
+        list(data.values),
+    )
     writer.write_dataset_zarr(
         output_dir=output,
         time_ns=data.time_ns,
@@ -181,6 +301,13 @@ def convert(config: ConvertConfig) -> ConvertedData:
         flags=data.flags or None,
         chunk_hint_pixels=config.chunk_hint_pixels,
         config=config,
+    )
+    _LOGGER.info(
+        "convert: done — %s: %d timesteps x %d pixels, arrays=%s",
+        output,
+        data.n_timesteps,
+        data.n_pixels,
+        list(data.values),
     )
     return data
 
