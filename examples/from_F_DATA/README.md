@@ -116,3 +116,56 @@ metric arrays unless both satellites' smoke zarrs cover an
 overlapping window. To get real tcol values, re-run the
 converts over a shared date range and update the validate
 config's `time_range`.
+
+### FY-3C and FY-3D convert configs
+
+The FY-3 satellite constellation has three active MWRI missions
+with the same on-disk layout (`FY3{sat}_MWRI_{pass}_{date}.TIFF`
+under `F:/DATA/验证数据/卫星数据/FY3{sat}/{year}/`). Two
+sibling smoke configs round out the FY-3 coverage:
+
+| File | Satellite | Smoke day | Output zarr |
+|---|---|---|---|
+| `convert_fy3c_2017.json` | FY-3C (template_vars.sat=`"C"`) | 2017-01-01 | `F:/DATA/zarr/fy3c_mwri_20170101.zarr` |
+| `convert_fy3d_2018.json` | FY-3D (template_vars.sat=`"D"`) | 2018-01-01 | `F:/DATA/zarr/fy3d_mwri_20180101.zarr` |
+
+The reader branches only on the `template_vars.sat` value — the
+rest of the config (grid, date regex, filename glob, parallel_io)
+is identical to `convert_fy3b_2010.json`. To ingest the
+descending pass, flip `template_vars.pass` from `"A"` to `"D"`.
+
+Run order (these depend on no other config):
+
+```bash
+python -m next_qa4raster_convert convert --config examples/from_F_DATA/convert_fy3c_2017.json
+python -m next_qa4raster_convert convert --config examples/from_F_DATA/convert_fy3d_2018.json
+```
+
+### Multi-comparison validate config
+
+`validate_fy3_all_ismn.json` is a **structural smoke test** for
+the multi-comparison JSON shape: ISMN as the reference, with
+three comparisons (FY-3B, FY-3C, FY-3D). Like
+`validate_smap_fy3b_ismn.json`, this is meant to verify the
+config schema and the validate CLI's ability to ingest an
+arbitrary-length `comparisons` array — not to produce real
+metric values out of the box.
+
+**Time-range mismatch caveat.** The four per-dataset smoke
+zarrs cover disjoint days (FY-3B 2010-11-11, FY-3C 2017-01-01,
+FY-3D 2018-01-01, ISMN 2010-07-22..23). The validate config
+uses `2017-06-28` as a placeholder, which means the validate
+run will produce empty metric arrays as written.
+
+For a runnable end-to-end multi-comparison, pick a shared day
+and re-run the four converts against it. Easiest option:
+extend FY-3C / FY-3D / ISMN's convert configs to also cover
+2010-11-11 (FY-3B's smoke day) and update this validate
+config's `time_range` to `["2010-11-11", "2010-11-11"]`. The
+note at the top of `validate_fy3_all_ismn.json` restates this.
+
+Run:
+
+```bash
+python -m next_qa4raster validate examples/from_F_DATA/validate_fy3_all_ismn.json
+```
