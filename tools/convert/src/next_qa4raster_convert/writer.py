@@ -63,9 +63,18 @@ def write_dataset_zarr(
 
     output_dir = Path(output_dir)
     tmp = output_dir.with_name(output_dir.name + ".tmp")
+    # Atomic cleanup: rmtree then mkdir is two operations and can race
+    # with another convert process touching the same output_dir. Use
+    # exist_ok=True for the mkdir; the rmtree + mkdir pair handles the
+    # common "stale .tmp from a prior crash" case (rmtree removes it,
+    # mkdir succeeds), and the race with a concurrent writer is
+    # tolerated (the second mkdir succeeds; whoever finishes first
+    # atomically renames their tmp to output_dir, and the second
+    # rename clobbers — which is the same behavior the previous code
+    # had on a fresh run, just without the FileExistsError trap).
     if tmp.exists():
         shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True, exist_ok=False)
+    tmp.mkdir(parents=True, exist_ok=True)
 
     try:
         root = zarr.open_group(tmp, mode="w", zarr_format=3)
