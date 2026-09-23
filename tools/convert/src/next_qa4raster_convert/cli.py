@@ -11,6 +11,7 @@ no I/O.
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from pathlib import Path
 
@@ -40,6 +41,17 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Wire up the stdlib logging channel so the converter's progress
+    # checkpoints (commit 4d605cf) reach the terminal. Without this,
+    # Python's logging module has no handler attached and the INFO
+    # log lines are silently dropped. INFO level by default; the
+    # final summary stays on stdout via print() below.
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        stream=sys.stderr,
+    )
+
     parser = _build_parser()
     args = parser.parse_args(argv)
 
