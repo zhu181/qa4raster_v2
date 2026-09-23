@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -38,11 +39,19 @@ def write_dataset_zarr(
     flags: dict[str, np.ndarray] | None = None,
     chunk_hint_pixels: int = 256,
     config: ConvertConfig | None = None,
+    files: Sequence[Path] | None = None,
 ) -> Path:
     """Atomically write a per-dataset zarr v3 group.
 
     Writes to ``<output>.tmp`` then renames, so a mid-write crash never
     leaves a half-written zarr. Returns the final output path.
+
+    When ``files`` is supplied, the provenance sidecar's
+    ``source_file_hashes`` map is scoped to that exact set instead of
+    walking the full ``storage_path`` — keeps the first-run hash cost
+    bounded by what was actually read. See
+    ``tools/convert/src/next_qa4raster_convert/sidecars.py`` for the
+    cache contract (SPEC-convert.md OQ3 = A).
     """
     if not values:
         raise ConvertError("no value arrays to write")
@@ -99,6 +108,7 @@ def write_dataset_zarr(
                 n_pixels=n_p,
                 n_timesteps=n_t,
                 converter_version="next_qa4raster_convert " + _version(),
+                files=files,
             )
         else:
             _write_minimal_sidecars(tmp, n_t, n_p, chunk_hint_pixels)

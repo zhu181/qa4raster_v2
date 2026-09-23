@@ -31,7 +31,7 @@
     }
   },
   "time_range": ["2017-06-28", "2017-06-28"],
-  "chunk_hint_pixels": 256,
+  "chunk_hint_pixels": 4096,
   "idempotency": "mtime",
   "output": "F:/DATA/zarr/smap_spl3smpe_20170628.zarr"
 }

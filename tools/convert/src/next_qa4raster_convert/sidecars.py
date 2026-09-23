@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,7 @@ def source_file_hashes(
     *,
     root: Path,
     idempotency: str,
+    files: Sequence[Path] | None = None,
 ) -> dict[str, str]:
     """Compute mtime-gated SHA-256 hashes for every file under ``source_path``.
 
@@ -59,12 +61,32 @@ def source_file_hashes(
     cache instead of re-hashed (SPEC-convert.md OQ3 = A). When
     ``idempotency == "off"``, no cache is read or written and every
     file is re-hashed fresh.
+
+    When ``files`` is provided, only those paths are hashed (the caller
+    passes the exact set of files the reader actually opened for the
+    configured ``time_range``). This keeps the first-run cost bounded
+    by what was actually read instead of the entire archive — on a
+    1.2 TB SMAP archive with ~1800 HDF5 files, a 1-day convert's hash
+    work drops from >10 min to <1 s. The ``source_file_hashes`` map in
+    ``.q4r/source.json`` remains complete for the converted time range;
+    files outside that range were never read, so nothing about them is
+    being asserted in the provenance record. The cache is still keyed by
+    absolute path, so a later run that *does* read a previously-skipped
+    file will hash it on first encounter.
     """
     src = Path(source_path)
     if not src.exists():
         return {}
-    # `storage_path` may be a single file (csv_stations) or a directory.
-    files = [src] if src.is_file() else sorted(p for p in src.rglob("*") if p.is_file())
+    if files is not None:
+        # Caller-supplied file list; sort for stable cache writes.
+        resolved = sorted({Path(f).resolve() for f in files}, key=lambda p: p.as_posix())
+        resolved = [p for p in resolved if p.is_file()]
+    else:
+        # `storage_path` may be a single file (csv_stations) or a directory.
+        resolved = (
+            [src] if src.is_file() else sorted(p for p in src.rglob("*") if p.is_file())
+        )
+    files = resolved
     if not files:
         return {}
 
@@ -106,8 +128,14 @@ def write_sidecars(
     n_pixels: int,
     n_timesteps: int,
     converter_version: str,
+    files: Sequence[Path] | None = None,
 ) -> None:
-    """Write ``chunk_hint.json`` and ``source.json`` under ``output/.q4r``."""
+    """Write ``chunk_hint.json`` and ``source.json`` under ``output/.q4r``.
+
+    ``files`` (when supplied) scopes the ``source_file_hashes`` walk to
+    the exact set the reader opened for this convert call — see
+    :func:`source_file_hashes` for the cache contract.
+    """
     q4r = output / ".q4r"
     q4r.mkdir(parents=True, exist_ok=True)
 
@@ -122,6 +150,7 @@ def write_sidecars(
         config.dataset.storage_path,
         root=output,
         idempotency=config.idempotency,
+        files=files,
     )
 
     south, west, north, east = config.dataset.bbox

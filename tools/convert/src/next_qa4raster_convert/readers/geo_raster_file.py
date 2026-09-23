@@ -1142,7 +1142,7 @@ class GeoRasterFileReader(BaseReader):
         loaded.sort(key=lambda x: x[0])
         times = pd.DatetimeIndex([d for d, _ in loaded])
         if times.size == 0:
-            return ReadResult(times=times, data={})
+            return ReadResult(times=times, data={}, files=[path for _, path in files])
 
         # Sub-sample if requested.
         if self._opts.subsample > 1:
@@ -1207,7 +1207,12 @@ class GeoRasterFileReader(BaseReader):
             "lon": np.asarray([float(v) for v in lons], dtype=np.float64),
             "lat": np.asarray([float(v) for v in lats], dtype=np.float64),
         }
-        return ReadResult(times=times, data=out_data, meta=meta)
+        return ReadResult(
+            times=times,
+            data=out_data,
+            meta=meta,
+            files=[path for _, path in files],
+        )
 
     # -- lifecycle ---------------------------------------------------------
 

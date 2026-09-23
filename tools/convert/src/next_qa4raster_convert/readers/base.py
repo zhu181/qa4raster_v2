@@ -26,6 +26,7 @@ from __future__ import annotations
 import abc
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -47,11 +48,19 @@ class ReadResult:
     grid points in the request.
 
     ``meta`` exposes static per-gpi metadata (lat, lon, gpi, ...).
+
+    ``files`` is the list of source files the reader actually opened
+    for this call (best-effort: ``None`` for readers that don't track
+    it). The converter passes it to ``source_file_hashes`` so the
+    provenance hash work stays bounded by what was read instead of
+    the entire archive. Defaults to ``None`` for backwards compat
+    with vendored readers.
     """
 
     times: pd.DatetimeIndex
     data: dict[str, np.ndarray] = field(default_factory=dict)
     meta: dict[str, np.ndarray] = field(default_factory=dict)
+    files: list[Path] | None = None
 
     def is_empty(self) -> bool:
         if not self.times.size:
