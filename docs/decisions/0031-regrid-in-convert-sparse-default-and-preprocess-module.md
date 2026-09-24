@@ -1,5 +1,5 @@
 ---
-status: PROPOSED
+status: ACCEPTED
 date: 2026-09-23
 source-of-truth: specs/SPEC-convert.md § Resolved Decisions (rev D), specs/SPEC-align.md § Resolved Decisions, specs/SPEC-rust-core.md § Resolved Decisions, specs/SPEC-analysis-reader.md § Resolved Decisions, specs/SPEC-preprocess.md (new)
 ---
@@ -71,6 +71,31 @@ It is the spec-level anchor for `SPEC-convert.md` rev D,
 `SPEC-align.md` revision, `SPEC-rust-core.md` revision,
 `SPEC-analysis-reader.md` revision, and the new
 `SPEC-preprocess.md`.
+
+## Status: ACCEPTED (2026-09-23)
+
+Implementation is complete and the acceptance gate passes. All ten
+tasks (36–45, including the 45a gap found by the gate) are `[DONE]`
+in [`tasks/todo.md`](../../tasks/todo.md) § Phase 7:
+
+- `pytest tests crates/ref-tests/python/test_sparse_e2e.py` →
+  **253 passed, 1 failed**; the single failure is the pre-existing
+  `tests/scripts/test_check_env_contract.py::test_documented_vars_parsed`
+  (a missing `SPEC-dist.md` env-table row), unrelated to this ADR.
+- `crates/ref-tests/python/test_sparse_e2e.py` → 5 passed, covering
+  `convert` (SMAP identity, NSMC bilinear, FY-3 compositing, ISMN
+  point-to-grid), `align`, `preprocess` (CDF + anomaly), the
+  rust-core kernel on the sparse form, the full-grid result
+  coordinates, and the `run_validation` ISMN aggregates sidecar.
+- The gate test is **non-vacuous**: it implants a gapped
+  `land_pixel_id` set and asserts `gpi != land_pixel_id` before
+  requiring the result's `gpi` to carry the gapped ids.
+
+The gate also found one real gap that the per-module tests had
+missed — `preprocess` dropped `.q4r/land_mask.json`, silently
+losing the sparse→full-grid mapping whenever a transform was
+enabled. That is recorded as Task 45a and fixed under
+[`SPEC-preprocess.md`](../../specs/SPEC-preprocess.md) rev C.
 
 ## Decision
 

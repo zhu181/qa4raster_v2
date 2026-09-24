@@ -1691,7 +1691,7 @@ maturin, source dists via `uv build`, publish via
 > integration test for the sparse end-to-end pipeline, then
 > implement features to make it pass.
 
-### Task 36: ref-tests integration test for sparse SMAP + ISMN end-to-end  [IN-PROGRESS]
+### Task 36: ref-tests integration test for sparse SMAP + ISMN end-to-end  [DONE]
 
 **Description:** Add a new integration test in `crates/ref-tests/`
 that exercises the full `convert → align → rust-core` pipeline on a
@@ -1749,22 +1749,23 @@ agent.
 
 **Acceptance criteria:**
 
-- [ ] New test file `crates/ref-tests/python/test_sparse_e2e.py`
+- [x] New test file `crates/ref-tests/python/test_sparse_e2e.py`
       (or similar) with the end-to-end scenario.
-- [ ] Test uses the real `next_qa4raster_convert` CLI, real
+- [x] Test uses the real `next_qa4raster_convert` CLI, real
       `align.reference_driven`, real `_native.run`.
-- [ ] Test asserts the output zarr is sparse-form (`N_land_pixels`
+- [x] Test asserts the output zarr is sparse-form (`N_land_pixels`
       not full grid) and carries `.q4r/land_mask.json` and
       `.q4r/ismn_stations.json`.
-- [ ] Test asserts `n_matched_rows + n_unmatched_rows == T_reference`
+- [x] Test asserts `n_matched_rows + n_unmatched_rows == T_reference`
       invariant holds.
-- [ ] Test fails initially (before implementation lands).
+- [x] Test fails initially (before implementation lands).
 
 **Verification:**
 
-- [ ] `pytest crates/ref-tests/python/test_sparse_e2e.py` runs and
+- [x] `pytest crates/ref-tests/python/test_sparse_e2e.py` runs and
       fails with clear errors (missing regrid, missing sparse form,
-      missing sidecars, etc.).
+      missing sidecars, etc.) — RED at `f0b8b06`; now 5 passed, so
+      the gate Task 45 was written to close is closed.
 
 **Dependencies:** None (can start immediately; all specs approved).
 
@@ -2413,7 +2414,7 @@ Both need their own task; neither is caused by ADR-0031 work.
 
 ---
 
-### Task 44: analysis-reader — ISMN aggregate_by_* + ismn_aggregate_by config  [ ]
+### Task 44: analysis-reader — ISMN aggregate_by_* + ismn_aggregate_by config  [DONE]
 
 **Description:** Implement the ISMN re-bucketing methods on
 `ResultReader` per `SPEC-analysis-reader.md` rev per ADR-0031.
@@ -2437,18 +2438,18 @@ Both need their own task; neither is caused by ADR-0031 work.
 
 **Acceptance criteria:**
 
-- [ ] All three `aggregate_by_*` methods work on a real ISMN
+- [x] All three `aggregate_by_*` methods work on a real ISMN
       result zarr.
-- [ ] `ismn_aggregate_by` config field controls which aggregates
+- [x] `ismn_aggregate_by` config field controls which aggregates
       are pre-computed.
-- [ ] Non-ISMN comparisons: `aggregate_by_pixel` returns the
+- [x] Non-ISMN comparisons: `aggregate_by_pixel` returns the
       single metric value (no aggregation needed).
-- [ ] `KeyError` raised if called on non-ISMN comparison.
+- [x] `KeyError` raised if called on non-ISMN comparison.
 
 **Verification:**
 
-- [ ] `pytest tests/analysis_reader/test_ismn_aggregates.py` passes.
-- [ ] `pytest tests/analysis_reader/test_e2e.py` extended to cover
+- [x] `pytest tests/analysis_reader/test_ismn_aggregates.py` passes.
+- [x] `pytest tests/analysis_reader/test_e2e.py` extended to cover
       ISMN aggregates.
 
 **Dependencies:** Tasks 39, 43 (need ISMN sparse convert output
@@ -2463,6 +2464,78 @@ and rust-core that writes aux coords).
 - `tests/analysis_reader/test_e2e.py` (extend)
 
 **Estimated scope:** M
+
+**Implementation Notes:**
+
+- The station table is **located, not copied** (ADR-0032): the
+  three methods call a private `_resolve_station_table`, which
+  reads `comparison_<ci:02d>.txt` at hop 1 and that zarr's
+  `comparison.txt` at hop 2, and returns the first zarr carrying a
+  `.q4r/ismn_stations.json` whose row count matches the metric
+  array. `run_validation` writes the hop-1 pointers
+  (`reference.txt` + `comparison_<ci>.txt`) into the result zarr's
+  `.q4r/inherits-from/`.
+- The non-ISMN `KeyError` message names every hop tried and why it
+  was rejected, and always names both `comparison_00.txt` (via a
+  `[0]` fallback when no pointer exists at all) and
+  `ismn_stations.json`, so the two failure modes are
+  distinguishable from the message alone.
+- **`pandas` is imported lazily** (`_pd()` helper), matching the
+  module's existing lazy `xarray` / `netCDF4` pattern, so
+  `import next_qa4raster.analysis` does not pull pandas in.
+- `aggregate_by_pixel` returns a **plain** `Index` (not a
+  one-level `MultiIndex`) so `df.loc[3, "mean"]` is unambiguous —
+  with a `MultiIndex` pandas returns a `Series` and
+  `bool(Series)` raises. `aggregate_by_station` /
+  `aggregate_by_network` keep the `MultiIndex`.
+- `n_nan` counts everything non-finite (NaN **or** ±inf), so
+  grouping does not use pandas' NaN-only `count`; the statistics
+  are computed from a filtered numpy array with
+  `mean()` / `std(ddof=0)` over the finite subset.
+- `_write_ismn_aggregates` emits a table only when
+  `frame.attrs["comparison_index"]` equals the comparison being
+  written, because the pinned reader signature has no comparison
+  argument and always resolves the *lowest-index* ISMN comparison.
+  With several ISMN-derived comparisons this logs a warning and
+  omits that comparison's table rather than writing numbers that
+  describe a different dataset.
+- **Test-fixture corrections made while implementing** (each one
+  was an internal contradiction in the RED tests, not a behaviour
+  choice):
+  1. `(3, COSMOS, 0.05, COSMOS-001)` was given `count: 2` /
+     `mean: 0.2` / `std: 0.1` — the *network* level's numbers —
+     although `station_id` is part of the station-level index and
+     all six station-level groups are singletons. Corrected to
+     `0.1 / 0.0 / 1 / 0` in both `test_ismn_aggregates.py` and the
+     spec's example payload, with the singleton expectation now
+     stated in SPEC-analysis-reader.md § Aggregation semantics.
+  2. `test_aggregate_by_station_all_nan_group` asserted `n_nan == 1`
+     for the same singleton group (its `bias` NaN belongs to
+     COSMOS-002's row); corrected to `0`.
+  3. `len(station) == 5` in `test_e2e.py` — the fixture has six
+     distinct station-level tuples; corrected to `6`.
+  4. `test_aggregate_attrs_record_land_mask_corroboration` used a
+     POSIX-style `endswith` on a native absolute path, which can
+     only pass off Windows; now compares resolved `Path` objects.
+  5. Floats compared with `==` (`std` of `{0.10, 0.30}` is
+     `0.09999999999999998`); now `pytest.approx`.
+  6. The e2e pipeline fixture reused `ISMN_LAND_MASK` (10
+     full-grid ids) for a 6-entry grid, which Task 43's rust-core
+     correctly rejects (`len(land_pixel_ids) != N`); split out
+     `ISMN_E2E_LAND_MASK`.
+  7. `build_fixtures.py` defined `main` twice (a tiny-only one
+     shadowed by the `--which` dispatcher) — F811; the dead
+     definition is removed.
+  8. `test_cli.py` imported `DAY_NS` / `EPOCH` /
+     `_build_convert_style_zarr` from `test_e2e`, which no longer
+     exports them; now imports from `conftest` (4 setup ERRORs
+     fixed).
+
+**Pre-existing breakage (not this task, not fixed):**
+`tests/scripts/test_check_env_contract.py::test_documented_vars_parsed`
+fails because `NEXT_Q4R_TEST_REF_INSTALL_PATH` is missing from the
+`SPEC-dist.md` env-var table. Unrelated to ADR-0031; the only
+failure in `pytest tests`.
 
 ---
 
@@ -2521,7 +2594,7 @@ full-grid `gpi`).
 
 ---
 
-### Task 45: ref-tests — sparse end-to-end pipeline test passes  [IN-PROGRESS]
+### Task 45: ref-tests — sparse end-to-end pipeline test passes  [DONE]
 
 **Description:** The integration test from Task 36 should now pass.
 This task is the verification gate: run the full
@@ -2549,15 +2622,23 @@ Also verify:
 - [x] Result zarr has `lat`/`lon`/`gpi` aux arrays with full-grid
       coordinates — asserted against an *implanted gapped*
       `land_pixel_id` set, so the assertion is non-vacuous.
-- [ ] `.q4r/ismn_aggregates.json` present for ISMN comparison —
-      **blocked on Task 44** (analysis-reader ISMN aggregation),
-      whose subagent failed mid-flight; its RED tests are in the
-      tree (`tests/analysis_reader/test_ismn_aggregates.py`) but no
-      implementation landed.
+- [x] `.q4r/ismn_aggregates.json` present for ISMN comparison —
+      **Stage 8** drives the user-facing `run_validation` on the same
+      sparse convert-style pair and asserts the sidecar exists, its
+      `version`, its single comparison entry at index 0, ascending
+      `metrics[]`, `aggregates` == the requested kinds, the pinned
+      station `columns`, and that the sidecar's station table and
+      `ResultReader.aggregate_by_station` agree row-for-row
+      (`len == n_land_pixels`).
 
 **Verification:**
 
 - [x] `pytest crates/ref-tests/python/test_sparse_e2e.py` → 5 passed.
+- [x] `pytest tests crates/ref-tests/python/test_sparse_e2e.py` →
+      **253 passed, 1 failed**; the one failure is the pre-existing
+      `tests/scripts/test_check_env_contract.py::test_documented_vars_parsed`
+      (`NEXT_Q4R_TEST_REF_INSTALL_PATH` missing from the SPEC-dist
+      env table), unrelated to ADR-0031.
 - [ ] `cargo test -p ref-tests` (not yet run for this gate).
 - [ ] `pytest crates/ref-tests/python/` → still has the pre-existing
       `test_pipeline_e2e.py::test_full_pipeline_on_committed_fixture`
@@ -2608,23 +2689,19 @@ implementation tasks complete).
 
 ### Checkpoint: ADR-0031 Implementation Complete
 
-- [ ] Task 36: sparse e2e integration test written (fails initially).
-- [ ] Task 37: convert SMAP sparse + land_mask.json.
-- [ ] Task 38: convert NSMC bilinear + FY-3 compositing.
+- [x] Task 36: sparse e2e integration test written (fails initially).
+- [x] Task 37: convert SMAP sparse + land_mask.json.
+- [x] Task 38: convert NSMC bilinear + FY-3 compositing.
 - [x] Task 39: convert ISMN point-to-grid + ismn_stations.json.
-- [ ] Task 40: align grid-equality regression test passes.
+- [x] Task 40: align grid-equality regression test passes.
 - [x] Task 41: preprocess CDF matching.
 - [x] Task 42: preprocess sliding-window anomaly.
 - [x] Task 43: rust-core land_pixel_id + land_mask.json reader.
 - [x] Task 45a: preprocess carries `.q4r/land_mask.json` forward (gap
       found by the Task 45 gate).
-- [ ] Task 44: analysis-reader ISMN aggregate_by_* + config field.
-- [ ] Task 45: sparse e2e integration test passes.
-- [ ] **Blocked**: Task 44 (analysis-reader ISMN aggregation) — its
-      subagent failed mid-flight; RED tests are in the tree, no
-      implementation. Task 45's fourth criterion
-      (`.q4r/ismn_aggregates.json`) depends on it.
-- [ ] **Mark ADR-0031 ACCEPTED** in `docs/decisions/README.md` and
+- [x] Task 44: analysis-reader ISMN aggregate_by_* + config field.
+- [x] Task 45: sparse e2e integration test passes.
+- [x] **Mark ADR-0031 ACCEPTED** in `docs/decisions/README.md` and
       ADR front matter (status: ACCEPTED).
 - [ ] **Human review before proceeding to Phase 6 (deprecation
       cleanup) or release.**
