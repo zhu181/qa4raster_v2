@@ -22,9 +22,77 @@ use zarrs::storage::ReadableStorageTraits;
 use crate::api::DatasetRef;
 use crate::error::{CoreError, CoreResult};
 
+/// Sidecar directory `convert` writes inside a dataset zarr group
+/// (rev D, per `SPEC-convert.md` § Sparse land-pixel layout).
+const Q4R_SIDECAR_DIR: &str = ".q4r";
+/// Land-mask sidecar filename inside `.q4r/`.
+const LAND_MASK_FILENAME: &str = "land_mask.json";
+
 /// Convert a `zarrs::NodePath` to a `PathBuf` for error messages.
 fn nodepath_to_buf(p: &zarrs::node::NodePath) -> PathBuf {
     p.as_path().to_path_buf()
+}
+
+/// Read the sparse→full-grid land-pixel mapping from
+/// `<group_path>/.q4r/land_mask.json` (per ADR-0031 #7 /
+/// `SPEC-convert.md` § ".q4r/land_mask.json").
+///
+/// - Sidecar **absent** (legacy dense-form fixture): `Ok(Vec::new())`
+///   — this is the documented "no sparse mapping" state, not an error.
+/// - Sidecar present but unreadable, unparseable, missing the
+///   `land_pixel_ids` key, holding a non-array value, holding a
+///   non-integer element, or holding a length that does not match the
+///   variable array's `N` axis: [`CoreError::ZarrRead`].
+///
+/// The returned `Vec` is verbatim the sidecar's `land_pixel_ids`
+/// (ascending full-grid SMAP indices), length `n_pixels`.
+fn read_land_pixel_ids(group_path: &Path, n_pixels: u64) -> CoreResult<Vec<i64>> {
+    let sidecar = group_path.join(Q4R_SIDECAR_DIR).join(LAND_MASK_FILENAME);
+    if !sidecar.exists() {
+        return Ok(Vec::new());
+    }
+
+    let raw = std::fs::read_to_string(&sidecar).map_err(|e| CoreError::ZarrRead {
+        path: sidecar.clone(),
+        source: format!("read {LAND_MASK_FILENAME}: {e}").into(),
+    })?;
+    let value: serde_json::Value = serde_json::from_str(&raw).map_err(|e| CoreError::ZarrRead {
+        path: sidecar.clone(),
+        source: format!("parse {LAND_MASK_FILENAME}: {e}").into(),
+    })?;
+
+    let raw_ids = value
+        .get("land_pixel_ids")
+        .ok_or_else(|| CoreError::ZarrRead {
+            path: sidecar.clone(),
+            source: format!("{LAND_MASK_FILENAME} has no `land_pixel_ids` key").into(),
+        })?;
+    let items = raw_ids.as_array().ok_or_else(|| CoreError::ZarrRead {
+        path: sidecar.clone(),
+        source: format!("`land_pixel_ids` must be a JSON array, got {raw_ids}").into(),
+    })?;
+
+    let mut ids: Vec<i64> = Vec::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        let id = item.as_i64().ok_or_else(|| CoreError::ZarrRead {
+            path: sidecar.clone(),
+            source: format!("`land_pixel_ids[{i}]` is not a 64-bit integer: {item}").into(),
+        })?;
+        ids.push(id);
+    }
+
+    if ids.len() != n_pixels as usize {
+        return Err(CoreError::ZarrRead {
+            path: sidecar.clone(),
+            source: format!(
+                "`land_pixel_ids` length {} != variable N axis {n_pixels}",
+                ids.len()
+            )
+            .into(),
+        });
+    }
+
+    Ok(ids)
 }
 
 /// Open a [`DatasetRef`] and return a [`DatasetStore`] ready for
@@ -49,6 +117,7 @@ pub fn open_dataset(ref_: &DatasetRef) -> CoreResult<crate::dataset::DatasetStor
     let lat = read_f64(&lat_array, n_pixels, "lat")?;
     let lon = read_f64(&lon_array, n_pixels, "lon")?;
     let gpi = read_int64(&gpi_array, n_pixels, "gpi")?;
+    let land_pixel_id = read_land_pixel_ids(group_path, n_pixels)?;
 
     Ok(crate::dataset::DatasetStore {
         variable: ref_.variable.clone(),
@@ -59,6 +128,7 @@ pub fn open_dataset(ref_: &DatasetRef) -> CoreResult<crate::dataset::DatasetStor
         lat,
         lon,
         gpi,
+        land_pixel_id,
     })
 }
 

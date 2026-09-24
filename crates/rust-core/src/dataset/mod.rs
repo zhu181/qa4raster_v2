@@ -28,7 +28,8 @@ pub struct DatasetStore {
     pub variable: String,
     /// Number of timesteps (`T`).
     pub n_timesteps: u64,
-    /// Number of pixels (`N`).
+    /// Number of pixels (`N`). For sparse-form datasets this is
+    /// `N_land_pixels`; for dense-form datasets it is the full grid.
     pub n_pixels: u64,
     /// Handle to the `(T, N)` variable array. Read lazily by the
     /// streaming runner.
@@ -41,6 +42,20 @@ pub struct DatasetStore {
     pub lon: Vec<f64>,
     /// Per-pixel grid-point identifier, length `N`.
     pub gpi: Vec<i64>,
+    /// Sparse→full-grid pixel index mapping, read from the input
+    /// zarr's `.q4r/land_mask.json` sidecar (per ADR-0031 #7 /
+    /// SPEC-rust-core.md § Sparse land-pixel form).
+    ///
+    /// - Sparse form (sidecar present): length `N` (==
+    ///   `n_pixels`); entry `k` is the full-grid SMAP pixel index of
+    ///   the column at sparse position `k`. The values are ascending.
+    /// - Dense form / sidecar absent: **empty** `Vec`. `N` is then
+    ///   the full grid and the sparse→full mapping is the identity.
+    ///
+    /// The kernel does **not** branch on this field; it exists so the
+    /// result-store writer can emit full-grid coordinates in its
+    /// auxiliary arrays (per ADR-0027).
+    pub land_pixel_id: Vec<i64>,
 }
 
 fn path_to_buf(p: &zarrs::node::NodePath) -> std::path::PathBuf {

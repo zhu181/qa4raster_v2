@@ -106,6 +106,15 @@ pub struct RunOutputs {
     /// result store so downstream readers can join results back
     /// onto the source grid's pixel ids.
     pub gpi: Vec<i64>,
+    /// Sparse→full-grid pixel mapping of the reference dataset,
+    /// copied from [`crate::dataset::DatasetStore::land_pixel_id`].
+    /// Length `N` when the reference carries a `.q4r/land_mask.json`
+    /// sidecar; **empty** for dense-form inputs. Consumed only by
+    /// [`crate::output::writer`], which emits the full-grid values
+    /// as the auxiliary `gpi` array (ADR-0027 / SPEC-rust-core.md §
+    /// Sparse land-pixel form). The streaming kernel itself does not
+    /// branch on this field.
+    pub land_pixel_id: Vec<i64>,
 }
 
 /// Per-pixel, per-chunk owned result produced inside a rayon worker.
@@ -557,6 +566,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
         lat: ref_store.lat.clone(),
         lon: ref_store.lon.clone(),
         gpi: ref_store.gpi.clone(),
+        land_pixel_id: ref_store.land_pixel_id.clone(),
     })
 }
 

@@ -28,6 +28,12 @@
 //! length N_pixels; the reader attaches them as auxiliary
 //! coords").
 //!
+//! For sparse-form references (`.q4r/land_mask.json` present), the
+//! `gpi` array carries the full-grid `land_pixel_id` values rather
+//! than the 0..N-1 sparse positions (ADR-0031 / SPEC-rust-core.md §
+//! Sparse land-pixel form); `lat` / `lon` stay the per-sparse-pixel
+//! coordinates of the same N entries. See [`write_aux_arrays`].
+//!
 //! CI arrays follow the "tuple for metrics with CI" convention
 //! agreed at the Phase 2 checkpoint: each metric's output gains a
 //! trailing length-2 axis `(lower, upper)` when bootstrap is
@@ -177,6 +183,22 @@ fn sibling_stage_path(output_path: &Path, run_id: &str) -> PathBuf {
 /// copied from the reference dataset (see `RunOutputs` field docs).
 /// `analysis-reader` attaches these as xarray coords
 /// (SPEC-analysis-reader.md § Resolved Decisions OQ3 = A).
+///
+/// # Sparse-form coordinates (ADR-0031 / SPEC-rust-core.md § Sparse
+/// land-pixel form)
+///
+/// When the reference carried a `.q4r/land_mask.json` sidecar,
+/// `outputs.land_pixel_id` is non-empty (length `N`) and the sparse
+/// position `k` corresponds to full-grid pixel `land_pixel_id[k]`.
+/// The writer then emits that full-grid index list as the `gpi`
+/// array instead of the 0..N-1 sparse positions.
+///
+/// `lat` / `lon` are left as read from the reference: for sparse-form
+/// inputs those are the land pixels' own coordinates, already ordered
+/// parallel to `land_pixel_id` (SPEC-convert.md § Sparse land-pixel
+/// layout). The sidecar carries no full-grid lat/lon to expand them
+/// from, so `lat[k]` / `lon[k]` remain the coordinates of
+/// `gpi[k] = land_pixel_id[k]`.
 fn write_aux_arrays(
     store: &Arc<dyn WritableStorageTraits>,
     outputs: &RunOutputs,
@@ -185,10 +207,22 @@ fn write_aux_arrays(
     debug_assert_eq!(outputs.lat.len(), n_pixels);
     debug_assert_eq!(outputs.lon.len(), n_pixels);
     debug_assert_eq!(outputs.gpi.len(), n_pixels);
+    debug_assert!(
+        outputs.land_pixel_id.is_empty() || outputs.land_pixel_id.len() == n_pixels,
+        "land_pixel_id must be empty (dense) or length N (sparse)"
+    );
+
+    // Dense form: `gpi` as read from the reference (identity mapping).
+    // Sparse form: the full-grid `land_pixel_id` values.
+    let gpi: &[i64] = if outputs.land_pixel_id.is_empty() {
+        &outputs.gpi
+    } else {
+        &outputs.land_pixel_id
+    };
 
     write_scalar_array(store, "lat", n_pixels, &outputs.lat)?;
     write_scalar_array(store, "lon", n_pixels, &outputs.lon)?;
-    write_scalar_array_i64(store, "gpi", n_pixels, &outputs.gpi)?;
+    write_scalar_array_i64(store, "gpi", n_pixels, gpi)?;
     Ok(())
 }
 

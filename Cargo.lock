@@ -1121,6 +1121,7 @@ version = "0.1.0-dev"
 dependencies = [
  "ndarray 0.16.1",
  "rayon",
+ "serde_json",
  "thiserror",
  "tracing",
  "tracing-subscriber",

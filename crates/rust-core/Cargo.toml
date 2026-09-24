@@ -18,6 +18,10 @@ rayon = "1.10"
 zarrs = "0.23"
 # Error type derivation
 thiserror = "2.0"
+# Sidecar JSON parsing: `.q4r/land_mask.json` → `DatasetStore.land_pixel_id`
+# (per SPEC-rust-core.md § Tech Stack "Sidecar JSON" and § Sparse
+# land-pixel form; already a transitive dep, so no new crate in the build).
+serde_json = "1.0"
 # Structured logging (used in stream/output, surfaces via pyo3-bindings)
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "registry", "std"] }

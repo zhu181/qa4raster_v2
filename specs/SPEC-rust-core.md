@@ -70,6 +70,7 @@ ADR-0031 #8), not multi-dimensional.
 | Numeric arrays | `ndarray` + `rayon` | Idiomatic for `(T, N)` tensors; rayon for parallel iterators over pixel chunks. |
 | Parallelism | `rayon` thread pool, sized to physical cores | Predictable; no async runtime needed for compute-bound work. |
 | Errors | `thiserror` for library errors, `anyhow` only in `main` / examples | Stable error surface across the FFI boundary. |
+| Sidecar JSON | `serde_json` (1.0) | Parse the input zarr's `.q4r/land_mask.json` sidecar into `DatasetStore.land_pixel_id` — the sparse→full-grid pixel mapping per ADR-0031 #7 (Task 43). Already in `Cargo.lock` as a transitive dep, so it adds no new crate to the build. |
 | Logging | `tracing` + `tracing-subscriber` | Structured logs that survive the FFI boundary; `convert` and downstream can correlate by run id. |
 | Tests | Built-in `cargo test` + `proptest` for property-style invariants | No external test framework needed at this layer. |
 | Build | `cargo` + a single `Cargo.toml` at the repo root | Keep the workspace flat; `pyo3-bindings` will be a separate crate in the same workspace. |
@@ -570,3 +571,21 @@ follows its own spec approval.
   `DatasetRef`, `MetricSpec`) is unchanged. The per-pixel-batch
   streaming model (decision #4) and the metric catalog
   (`specs/SCHEMA.md` / ADR-0029) are unchanged.
+- Task 43 (2025): `serde_json = "1.0"` added as a direct dependency
+  (see § Tech Stack) to parse the `.q4r/land_mask.json` sidecar; it
+  was already a transitive dep in `Cargo.lock`, so no new crate
+  enters the build.
+- Task 43 (2025): the dataset reader now populates
+  `DatasetStore.land_pixel_id` from the input zarr's
+  `.q4r/land_mask.json` sidecar — absent ⇒ empty `Vec` (legacy
+  dense form, not an error), present but unparseable / missing
+  `land_pixel_ids` / wrong element type / length ≠ N ⇒
+  `CoreError::ZarrRead`. The result-store writer (per ADR-0027)
+  emits the `land_pixel_id` full-grid values as the auxiliary
+  `gpi` array when the sidecar is present; `lat` / `lon` stay the
+  per-sparse-pixel coordinates of the same N entries (they are
+  already the land pixels' own coordinates and the sidecar carries
+  no full-grid lat/lon to expand them from). The public API
+  (`ValidationConfig`, `DatasetRef`, `MetricSpec`, `run`) is
+  unchanged and the kernel still does not branch on dataset form
+  (decision #10).
