@@ -5,7 +5,7 @@
 > Parent capability map: `specs/SPEC.md` (v2)
 > Depends on: `specs/SPEC-rust-core.md`, `specs/SPEC-pyo3-bindings.md`,
 > `specs/SPEC-convert.md`, `specs/SPEC-align.md`
-> Status: approved (open questions resolved: Q1=A single validate subcommand, Q2=A one-per-field-per-session warnings, Q3=A auxiliary lat/lon coords; rev per ADR-0031 adds ISMN re-bucketing responsibility: aggregate_by_station / aggregate_by_network / aggregate_by_pixel + ismn_aggregate_by config field)
+> Status: approved (open questions resolved: Q1=A single validate subcommand, Q2=A one-per-field-per-session warnings, Q3=A auxiliary lat/lon coords; rev per ADR-0031 adds ISMN re-bucketing responsibility: aggregate_by_station / aggregate_by_network / aggregate_by_pixel + ismn_aggregate_by config field; rev per ADR-0032 pins how the ISMN station table is located — result-zarr `inherits-from` pointers + a bounded provenance walk)
 
 ## Objective
 
@@ -643,6 +643,20 @@ silently changed in place.
 
 ## Changelog
 
+- **rev per ADR-0032:** the ISMN station table is resolved by
+  provenance, not by a new constructor parameter. `run_validation`
+  writes `.q4r/inherits-from/reference.txt` and
+  `.q4r/inherits-from/comparison_<ci>.txt` into the result zarr
+  (absolute paths of the input zarrs), and
+  `ResultReader.aggregate_by_*` walks that chain to the nearest
+  zarr carrying `.q4r/ismn_stations.json`. The result zarr is
+  therefore **not self-contained** for ISMN re-bucketing: moving or
+  deleting an input zarr after a run makes
+  `aggregate_by_station` / `aggregate_by_network` raise `KeyError`.
+  See
+  [`docs/decisions/0032-ismn-station-provenance-through-the-pipeline.md`](../docs/decisions/0032-ismn-station-provenance-through-the-pipeline.md).
+  No `pub` Python surface change; no `rust-core` change; SPEC-align
+  and SPEC-preprocess are unchanged.
 - **rev per ADR-0031:** ISMN re-bucketing is now a first-class
   responsibility of the analysis layer. Three new methods on
   `ResultReader`: `aggregate_by_station`, `aggregate_by_network`,

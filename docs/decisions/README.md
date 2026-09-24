@@ -98,6 +98,7 @@ references and supersedes the old one (use the `Supersedes` /
 | 0029 | [Pytesmo-pinned, with per-metric simpler-Python references for documented divergences](0029-pytesmo-pinned-with-per-metric-references.md) | `docs/intent/deprecate-neo_qa4raster.md`; `specs/SCHEMA.md` |
 | 0030 | [Vendoring `geo_raster_file` and adding an ISMN STM-direct reader close the SMAP / FY-3 / NSMC / ISMN gaps in `convert` v1](0030-vendoring-geo-raster-and-ismn-readers.md) | `docs/intent/deprecate-neo_qa4raster.md`; `specs/SPEC-convert.md` Resolved Decisions #5 |
 | 0031 | [Regrid lives in `convert`; sparse land-pixel default; new `preprocess` module for run-time CDF / anomaly; ISMN stays flat 2-D](0031-regrid-in-convert-sparse-default-and-preprocess-module.md) | `specs/SPEC-convert.md` Resolved Decisions (rev D) #6-#8; `specs/SPEC-preprocess.md` (new); `specs/SPEC-align.md` / `SPEC-rust-core.md` / `SPEC-analysis-reader.md` revisions |
+| 0032 | [The result zarr carries `inherits-from` pointers so the ISMN station table stays reachable for re-bucketing](0032-ismn-station-provenance-through-the-pipeline.md) | `specs/SPEC-analysis-reader.md` § Public Python Surface (`aggregate_by_*`) and § ISMN re-bucketing config; `specs/SPEC-align.md` § Aligned Zarr Shape |
 
 > Numbering notes:
 >
