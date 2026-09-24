@@ -1946,7 +1946,51 @@ Sub-tasks:
 
 ---
 
-### Task 38: convert rev D — NSMC bilinear + FY-3 temporal compositing  [ ]
+### Task 38: convert rev D — NSMC bilinear + FY-3 temporal compositing  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent (foreground; 2 subagent dispatches failed, work consolidated and completed in-session).
+
+**Implementation notes (completed 2026-09-24, commit `dfb1069`):**
+
+- **`grids/regrid.py` (new)** — the regridding primitives module:
+  `bilinear_regrid()` (scipy `ndimage.map_coordinates`, order=1,
+  `mode="constant"`, `cval=nan`, `prefilter=False`) for NSMC / ESA CCI
+  0.25° → SMAP land pixels, and `temporal_composite()` (haversine
+  footprint matching with 10 km radius + `reader_fn` injection) for
+  FY-3 MWRI daily strips → SMAP land pixels. The `reader_fn` callable
+  contract keeps the footprint-matching logic decoupled from file
+  decoding; a future KD-tree optimisation can swap in without changing
+  the caller's contract.
+- **`ReaderOptions.regrid_target_grid` defaults to `None`** — not
+  `"smap_9km_ease_grid_2"`. The first-pass implementation defaulted to
+  the SMAP grid name, which silently regridded every reader (2 existing
+  `test_geo_raster_file.py` tests failed with the fallback warning).
+  `None` = no regrid; only configs that explicitly set
+  `"regrid_target_grid": "smap_9km_ease_grid_2"` take the regrid path.
+- **`_read_regrid` dispatch** in `geo_raster_file.py`: `envi_bsq` →
+  bilinear (source grid axes built directly from the grid spec:
+  `lat_origin - (rows+0.5)*dy` descending, `lon_origin + (cols+0.5)*dx`
+  ascending — matches `bilinear_regrid`'s required convention);
+  `geotiff_strip` → temporal composite (`reader_fn` closure reads the
+  file and constructs per-pixel lat/lon from the deterministic grid);
+  `hdf5_smap`/unknown → falls back to native read (identity).
+- **scipy>=1.13** added to `tools/convert/pyproject.toml` (AGENTS.md
+  "Ask first": user-confirmed via the spec mandate in SPEC-convert.md
+  Tech Stack row "Regrid / re-sampling").
+- **Example configs**: `nsmc_cci.json`, `fy3_mwri.json` (both set
+  `regrid_target_grid`, FY-3 also sets `composite_window_hours: 12.0`).
+- **Tests**: `test_nsmc_regrid.py` (7: identity / fewer-points /
+  multi-timestep / invalid dims / lat order / mismatched dst / config
+  check), `test_fy3_compositing.py` (7: no swaths / mean of in-window /
+  window filter / unreadable skipped / footprint radius / dst mismatch
+  / config check).
+- **SMAP `land_pixel_ids` still the Task 37 placeholder** — production
+  needs the real SMAP land-mask GeoTIFF; integration is follow-up work
+  (same note as Task 37).
+- **Verification**: `pytest tools/convert/tests/` 62 passed (48 prior +
+  14 new, no regressions); `cargo test -p rust-core --test
+  cross_format_smoke` 1 passed; `test_sparse_e2e.py` 2 passed / 3 failed
+  (remaining REDs belong to Tasks 39/40/43/44).
 
 **Description:** Extend the `geo_raster_file` reader to regrid NSMC
 and FY-3 data onto the SMAP 9 km EASE-Grid 2.0 target grid.
