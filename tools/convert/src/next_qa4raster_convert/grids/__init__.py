@@ -20,6 +20,10 @@ Public surface (re-exported):
   ``.q4r/land_mask.json`` payload.
 * :func:`bbox_to_land_indices` — slice the SMAP land-pixel array
   for a given lat/lon bbox.
+* :func:`bilinear_regrid` — bilinear interpolation from regular
+  lat/lon grid to SMAP land pixels (NSMC / ESA CCI).
+* :func:`temporal_composite` — temporal compositing from FY-3 MWRI
+  swath strips to SMAP land pixels.
 """
 
 from next_qa4raster_convert.grids.smap_grid import (
@@ -30,12 +34,18 @@ from next_qa4raster_convert.grids.smap_grid import (
     land_pixel_ids,
     smap_land_mask_summary,
 )
+from next_qa4raster_convert.grids.regrid import (
+    bilinear_regrid,
+    temporal_composite,
+)
 
 __all__ = [
     "SMAP_FULL_N_PIXELS",
     "SMAP_GRID_NAME",
     "SMAP_LAND_PIXELS",
     "bbox_to_land_indices",
+    "bilinear_regrid",
     "land_pixel_ids",
     "smap_land_mask_summary",
+    "temporal_composite",
 ]

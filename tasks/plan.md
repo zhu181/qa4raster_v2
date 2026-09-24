@@ -194,6 +194,54 @@ behavior is validated by ref-tests.
 - [ ] Environment-variable contract enforced by CI script
 - [ ] **v1 ready for tag and release**
 
+### Phase 7: ADR-0031 Implementation (Regrid in Convert + Sparse Default + Preprocess Module + Flat ISMN)
+
+This phase implements the four architectural commitments from
+[ADR-0031](../docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md)
+(PROPOSED → ACCEPTED when the first task lands and the integration
+test passes):
+
+1. **Regrid-to-SMAP-grid in `convert`** — every convert output lands
+   on the fixed SMAP 9 km EASE-Grid 2.0 (SMAP identity, NSMC
+   bilinear, FY-3 temporal compositing, ISMN point-to-grid).
+2. **Sparse land-pixel-only default** — convert emits only SMAP land
+   pixels (~30% of full grid) with `.q4r/land_mask.json` sidecar.
+3. **New `preprocess` module** (build order 5/8) — optional run-time
+   CDF matching + sliding-window anomaly between `align` and
+   `rust-core`; output shape `(T, N)` unchanged.
+4. **ISMN flat 2-D `(T, N)`** — each station × network × depth is
+   its own N entry; per-pixel / per-network / per-depth aggregates
+   via analysis-reader re-bucketing on `.q4r/ismn_stations.json`.
+
+The natural dependency order (from the spec dependency graph) is:
+
+```
+convert (regrid + sparse + ISMN sidecar)
+    │
+    ▼
+align (grid-equality regression test — no code change)
+    │
+    ▼
+preprocess (CDF matching → sliding-window anomaly)
+    │
+    ▼
+rust-core (internal DatasetStore.land_pixel_id + land_mask.json reader)
+    │
+    ▼
+analysis-reader (aggregate_by_* + ismn_aggregate_by config)
+    │
+    ▼
+ref-tests (integration test exercising sparse form end-to-end)
+```
+
+Suggested first slice (one task): `ref-tests` integration test that
+demonstrates `convert → align → rust-core` end-to-end on a synthetic
+SMAP + ISMN pair exercising the new sparse land-pixel form. This is
+TDD: write the failing integration test first, then implement the
+features to make it pass.
+
+Tasks are recorded in `tasks/todo.md` as Task 36 onward.
+
 ### Phase 6: neo_qa4raster deprecation cleanup (Tasks 20+)
 
 Post-v1 cleanup workstream. Per
@@ -210,6 +258,12 @@ for documented divergences" (per
 Tasks are recorded in `tasks/todo.md` as Task 20 onward. The list
 is dependency-ordered but **not** build-order-numbered — a task is
 "ready" as soon as its dependencies are complete.
+
+**Note:** Phase 7 (ADR-0031 implementation) is the immediate next
+workstream after Phase 5. Phase 6 (deprecation cleanup) can run in
+parallel once Task 20 lands, or sequentially after Phase 7 — they
+touch different code paths (Phase 7 = new features on the happy
+path; Phase 6 = removing legacy coupling).
 
 The sub-phases below break Phase 6 into reviewable chunks. They
 mirror Layers 0–4 in the intent doc § Sequencing note but are

@@ -36,6 +36,11 @@ dependencies = [
     # confirmed. Does NOT pull in pyarrow; the ISMN reader goes
     # STM-direct per ADR-0030.
     "h5py>=3.10",
+    # scipy>=1.13 provides ndimage.map_coordinates for bilinear
+    # regridding of NSMC / ESA CCI data onto the SMAP 9 km
+    # EASE-Grid 2.0 target grid (SPEC-convert.md Resolved
+    # Decisions #6, ADR-0031).
+    "scipy>=1.13",
 ]
 
 [project.optional-dependencies]

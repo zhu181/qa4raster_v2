@@ -1,0 +1,31 @@
+{
+  "dataset": {
+    "short_name": "nsmc_cci",
+    "reader": "geo_raster_file",
+    "storage_path": "F:/DATA/数据集",
+    "variable": "sm",
+    "bbox": [-60.0, -180.0, 60.0, 180.0],
+    "reader_options": {
+      "format": "envi_bsq",
+      "grid": {
+        "n_cols": 1440,
+        "n_rows": 720,
+        "lon_origin": -180.0,
+        "lat_origin": 90.0,
+        "dx": 0.25,
+        "dy": 0.25
+      },
+      "path_template": "{year}/SmC_MERG_Day_{date}_Global.img",
+      "filename_glob": "*.img",
+      "date_regex": "(20\\d{2})(\\d{2})(\\d{2})",
+      "date_groups": {"year": 1, "month": 2, "day": 3},
+      "date_format": "%Y%m%d",
+      "fill_value": -9999.0,
+      "regrid_target_grid": "smap_9km_ease_grid_2"
+    }
+  },
+  "time_range": ["2020-01-01", "2020-12-31"],
+  "chunk_hint_pixels": 256,
+  "idempotency": "mtime",
+  "output": "F:/DATA/zarr/nsmc_cci.zarr"
+}

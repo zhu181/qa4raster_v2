@@ -153,6 +153,8 @@ import pandas as pd
 
 from next_qa4raster_convert.readers.base import BaseReader, ReaderError, ReadResult
 from next_qa4raster_convert.readers.models import Dataset, GridInfo
+from next_qa4raster_convert.grids.regrid import bilinear_regrid, temporal_composite
+from next_qa4raster_convert.grids.smap_grid import land_pixel_ids, SMAP_GRID_NAME
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -223,6 +225,9 @@ class ReaderOptions:
     parallel_io: dict[str, Any] = field(default_factory=lambda: {"enabled": True, "max_workers": 4})
     cache_bytes: int = 1024 * 1024 * 1024
     template_vars: dict[str, str] = field(default_factory=dict)
+    # Regrid-specific options (used by NSMC / FY-3 regrid formats)
+    regrid_target_grid: str | None = None  # target grid identifier; None = no regrid
+    composite_window_hours: float = 12.0  # FY-3 temporal compositing window half-width
 
 
 # ---------------------------------------------------------------------------
@@ -281,6 +286,10 @@ def _coerce_options(opts: dict[str, Any]) -> ReaderOptions:
     if not isinstance(parallel, dict):
         raise ValueError("geo_raster_file: parallel_io must be a JSON object")
     template_vars = {k: str(v) for k, v in (opts.get("template_vars") or {}).items()}
+    regrid_target_grid = opts.get("regrid_target_grid")
+    if regrid_target_grid is not None:
+        regrid_target_grid = str(regrid_target_grid)
+    composite_window_hours = float(opts.get("composite_window_hours", 12.0))
     kwargs = dict(
         format=str(opts["format"]).lower(),
         grid=_coerce_grid(opts["grid"]),
@@ -295,6 +304,8 @@ def _coerce_options(opts: dict[str, Any]) -> ReaderOptions:
         parallel_io=parallel,
         cache_bytes=int(opts.get("cache_bytes", 1024 * 1024 * 1024)),
         template_vars=template_vars,
+        regrid_target_grid=regrid_target_grid,
+        composite_window_hours=composite_window_hours,
     )
     if has_fill:
         kwargs["fill_value"] = fill_value
@@ -1095,6 +1106,21 @@ class GeoRasterFileReader(BaseReader):
         lats,
         period,
     ) -> ReadResult:
+        """Read data, optionally regridding to SMAP 9 km EASE-Grid 2.0.
+
+        If ``reader_options.regrid_target_grid`` is
+        ``"smap_9km_ease_grid_2"``, the data is loaded on the source
+        grid and then regridded to SMAP land pixels using the
+        appropriate transform (bilinear for NSMC, temporal composite
+        for FY-3). The returned ReadResult has data on the SMAP
+        land-pixel grid.
+        """
+        # Dispatch to regrid path if requested
+        if (
+            self._opts.regrid_target_grid == SMAP_GRID_NAME
+        ):
+            return self._read_regrid(gpis, lons, lats, period)
+
         start, end = sorted(period)
         gpi_list = [int(g) for g in gpis]
         if not gpi_list:
@@ -1210,6 +1236,194 @@ class GeoRasterFileReader(BaseReader):
         return ReadResult(
             times=times,
             data=out_data,
+            meta=meta,
+            files=[path for _, path in files],
+        )
+
+    # -- regrid read path --------------------------------------------------
+
+    def _read_regrid(
+        self,
+        gpis: list[int],
+        lons: list[float],
+        lats: list[float],
+        period: tuple[datetime, datetime],
+    ) -> ReadResult:
+        """Read and regrid to SMAP 9 km EASE-Grid 2.0 land pixels.
+
+        This path is used when ``reader_options.regrid_target_grid`` is
+        ``"smap_9km_ease_grid_2"``. It loads the full source grid for each
+        timestep and applies the appropriate regrid transform:
+
+        * NSMC (envi_bsq, 0.25° grid) → bilinear interpolation
+        * FY-3 (geotiff_strip, daily swath strips) → temporal compositing
+        * SMAP (hdf5_smap) → identity (no regrid needed; handled by
+          sparse writer filtering to land pixels)
+
+        The returned ReadResult has data on the SMAP land-pixel grid
+        (N = len(land_pixel_ids)), with gpi/lon/lat/meta matching
+        the SMAP land pixels.
+        """
+        start, end = sorted(period)
+        files = self._list_files_for_period((start, end))
+        if not files:
+            return ReadResult(times=pd.DatetimeIndex([]), data={}, meta={})
+
+        # Destination grid: SMAP land pixels
+        from next_qa4raster_convert.grids.smap_grid import land_pixel_ids as smap_land_ids
+        dst_lat = np.asarray([float(v) for v in lats], dtype=np.float64)
+        dst_lon = np.asarray([float(v) for v in lons], dtype=np.float64)
+        dst_gpi = np.asarray(gpis, dtype=np.int64)
+
+        # For regrid, the caller should pass the SMAP land pixel gpis/lons/lats.
+        # We validate that the requested grid matches the SMAP land grid.
+        if len(dst_gpi) != len(smap_land_ids):
+            # Caller passed wrong grid - fall back to native read
+            _LOGGER.warning(
+                "geo_raster_file: regrid requested but gpis (%d) != SMAP land pixels (%d); "
+                "falling back to native read",
+                len(dst_gpi), len(smap_land_ids)
+            )
+            return self.read(gpis, lons, lats, period)
+
+        # Load full source grids for all timesteps
+        loaded: list[tuple[datetime, dict[str, np.ndarray]]] = []
+        executor = self._get_executor()
+        if executor is not None and len(files) > 1:
+            futures = {
+                executor.submit(self._load_file, path, None): (date, path)
+                for date, path in files
+            }
+            for fut in as_completed(futures):
+                date, path = futures[fut]
+                try:
+                    arrs = fut.result()
+                except Exception as exc:
+                    _LOGGER.warning("geo_raster_file: %s load failed: %s", path, exc)
+                    continue
+                if arrs:
+                    loaded.append((date, arrs))
+        else:
+            for date, path in files:
+                arrs = self._load_file(path, None)
+                if arrs:
+                    loaded.append((date, arrs))
+
+        loaded.sort(key=lambda x: x[0])
+        times = pd.DatetimeIndex([d for d, _ in loaded])
+        if times.size == 0:
+            return ReadResult(times=times, data={}, meta={})
+
+        if self._opts.subsample > 1:
+            times = times[:: self._opts.subsample]
+            loaded = loaded[:: self._opts.subsample]
+
+        # Get source grid dimensions
+        src_h = self._opts.grid.n_rows
+        src_w = self._opts.grid.n_cols
+        # Source grid axes (regular): one lat per row, one lon per col.
+        # Built directly from the grid spec — ``lat_origin - (rows+0.5)*dy``
+        # gives descending lat (north→south) and ``lon_origin +
+        # (cols+0.5)*dx`` gives ascending lon (west→east), exactly the
+        # convention ``bilinear_regrid`` requires.
+        src_lat_axis = (
+            self._opts.grid.lat_origin - (np.arange(src_h) + 0.5) * self._opts.grid.dy
+        ).astype(np.float64)  # (src_h,) descending
+        src_lon_axis = (
+            self._opts.grid.lon_origin + (np.arange(src_w) + 0.5) * self._opts.grid.dx
+        ).astype(np.float64)  # (src_w,) ascending
+
+        # Destination SMAP land pixel lat/lon (already passed in lats/lons)
+        # lats/lons from caller should be SMAP land pixel centres
+        dst_lat_arr = np.asarray(lats, dtype=np.float64)  # (n_land_pixels,)
+        dst_lon_arr = np.asarray(lons, dtype=np.float64)  # (n_land_pixels,)
+
+        n_target = len(times)
+        n_dst = len(dst_gpi)
+        var_names = (self._primary_name, *self._extra_names)
+        var_arrays: dict[str, np.ndarray] = {}
+
+        if self._opts.format == "envi_bsq":
+            # NSMC: bilinear interpolation from 0.25° grid to SMAP land pixels
+            for var_name in var_names:
+                src_cube = np.empty((n_target, src_h, src_w), dtype=np.float32)
+                for t_idx, (_, arrs) in enumerate(loaded):
+                    arr = arrs.get(var_name)
+                    if arr is None:
+                        src_cube[t_idx] = np.nan
+                        continue
+                    if arr.ndim == 2 and arr.shape == (src_h, src_w):
+                        src_cube[t_idx] = arr
+                    else:
+                        # Reshape if needed
+                        src_cube[t_idx] = arr.reshape(src_h, src_w) if arr.size == src_h * src_w else np.nan
+
+                # Apply bilinear regrid
+                regridded = bilinear_regrid(
+                    src_cube,
+                    src_lat_axis,
+                    src_lon_axis,
+                    dst_lat_arr,
+                    dst_lon_arr,
+                )
+                var_arrays[var_name] = regridded.astype(np.float64)
+
+        elif self._opts.format == "geotiff_strip":
+            # FY-3: temporal compositing from daily swath strips.
+            # Per the regrid.py contract, ``temporal_composite`` takes
+            # ``(obs_time_ns, path)`` tuples and a ``reader_fn`` that
+            # reads a swath file and returns per-pixel ``(lat_2d,
+            # lon_2d, data_2d)``. The FY-3 grid is a regular WGS-84
+            # grid, so lat/lon are constructed from the grid spec.
+            window_ns = int(self._opts.composite_window_hours * 3_600_000_000_000)
+            swath_entries = [
+                (int(d.timestamp() * 1e9), path) for d, path in loaded
+            ]
+            grid_info = self._grid
+            target_times_ns = times.asi8  # int64 ns
+
+            for var_name in var_names:
+
+                def _read_swath(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                    arrs = self._load_file(path, None)
+                    arr = arrs.get(var_name)
+                    if arr is None:
+                        raise ReaderError(f"variable {var_name!r} missing in {path}")
+                    if arr.ndim == 3:
+                        arr = arr[0]  # first band
+                    # FY-3 grid is regular: construct per-pixel lat/lon
+                    # from the deterministic grid definition.
+                    lat_2d = np.asarray(grid_info.lats, dtype=np.float64).reshape(arr.shape)
+                    lon_2d = np.asarray(grid_info.lons, dtype=np.float64).reshape(arr.shape)
+                    return lat_2d, lon_2d, arr
+
+                regridded = temporal_composite(
+                    swath_files=swath_entries,
+                    dst_lat=dst_lat_arr,
+                    dst_lon=dst_lon_arr,
+                    window_ns=window_ns,
+                    target_times_ns=target_times_ns,
+                    reader_fn=_read_swath,
+                )
+                var_arrays[var_name] = regridded.astype(np.float64)
+
+        else:
+            # hdf5_smap or unknown: fall back to native read (identity)
+            _LOGGER.info(
+                "geo_raster_file: format %s does not have a regrid path; using native read",
+                self._opts.format
+            )
+            return self.read(gpis, lons, lats, period)
+
+        # Build meta for SMAP land pixels
+        meta = {
+            "gpi": dst_gpi,
+            "lon": dst_lon_arr,
+            "lat": dst_lat_arr,
+        }
+        return ReadResult(
+            times=times,
+            data=var_arrays,
             meta=meta,
             files=[path for _, path in files],
         )
