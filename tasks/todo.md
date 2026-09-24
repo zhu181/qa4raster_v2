@@ -2639,11 +2639,21 @@ Also verify:
       `tests/scripts/test_check_env_contract.py::test_documented_vars_parsed`
       (`NEXT_Q4R_TEST_REF_INSTALL_PATH` missing from the SPEC-dist
       env table), unrelated to ADR-0031.
-- [ ] `cargo test -p ref-tests` (not yet run for this gate).
+- [x] `cargo test -p ref-tests` → **15 passed, 4 failed**, all four in
+      `tests/metric_equivalence.rs` (`mse_decomposition`,
+      `tcol_beta`, `tcol_err_std`, `tcol_snr`) with the same
+      pre-existing shape mismatch: *"npy at
+      `fixtures/expected/tcol_snr.npy` has length 4 (expected 12 =
+      4 * 3)"*. Pre-existing and unrelated to this workstream: my
+      commits touch only `crates/ref-tests/python/test_sparse_e2e.py`
+      (`git log -- crates/ref-tests/tests crates/ref-tests/fixtures`
+      shows the last changes were `9d626fc` = Task 14 for
+      `metric_equivalence.rs` and `8254514` = Task 27 for the golden
+      `.npy` files, so the Task-27 regeneration left the Task-14
+      legacy shape assertion behind — Phase 6 Track A territory).
 - [ ] `pytest crates/ref-tests/python/` → still has the pre-existing
       `test_pipeline_e2e.py::test_full_pipeline_on_committed_fixture`
-      failure (`tcol_snr` shape mismatch), unrelated to this
-      workstream.
+      failure (`tcol_snr` shape mismatch), the same Phase 6 issue.
 
 **Task 45 notes so far:**
 
