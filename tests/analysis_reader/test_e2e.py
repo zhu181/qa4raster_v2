@@ -50,11 +50,6 @@ from next_qa4raster.config import parse_config
 from next_qa4raster.errors import ConfigError, PipelineError
 from next_qa4raster.pipeline import RunResult, run_validation
 
-# Day in nanoseconds — matches ``tests/align/build_fixtures.py``
-# so this fixture's clock is aligned with the align fixture's.
-DAY_NS = 86_400_000_000_000
-EPOCH = 1_577_836_800_000_000_000  # 2020-01-01T00:00:00Z
-
 
 def _has_native() -> bool:
     """``True`` iff the compiled ``_native`` extension is importable."""
@@ -66,83 +61,9 @@ def _has_native() -> bool:
         return False
 
 
-# --- shared fixture builders --------------------------------------------
-
-
-def _build_convert_style_zarr(
-    path: Path,
-    *,
-    time_ns: np.ndarray,
-    lat: np.ndarray,
-    lon: np.ndarray,
-    gpi: np.ndarray,
-    values: np.ndarray,
-    variable: str = "soil_moisture",
-) -> Path:
-    """Write a convert-style zarr v3 group at ``path`` (matches
-    what ``next_qa4raster_convert`` produces; see SPEC-convert.md
-    § On-Disk Layout)."""
-    path.mkdir(parents=True, exist_ok=True)
-    root = zarr.open_group(path, mode="w", zarr_format=3)
-    root.create_array(
-        "time",
-        data=time_ns,
-        chunks=(time_ns.shape[0],),
-        attributes={"units": "nanoseconds since 1970-01-01T00:00:00Z"},
-    )
-    root.create_array("lat", data=lat, chunks=(lat.shape[0],))
-    root.create_array("lon", data=lon, chunks=(lon.shape[0],))
-    root.create_array("gpi", data=gpi, chunks=(gpi.shape[0],))
-    var_chunks = (min(time_ns.shape[0], 30), min(lat.shape[0], 4))
-    root.create_array(variable, data=values, chunks=var_chunks)
-    root.attrs["q4r_role"] = "test-fixture-convert"
-    return path
-
-
-@pytest.fixture
-def synthetic_pair(tmp_path: Path):
-    """Build a tiny (ref, cmp) convert-style pair sharing a 4-pixel
-    grid and 30 daily timesteps.
-
-    Per-pixel time series are deterministic sin/cos functions so
-    every per-pixel column has non-zero variance (avoids the
-    zero-variance NaN path in the Pearson kernel). Yields
-    ``(ref_path, cmp_path, ref_values, cmp_values)`` so tests can
-    assert against the input arrays.
-    """
-    time_ref = np.arange(EPOCH, EPOCH + 30 * DAY_NS, DAY_NS, dtype=np.int64)
-    time_cmp = time_ref + (6 * 3_600_000_000_000)  # +6 h drift
-    lat = np.array([10.0, 20.0, 30.0, 40.0], dtype=np.float64)
-    lon = np.array([-10.0, 0.0, 10.0, 20.0], dtype=np.float64)
-    gpi = np.arange(4, dtype=np.int64)
-    n_t = time_ref.shape[0]
-    n_p = lat.shape[0]
-    # Per-pixel sinusoids so each column has variance. Pixel index
-    # p adds a frequency offset; the comparison is the reference
-    # with a +0.1 bias so Pearson R is finite and ~0.99.
-    t = np.arange(n_t, dtype=np.float64)
-    ref_values = np.zeros((n_t, n_p), dtype=np.float64)
-    cmp_values = np.zeros((n_t, n_p), dtype=np.float64)
-    for p in range(n_p):
-        ref_values[:, p] = np.sin(2 * np.pi * (t + p) / 10) + 1.0
-        cmp_values[:, p] = ref_values[:, p] + 0.1
-    ref_path = _build_convert_style_zarr(
-        tmp_path / "ref.zarr",
-        time_ns=time_ref,
-        lat=lat,
-        lon=lon,
-        gpi=gpi,
-        values=ref_values,
-    )
-    cmp_path = _build_convert_style_zarr(
-        tmp_path / "cmp.zarr",
-        time_ns=time_cmp,
-        lat=lat,
-        lon=lon,
-        gpi=gpi,
-        values=cmp_values,
-    )
-    return ref_path, cmp_path, ref_values, cmp_values
+# The shared convert-style fixture builders (``synthetic_pair``,
+# ``build_convert_style_zarr``) live in ``conftest.py`` so
+# ``test_ismn_aggregates.py`` reuses the exact same non-ISMN pair.
 
 
 def _new_shape_config(ref_path: Path, cmp_path: Path, output: Path) -> dict:
@@ -247,6 +168,14 @@ def test_run_validation_writes_result_zarr_with_documented_schema(synthetic_pair
     sidecar = json.loads((output / ".q4r" / "run.json").read_text())
     assert sidecar["n_pixels"] == 4
     assert sidecar["ok_pixels"] == 4
+    # Task 44 / ADR-0032: the result zarr records what the kernel
+    # consumed, and a non-ISMN comparison gets no aggregates sidecar.
+    inherits = output / ".q4r" / "inherits-from"
+    assert (inherits / "reference.txt").is_file()
+    assert (inherits / "comparison_00.txt").is_file()
+    aligned = output.parent / f"{output.stem}_aligned" / "ref_vs_cmp.zarr"
+    assert Path((inherits / "comparison_00.txt").read_text().strip()) == aligned.resolve()
+    assert not (output / ".q4r" / "ismn_aggregates.json").exists()
 
 
 @pytest.mark.skipif(not _has_native(), reason="_native extension not built")
@@ -267,6 +196,104 @@ def test_run_validation_open_yields_a_working_reader(synthetic_pair, tmp_path: P
     assert pearson.shape == (4,)
     ds = reader.as_xarray()
     assert "pixel" in ds.sizes and "metric" in ds.sizes
+
+
+# --- ISMN aggregate flow (Task 44, rev per ADR-0031 / ADR-0032) --------
+
+
+def _ismn_shape_config(inputs: dict, output: Path, aggregate_by: list[str]) -> dict:
+    """A new-shape config whose comparison is ISMN-derived (its
+    ``dataset_zarr`` carries ``.q4r/ismn_stations.json``)."""
+    return {
+        "version": 1,
+        "reference": {
+            "short_name": "smap",
+            "dataset_zarr": str(inputs["reference"]),
+            "variable": "soil_moisture",
+        },
+        "comparisons": [
+            {
+                "short_name": "ismn_header",
+                "dataset_zarr": str(inputs["comparison"]),
+                "variable": "soil_moisture",
+                "window_hours": 12.0,
+            }
+        ],
+        "metrics": {
+            "scope": "pairwise",
+            "pairwise": ["pearson_r", "bias", "rmsd"],
+            "tcol": False,
+            "stability": False,
+        },
+        "ismn_aggregate_by": aggregate_by,
+        "output": str(output),
+    }
+
+
+@pytest.mark.skipif(not _has_native(), reason="_native extension not built")
+def test_run_validation_ismn_flow_writes_aggregates_and_reader_re_buckets(
+    ismn_pipeline_inputs, tmp_path: Path
+):
+    """The full Task 44 vertical slice: a config with an ISMN-derived
+    comparison runs end-to-end, writes ``.q4r/ismn_aggregates.json``
+    (+ the ``inherits-from`` pointers), and the ``RunResult`` handle
+    re-buckets through the same provenance chain via
+    ``ResultReader.aggregate_by_*``.
+
+    SPEC-analysis-reader.md § ISMN re-bucketing config; ADR-0032.
+    """
+    output = tmp_path / "ismn_e2e.zarr"
+    cfg = _ismn_shape_config(ismn_pipeline_inputs, output, ["station", "network", "pixel"])
+
+    result = run_validation(cfg, output)
+
+    # The kernel saw the aligned zarr; the ISMN store has 6 entries.
+    assert result.summary.n_pixels == 6
+    assert result.summary.ok_pixels == 6
+
+    sidecar = json.loads((output / ".q4r" / "ismn_aggregates.json").read_text(encoding="utf-8"))
+    assert sidecar["version"] == 1
+    assert sidecar["comparisons"][0]["short_name"] == "ismn_header"
+    assert {m["metric"] for m in sidecar["comparisons"][0]["metrics"]} == {
+        "pearson_r",
+        "bias",
+        "rmsd",
+    }
+
+    reader = result.open()
+    station = reader.aggregate_by_station("pearson_r")
+    network = reader.aggregate_by_network("pearson_r")
+    pixel = reader.aggregate_by_pixel("pearson_r")
+    # All six (land_pixel_id, network, depth_m, station_id) tuples in the
+    # fixture are distinct — the two rows sharing (3, COSMOS, 0.05) differ
+    # in station_id, which is part of the station-level index — so the
+    # station level yields 6 rows, while the network level collapses them
+    # to 5 groups and the pixel level to 2 (land_pixel_id 3 and 7).
+    assert len(station) == 6
+    assert len(network) == 5
+    assert len(pixel) == 2
+    assert list(pixel.index) == [3, 7]
+    assert pixel.loc[3, "n_stations"] == 3
+    assert pixel.loc[3, "n_networks"] == 2
+    # The sidecar's pixel table is the reader's own table.
+    records = sidecar["comparisons"][0]["metrics"][0]["aggregates"]["pixel"]["records"]
+    assert [r["land_pixel_id"] for r in records] == [3, 7]
+
+
+@pytest.mark.skipif(not _has_native(), reason="_native extension not built")
+def test_ismn_aggregate_by_config_selects_the_precomputed_kinds(
+    ismn_pipeline_inputs, tmp_path: Path
+):
+    """``ismn_aggregate_by`` controls which aggregates
+    ``run_validation`` pre-computes (SPEC § ISMN re-bucketing
+    config)."""
+    output = tmp_path / "ismn_pixel_only.zarr"
+    cfg = _ismn_shape_config(ismn_pipeline_inputs, output, ["pixel"])
+    run_validation(cfg, output)
+
+    sidecar = json.loads((output / ".q4r" / "ismn_aggregates.json").read_text(encoding="utf-8"))
+    for entry in sidecar["comparisons"][0]["metrics"]:
+        assert set(entry["aggregates"]) == {"pixel"}
 
 
 # --- legacy → new equivalence ------------------------------------------

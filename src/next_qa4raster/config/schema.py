@@ -127,6 +127,16 @@ class ConfigDict(BaseModel):
     time_range: tuple[date, date] | None = None
     bbox: BBoxConfig | None = None
     output: Path
+    #: Which ISMN re-bucketing levels `run_validation` pre-computes into
+    #: the result zarr's `.q4r/ismn_aggregates.json` sidecar
+    #: (SPEC-analysis-reader.md § ISMN re-bucketing config, rev per
+    #: ADR-0031). Default `["station"]`. Has no effect on non-ISMN
+    #: comparisons — for SMAP / NSMC / FY-3 the per-pixel aggregate is
+    #: just that pixel's metric value.
+    ismn_aggregate_by: list[Literal["station", "network", "pixel"]] = Field(
+        default_factory=lambda: ["station"],
+        min_length=1,
+    )
 
     @model_validator(mode="after")
     def _check_time_range_order(self) -> ConfigDict:
@@ -134,4 +144,24 @@ class ConfigDict(BaseModel):
             raise ValueError(
                 f"time_range start ({self.time_range[0]}) must be ≤ end ({self.time_range[1]})"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _check_ismn_aggregate_by(self) -> ConfigDict:
+        """Reject an empty or duplicated ``ismn_aggregate_by``.
+
+        An empty list would silently write no aggregation tables at all,
+        which is indistinguishable from "this run had no ISMN
+        comparison" — so it is a config error rather than a no-op. A
+        duplicate would make `.q4r/ismn_aggregates.json` ambiguous.
+        """
+        kinds = self.ismn_aggregate_by
+        if not kinds:
+            raise ValueError(
+                "ismn_aggregate_by must list at least one of "
+                "'station', 'network', 'pixel' (an empty list would write "
+                "no ISMN aggregates)"
+            )
+        if len(set(kinds)) != len(kinds):
+            raise ValueError(f"ismn_aggregate_by must not contain duplicate entries; got {kinds}")
         return self

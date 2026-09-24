@@ -31,18 +31,35 @@ reads.").
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import zarr
 
 if TYPE_CHECKING:
+    import pandas as pd
     import xarray as xr
 
     from next_qa4raster._native import RunSummary as NativeRunSummary
 
 __all__ = ["ResultReader"]
+
+
+def _pd():
+    """Import ``pandas`` on first use.
+
+    The ISMN re-bucketing methods are the only part of this module that
+    need pandas, so it is imported lazily — the same pattern the module
+    already uses for ``xarray`` (``as_xarray``) and ``netCDF4``
+    (``to_netcdf``). ``import next_qa4raster.analysis`` therefore does
+    not pull pandas in.
+    """
+    import pandas as pd  # noqa: PLC0415 — lazy import, see docstring
+
+    return pd
 
 
 # ---------------------------------------------------------------------------
@@ -73,6 +90,133 @@ STABILITY_KEYS = (
     "bulk_slopeBIAS",
     "bulk_slopeurmsd",
 )
+
+
+# ---------------------------------------------------------------------------
+# ISMN re-bucketing layout (rev per ADR-0031, resolution per ADR-0032)
+# ---------------------------------------------------------------------------
+
+#: The ``.q4r`` sidecar directory inside every q4r zarr store.
+Q4R_DIRNAME = ".q4r"
+
+#: Absolute-path text pointers live here (``reference.txt`` /
+#: ``comparison.txt`` / ``comparison_<ci:02d>.txt``).
+INHERITS_FROM_DIRNAME = "inherits-from"
+
+#: The ISMN station row table written by ``convert`` for ISMN inputs.
+ISMN_STATIONS_FILENAME = "ismn_stations.json"
+
+#: The sparse→full-grid mapping, used for full-grid corroboration only.
+LAND_MASK_FILENAME = "land_mask.json"
+
+#: ADR-0032 bounds the provenance walk at two hops
+#: (``result → aligned → convert``).
+MAX_PROVENANCE_HOPS = 2
+
+#: ``.q4r/ismn_stations.json`` column order (SPEC-convert.md rev D).
+ISMN_STATIONS_COLUMNS = (
+    "land_pixel_id",
+    "network",
+    "depth_m",
+    "station_id",
+    "lat",
+    "lon",
+    "original_timestamp_index",
+)
+
+#: Column positions inside a station-table row.
+_PIXEL_ID_POS = 0
+_NETWORK_POS = 1
+_DEPTH_POS = 2
+_STATION_POS = 3
+
+#: Index / column contracts of the three aggregation levels
+#: (SPEC-analysis-reader.md § Public Python Surface).
+_STATION_INDEX = ("land_pixel_id", "network", "depth_m", "station_id")
+_NETWORK_INDEX = ("land_pixel_id", "network", "depth_m")
+_PIXEL_INDEX = ("land_pixel_id",)
+
+_STATION_COLUMNS = ("mean", "std", "count", "n_nan")
+_NETWORK_COLUMNS = ("mean", "std", "count", "n_nan", "n_stations")
+_PIXEL_COLUMNS = ("mean", "std", "count", "n_nan", "n_stations", "n_networks")
+
+
+def _nan_stats(values: np.ndarray) -> list:
+    """``[mean, std, count, n_nan]`` over the finite values only.
+
+    ``mean`` / ``std`` use ``nanmean`` / ``nanstd(ddof=0)`` semantics —
+    a single finite value has ``std == 0.0``. ``count`` is the number of
+    finite values and ``n_nan`` counts everything non-finite (NaN **or**
+    ±inf, which is why this does not use pandas' NaN-only ``count``). An
+    all-non-finite group yields ``mean = std = NaN`` and ``count = 0``.
+    """
+    finite_mask = np.isfinite(values)
+    n_finite = int(finite_mask.sum())
+    n_nan = int(values.size - n_finite)
+    if n_finite == 0:
+        return [np.nan, np.nan, 0, n_nan]
+    finite = values[finite_mask]
+    return [float(finite.mean()), float(finite.std(ddof=0)), n_finite, n_nan]
+
+
+def _make_index(keys: list[tuple], names: tuple[str, ...]):
+    """Build the frame index for an aggregation level.
+
+    A single-level aggregation (``aggregate_by_pixel``) gets a plain
+    ``Index`` rather than a one-level ``MultiIndex``: ``df.loc[3,
+    "mean"]`` is unambiguous on the former and returns a Series on the
+    latter, and the spec's index is simply ``land_pixel_id``.
+    """
+    pd = _pd()  # noqa: PLC0415 — lazy import, see module helper
+    if len(names) == 1:
+        return pd.Index([key[0] for key in keys], name=names[0])
+    return pd.MultiIndex.from_tuples(keys, names=list(names))
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _read_station_table(path: Path) -> tuple[list[list], tuple[str, ...]]:
+    """Read ``.q4r/ismn_stations.json`` into ``(rows, columns)``.
+
+    The sidecar's own ``columns`` list wins when present, so a future
+    ``convert`` rev that reorders the row table does not silently
+    mis-index it; the spec-pinned order is the fallback.
+    """
+    payload = _read_json(path)
+    rows = [list(row) for row in payload.get("rows", [])]
+    columns = tuple(payload.get("columns") or ISMN_STATIONS_COLUMNS)
+    return rows, columns
+
+
+def _read_land_mask_near(store: Path) -> dict | None:
+    """Read the nearest ``.q4r/land_mask.json`` at or above ``store``.
+
+    Used only for the full-grid corroboration recorded in
+    ``DataFrame.attrs``; the station row table does not depend on it.
+    """
+    for candidate in (store,):
+        path = candidate / Q4R_DIRNAME / LAND_MASK_FILENAME
+        if path.is_file():
+            try:
+                payload = _read_json(path)
+            except (OSError, ValueError):
+                return None
+            return payload if isinstance(payload, dict) else None
+    return None
+
+
+@dataclass(frozen=True)
+class _StationTable:
+    """A resolved ISMN station table plus where it came from."""
+
+    path: Path
+    store: Path
+    rows: list[list]
+    columns: tuple[str, ...]
+    comparison_index: int
+    land_mask: dict | None
 
 
 class ResultReader:
@@ -378,6 +522,335 @@ class ResultReader:
             return np.asarray(group[name][:], dtype=np.float64)
         except KeyError:
             return None
+
+    # -- ISMN re-bucketing (rev per ADR-0031, resolved per ADR-0032) -------
+
+    def aggregate_by_station(
+        self,
+        metric: str,
+        *,
+        network: str | None = None,
+        depth_m: float | None = None,
+    ) -> pd.DataFrame:
+        """Per-``(pixel, network, depth, station)`` aggregation of ``metric``.
+
+        Index: ``(land_pixel_id, network, depth_m, station_id)``.
+        Columns: ``mean`` / ``std`` / ``count`` / ``n_nan``.
+
+        The ISMN station table is located through the result zarr's
+        ``.q4r/inherits-from/`` chain (bounded at two hops) rather than
+        copied into the result store, per ADR-0032 — so this method
+        needs the upstream inputs to still be in place.
+
+        Args:
+            metric: A pairwise metric name (``"pearson_r"``, ``"bias"``, ...).
+            network: Restrict to one station network (exact string match).
+            depth_m: Restrict to one measurement depth (exact value match;
+                no tolerance and no ``depth_from``/``depth_to``
+                reconciliation — SPEC-analysis-reader.md § ISMN
+                re-bucketing config).
+
+        Returns:
+            A DataFrame sorted by the index columns, with the resolution
+            provenance recorded on ``.attrs``.
+
+        Raises:
+            KeyError: no comparison has a resoluble ISMN station table.
+                The message names every hop tried and why it was rejected.
+        """
+        table, attempts = self._resolve_station_table(metric)
+        if table is None:
+            raise KeyError(self._no_station_table_message(metric, attempts))
+        frame = self._aggregate_pairs(
+            self._station_pairs(table, metric, network=network, depth_m=depth_m),
+            indices=_STATION_INDEX,
+            columns=_STATION_COLUMNS,
+            extra_key_names=(),
+        )
+        frame.attrs = self._provenance_attrs(table)
+        return frame
+
+    def aggregate_by_network(
+        self,
+        metric: str,
+        *,
+        depth_m: float | None = None,
+    ) -> pd.DataFrame:
+        """Per-``(pixel, network, depth)`` aggregation of ``metric``.
+
+        Index: ``(land_pixel_id, network, depth_m)``. Columns:
+        ``mean`` / ``std`` / ``count`` / ``n_nan`` / ``n_stations``
+        (the number of distinct station ids collapsed into the row).
+
+        Same station-table resolution as :meth:`aggregate_by_station`.
+        ``network`` is a grouping key here, so it is not a parameter.
+        """
+        table, attempts = self._resolve_station_table(metric)
+        if table is None:
+            raise KeyError(self._no_station_table_message(metric, attempts))
+        frame = self._aggregate_pairs(
+            self._station_pairs(table, metric, network=None, depth_m=depth_m),
+            indices=_NETWORK_INDEX,
+            columns=_NETWORK_COLUMNS,
+            extra_key_names=("n_stations",),
+        )
+        frame.attrs = self._provenance_attrs(table)
+        return frame
+
+    def aggregate_by_pixel(self, metric: str) -> pd.DataFrame:
+        """Per-``land_pixel_id`` aggregation of ``metric``.
+
+        Index: ``land_pixel_id``. Columns: ``mean`` / ``std`` /
+        ``count`` / ``n_nan`` / ``n_stations`` / ``n_networks``.
+
+        Unlike the other two, this works for **every** comparison. When
+        no ISMN station table is resoluble it falls back to comparison 0
+        and the raw per-pixel metric value: ``land_pixel_id`` is the
+        result zarr's own pixel coordinate (the auxiliary ``gpi`` array
+        when present, else the ``pixel`` index), ``mean`` is the value,
+        ``std`` is ``0.0`` for a finite value and ``NaN`` otherwise,
+        ``count`` is 1 / 0, and ``n_stations`` / ``n_networks`` are 1.
+        """
+        table, attempts = self._resolve_station_table(metric)
+        if table is None:
+            frame = self._aggregate_raw_pixels(metric)
+            frame.attrs = self._provenance_attrs(None, attempts=attempts)
+            return frame
+        frame = self._aggregate_pairs(
+            self._station_pairs(table, metric, network=None, depth_m=None),
+            indices=_PIXEL_INDEX,
+            columns=_PIXEL_COLUMNS,
+            extra_key_names=("n_stations", "n_networks"),
+        )
+        frame.attrs = self._provenance_attrs(table)
+        return frame
+
+    # -- station-table resolution (ADR-0032) ------------------------------
+
+    def _comparison_pointer_indices(self) -> list[int]:
+        """Ascending comparison indices that have an ``inherits-from`` pointer.
+
+        Falls back to ``[0]`` so a result zarr with no chain at all still
+        produces a message naming ``comparison_00.txt`` (the hop the
+        resolution would have needed) rather than an empty hop list.
+        """
+        inherits = self._output_zarr / Q4R_DIRNAME / INHERITS_FROM_DIRNAME
+        found: list[int] = []
+        if inherits.is_dir():
+            for path in inherits.iterdir():
+                name = path.name
+                if not name.startswith("comparison_") or not name.endswith(".txt"):
+                    continue
+                digits = name[len("comparison_") : -len(".txt")]
+                if digits.isdigit():
+                    found.append(int(digits))
+        return sorted(found) if found else [0]
+
+    def _resolve_station_table(self, metric: str) -> tuple[_StationTable | None, list[str]]:
+        """Locate the station table for the lowest-index ISMN comparison.
+
+        Walks ``comparison_<ci:02d>.txt`` at hop 1, then that zarr's
+        ``comparison.txt`` at hop 2 (bounded, per ADR-0032), and uses the
+        first zarr carrying a ``.q4r/ismn_stations.json`` whose row count
+        matches the metric array's length.
+
+        Returns:
+            ``(table_or_None, attempts)``. ``attempts`` is the audit
+            trail used to build the ``KeyError`` message: one entry per
+            hop that was tried and rejected, in order.
+        """
+        attempts: list[str] = []
+        for ci in self._comparison_pointer_indices():
+            pointer = (
+                self._output_zarr / Q4R_DIRNAME / INHERITS_FROM_DIRNAME / f"comparison_{ci:02d}.txt"
+            )
+            if not pointer.is_file():
+                attempts.append(f"hop 1: pointer file missing at {pointer}")
+                continue
+            hop1 = Path(pointer.read_text(encoding="utf-8").strip())
+            chain: list[tuple[str, Path]] = [("hop 1", hop1)]
+            hop2_pointer = hop1 / Q4R_DIRNAME / INHERITS_FROM_DIRNAME / "comparison.txt"
+            if hop2_pointer.is_file():
+                chain.append(("hop 2", Path(hop2_pointer.read_text(encoding="utf-8").strip())))
+            else:
+                attempts.append(f"hop 2: pointer file missing at {hop2_pointer}")
+
+            metric_len = self._metric_length(metric, ci)
+            for label, store in chain:
+                sidecar = store / Q4R_DIRNAME / ISMN_STATIONS_FILENAME
+                if not sidecar.is_file():
+                    attempts.append(f"{label}: no {ISMN_STATIONS_FILENAME} in {store}")
+                    continue
+                rows, columns = _read_station_table(sidecar)
+                if metric_len is not None and len(rows) != metric_len:
+                    attempts.append(
+                        f"{label}: {ISMN_STATIONS_FILENAME} in {store} has "
+                        f"{len(rows)} rows but the metric array has {metric_len}"
+                    )
+                    continue
+                return (
+                    _StationTable(
+                        path=sidecar,
+                        store=store,
+                        rows=rows,
+                        columns=columns,
+                        comparison_index=ci,
+                        land_mask=_read_land_mask_near(store),
+                    ),
+                    attempts,
+                )
+        return None, attempts
+
+    def _metric_length(self, metric: str, combination_idx: int) -> int | None:
+        """Length of the on-disk metric array, or ``None`` if absent."""
+        name = self._resolve_array_name(metric, combination_idx)
+        try:
+            group = zarr.open_group(self._output_zarr, mode="r")
+            return int(group[name].shape[0])
+        except (KeyError, FileNotFoundError, ValueError):
+            return None
+
+    def _no_station_table_message(self, metric: str, attempts: list[str]) -> str:
+        """Build the not-ISMN ``KeyError`` text (ADR-0032)."""
+        tried = "\n".join(f"  - {line}" for line in attempts) or "  - (no hops found)"
+        return (
+            f"No comparison in {self._output_zarr} has a resoluble ISMN "
+            f"station table ({ISMN_STATIONS_FILENAME}) for metric {metric!r}, "
+            f"so it cannot be re-bucketed by station or network. "
+            f"aggregate_by_station / aggregate_by_network require an "
+            f"ISMN-derived comparison; use aggregate_by_pixel for per-pixel "
+            f"values. Hops tried:\n{tried}"
+        )
+
+    # -- aggregation helpers ----------------------------------------------
+
+    def _metric_values(self, metric: str, comparison_idx: int, n: int) -> np.ndarray:
+        """Read the per-N metric values for ``comparison_idx``.
+
+        A missing array is a NaN column rather than an error: the kernel
+        guarantees one array per requested (comparison, metric) slot, and
+        a non-rectangular store degrades to NaN elsewhere in this class
+        too (see ``as_xarray``).
+        """
+        name = self._resolve_array_name(metric, comparison_idx)
+        try:
+            group = zarr.open_group(self._output_zarr, mode="r")
+            return np.asarray(group[name][:], dtype=np.float64).reshape(-1)
+        except KeyError:
+            return np.full(n, np.nan, dtype=np.float64)
+
+    def _station_pairs(
+        self,
+        table: _StationTable,
+        metric: str,
+        *,
+        network: str | None,
+        depth_m: float | None,
+    ) -> list[tuple[list, float]]:
+        """Zip the station rows with their metric values, then filter.
+
+        Values are position-parallel to ``table.rows`` (both describe the
+        same N entries), so the filter has to be applied to the pairs —
+        filtering rows alone would misalign the values.
+        """
+        values = self._metric_values(metric, table.comparison_index, len(table.rows))
+        pairs = [(row, float(value)) for row, value in zip(table.rows, values, strict=True)]
+        if network is not None:
+            pairs = [pair for pair in pairs if pair[0][_NETWORK_POS] == network]
+        if depth_m is not None:
+            pairs = [pair for pair in pairs if pair[0][_DEPTH_POS] == depth_m]
+        return pairs
+
+    def _aggregate_pairs(
+        self,
+        pairs: list[tuple[list, float]],
+        *,
+        indices: tuple[str, ...],
+        columns: tuple[str, ...],
+        extra_key_names: tuple[str, ...],
+    ) -> pd.DataFrame:
+        """Group ``(row, value)`` pairs and apply nan-aware statistics.
+
+        Grouping is manual (a dict keyed by the index tuple) rather than
+        ``DataFrame.groupby`` so the sort order is plain tuple order and
+        mixed numpy/python scalars cannot change the grouping dtype. The
+        result is sorted by the index columns, per the spec.
+        """
+        pd = _pd()  # noqa: PLC0415 — lazy import, see module helper
+        positions = [indices.index(name) for name in indices]
+        groups: dict[tuple, list[tuple[list, float]]] = {}
+        for row, value in pairs:
+            key = tuple(row[p] for p in positions)
+            groups.setdefault(key, []).append((row, value))
+
+        keys = sorted(groups)
+        records: list[list] = []
+        for key in keys:
+            group = groups[key]
+            stats = _nan_stats(np.array([value for _row, value in group], dtype=np.float64))
+            if "n_stations" in extra_key_names:
+                stats.append(len({row[_STATION_POS] for row, _v in group}))
+            if "n_networks" in extra_key_names:
+                stats.append(len({row[_NETWORK_POS] for row, _v in group}))
+            # Only the statistic columns go in the frame body: the key
+            # columns are the (Multi)Index.
+            records.append(stats)
+
+        index = _make_index(keys, indices)
+        return pd.DataFrame(records, index=index, columns=list(columns))
+
+    def _aggregate_raw_pixels(self, metric: str) -> pd.DataFrame:
+        """Non-ISMN fallback: the raw per-pixel metric value per pixel."""
+        pd = _pd()  # noqa: PLC0415 — lazy import, see module helper
+        group = zarr.open_group(self._output_zarr, mode="r")
+        values = self._metric_values(metric, 0, int(self._summary.n_pixels))
+        pixels = self._coord_pixel(group)[: values.shape[0]]
+
+        records: list[list] = []
+        for value in values:
+            finite = bool(np.isfinite(value))
+            records.append(
+                [
+                    float(value) if finite else np.nan,
+                    0.0 if finite else np.nan,
+                    1 if finite else 0,
+                    0 if finite else 1,
+                    1,
+                    1,
+                ]
+            )
+        index = _make_index([(int(p),) for p in pixels], _PIXEL_INDEX)
+        return pd.DataFrame(records, index=index, columns=list(_PIXEL_COLUMNS))
+
+    def _provenance_attrs(
+        self,
+        table: _StationTable | None,
+        *,
+        attempts: list[str] | None = None,
+    ) -> dict:
+        """The resolution provenance recorded on ``DataFrame.attrs``."""
+        attrs: dict = {
+            "comparison_index": None if table is None else table.comparison_index,
+            "ismn_stations_path": None if table is None else str(table.path),
+            "land_mask_target_grid": None,
+            "n_full_pixels": None,
+            "n_land_pixels": None,
+            "land_pixel_ids_in_land_mask": None,
+        }
+        if attempts is not None:
+            attrs["resolution_attempts"] = list(attempts)
+        if table is None:
+            return attrs
+        attrs["comparison_index"] = table.comparison_index
+        if table.land_mask is not None:
+            attrs["land_mask_target_grid"] = table.land_mask.get("target_grid")
+            attrs["n_full_pixels"] = table.land_mask.get("n_full_pixels")
+            attrs["n_land_pixels"] = table.land_mask.get("n_land_pixels")
+            known = set(table.land_mask.get("land_pixel_ids") or [])
+            attrs["land_pixel_ids_in_land_mask"] = all(
+                row[_PIXEL_ID_POS] in known for row in table.rows
+            )
+        return attrs
 
     # -- magic -----------------------------------------------------------
 

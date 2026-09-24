@@ -23,10 +23,12 @@ contracts ADR-0031 adds on top of the v1
      ADR-0031)") because every convert output is already on the
      SMAP 9 km EASE-Grid 2.0 sparse land-pixel grid.
 
-All five tests are **GREEN**. The fourth acceptance criterion of the
-Task 45 gate — a `.q4r/ismn_aggregates.json` sidecar on an ISMN
-comparison — is still pending Task 44 (analysis-reader ISMN
-aggregation), so ADR-0031 stays ``PROPOSED`` until that lands.
+All five tests are **GREEN**, including the fourth acceptance
+criterion of the Task 45 gate — a `.q4r/ismn_aggregates.json`
+sidecar on an ISMN comparison, asserted by **Stage 8** of
+``test_sparse_e2e_pipeline_full_round_trip``, which drives the
+user-facing ``run_validation``. ADR-0031 is therefore **ACCEPTED**
+(see its ``Status: ACCEPTED`` section).
 
 A note on how test 5's fixtures changed at the gate (Task 45):
 Tasks 37/39 landed with the synthetic reader producing **its own**
@@ -137,6 +139,7 @@ from next_qa4raster._native import (
     run as native_run,
 )
 from next_qa4raster.align import AlignedPair, reference_driven
+from next_qa4raster.pipeline import run_validation
 from next_qa4raster.preprocess import CdfMatchSpec, PreprocessSpec, apply_transforms
 
 # All synthetic data below uses a single fixed seed so the test is
@@ -685,8 +688,9 @@ def test_align_grid_equality_passes_on_sparse_form_inputs(tmp_path):
 def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
     """Full sparse-form convert → align → preprocess → rust-core round-trip.
 
-    The Task 36 integration gate (ADR-0031: PROPOSED → ACCEPTED when
-    this passes). It exercises the entire v2 architecture end to end
+    The Task 36 integration gate (ADR-0031 is ACCEPTED now that this
+    passes, including Stage 8's ``run_validation`` ISMN-aggregates
+    check). It exercises the entire v2 architecture end to end
     on synthetic data:
 
         next_qa4raster_convert convert --config smap.json …
@@ -717,6 +721,12 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
       arrays of length N, with ``gpi`` holding the **full-grid**
       coordinates from ``land_pixel_id`` (SPEC-rust-core.md
       § "Sparse land-pixel form", ADR-0027).
+    * ``run_validation`` on the same sparse pair writes
+      ``.q4r/ismn_aggregates.json`` (plus the ``inherits-from``
+      pointers) for the ISMN-derived comparison, and the sidecar's
+      station table agrees row-for-row with
+      ``ResultReader.aggregate_by_station`` — SPEC-analysis-reader.md
+      § ISMN re-bucketing config, ADR-0032.
     """
     # --- Stage 1: real convert on a SMAP-like config ---
     smap_cfg = tmp_path / "smap_synthetic.json"
@@ -868,8 +878,7 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
         (preprocessed_path / ".q4r" / "land_mask.json").read_text(encoding="utf-8")
     )
     assert preprocessed_land_mask["land_pixel_ids"] == smap_land_pixel_ids.tolist(), (
-        "the land_mask sidecar carried through preprocess does not match the "
-        "aligned zarr's mapping"
+        "the land_mask sidecar carried through preprocess does not match the aligned zarr's mapping"
     )
 
     # --- Stage 6: run the metric kernel on the preprocessed zarr ---
@@ -906,8 +915,7 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
             f"require lat/lon/gpi in the result store."
         )
         assert int(result_root[name].shape[0]) == n_land_pixels, (
-            f"result `{name}` length {result_root[name].shape[0]} != "
-            f"sparse N {n_land_pixels}"
+            f"result `{name}` length {result_root[name].shape[0]} != sparse N {n_land_pixels}"
         )
     np.testing.assert_array_equal(
         np.asarray(result_root["gpi"][:], dtype=np.int64),
@@ -918,6 +926,65 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
             "positions — SPEC-rust-core.md § 'Sparse land-pixel form "
             "(rev per ADR-0031)'."
         ),
+    )
+
+    # --- Stage 8: run_validation writes the ISMN aggregates sidecar ---
+    # Task 45 acceptance criterion 4, on the sparse form: driving the
+    # user-facing orchestration function (not the raw kernel) must
+    # produce `.q4r/ismn_aggregates.json` + the `inherits-from`
+    # pointers, and the sidecar's station table must be the one the
+    # reader itself re-buckets (SPEC-analysis-reader.md § ISMN
+    # re-bucketing config; ADR-0032 locates the station table through
+    # the `inherits-from` chain instead of copying it).
+    orchestrated = tmp_path / "orchestrated_sparse.zarr"
+    orchestrated_result = run_validation(
+        {
+            "version": 1,
+            "reference": {
+                "short_name": "smap",
+                "dataset_zarr": str(smap_output),
+                "variable": "soil_moisture",
+            },
+            "comparisons": [
+                {
+                    "short_name": "ismn",
+                    "dataset_zarr": str(ismn_output),
+                    "variable": "soil_moisture",
+                }
+            ],
+            "ismn_aggregate_by": ["station", "pixel"],
+            "output": str(orchestrated),
+        },
+        orchestrated,
+    )
+    aggregates_path = orchestrated / ".q4r" / "ismn_aggregates.json"
+    assert aggregates_path.exists(), (
+        "run_validation did not write .q4r/ismn_aggregates.json for an "
+        "ISMN-derived comparison — SPEC-analysis-reader.md § ISMN "
+        "re-bucketing config (Task 45 acceptance criterion 4)."
+    )
+    aggregates = json.loads(aggregates_path.read_text(encoding="utf-8"))
+    assert aggregates["version"] == 1
+    assert [c["index"] for c in aggregates["comparisons"]] == [0]
+    metrics = aggregates["comparisons"][0]["metrics"]
+    assert [m["metric"] for m in metrics] == sorted(m["metric"] for m in metrics)
+    for entry in metrics:
+        assert set(entry["aggregates"]) == {"station", "pixel"}, entry
+    station_sidecar = metrics[0]["aggregates"]["station"]
+    station_frame = orchestrated_result.open().aggregate_by_station(metrics[0]["metric"])
+    assert station_sidecar["columns"] == [
+        "land_pixel_id",
+        "network",
+        "depth_m",
+        "station_id",
+        "mean",
+        "std",
+        "count",
+        "n_nan",
+    ]
+    assert len(station_sidecar["records"]) == len(station_frame) == n_land_pixels, (
+        "the sidecar's station table and ResultReader.aggregate_by_station must "
+        "agree row-for-row on the sparse form"
     )
 
 

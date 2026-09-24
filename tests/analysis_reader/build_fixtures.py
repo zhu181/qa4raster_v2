@@ -54,6 +54,20 @@ Generated layout (mirroring ``rust-core`` output)::
       stability_bulk_slopeurmsd/               # (n_pixels,) float64
       .q4r/run.json                            # RunSummary sidecar
 
+Task 44 (``analysis-reader ISMN aggregate_by_* + ismn_aggregate_by
+config``) adds two more builders:
+
+- ``build_ismn_reader_chain(root)`` — a **result** zarr plus a
+  realistic ``.q4r/inherits-from/`` chain
+  (``result → aligned → convert``) ending at a store that carries
+  ``.q4r/ismn_stations.json`` + ``.q4r/land_mask.json``. This is
+  the unit-test target for ``ResultReader.aggregate_by_*`` per
+  ADR-0032. ``with_ismn=False`` builds the same chain with no
+  station table anywhere, for the ``KeyError`` paths.
+- ``build_ismn_pipeline_inputs(root)`` — a pair of convert-style
+  (reference, ISMN comparison) stores that ``align`` accepts, for
+  the end-to-end ``run_validation`` ISMN aggregate flow.
+
 This is intentionally a script and not committed binary fixtures
 (per AGENTS.md "Never: Hand-edit zarr test fixtures. Always
 regenerate via the fixture-build script for that module.").
@@ -97,6 +111,11 @@ PAIRWISE_METRICS = (
 )
 TCOL_METRICS = ("snr", "err_std", "beta")
 STABILITY_KEYS = ("bulk_slopeR", "bulk_slopeBIAS", "bulk_slopeurmsd")
+
+# Nanosecond clock shared with ``tests/align/build_fixtures.py`` and
+# ``tests/analysis_reader/test_e2e.py``.
+DAY_NS = 86_400_000_000_000
+EPOCH_NS = 1_577_836_800_000_000_000  # 2020-01-01T00:00:00Z
 
 
 def _build_pairwise_value(seed: int, ci: int, mi: int) -> np.ndarray:
@@ -193,6 +212,11 @@ def build_tiny_result(path: Path, *, force: bool = False) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Build one fixture family (see ``--which``).
+
+    Defined once, here — a tiny-only ``main`` used to sit above the
+    Task 44 fixtures and was silently shadowed by this dispatching one.
+    """
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument(
         "--output",
@@ -201,15 +225,373 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Output result zarr path (default: {DEFAULT_OUTPUT})",
     )
     p.add_argument(
+        "--which",
+        choices=("tiny", "ismn-chain", "ismn-pipeline"),
+        default="tiny",
+        help="Which fixture family to build (default: tiny)",
+    )
+    p.add_argument(
         "--force",
         action="store_true",
         help="Delete pre-existing fixture before writing",
     )
     args = p.parse_args(argv)
 
-    out = build_tiny_result(args.output, force=args.force)
-    print(f"tiny result zarr: {out}")
+    if args.which == "tiny":
+        out = build_tiny_result(args.output, force=args.force)
+        print(f"tiny result zarr: {out}")
+    elif args.which == "ismn-chain":
+        out = build_ismn_reader_chain(args.output, force=args.force)
+        print(f"ISMN reader chain result zarr: {out}")
+    else:
+        out = build_ismn_pipeline_inputs(args.output, force=args.force)
+        print(f"ISMN pipeline inputs: reference={out['reference']} comparison={out['comparison']}")
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+# ---------------------------------------------------------------------------
+# Task 44 — ISMN fixtures (rev per ADR-0032)
+# ---------------------------------------------------------------------------
+#
+# The chain the ADR documents is ``result → aligned → convert``; the
+# ``convert`` store is the one that carries the ISMN station table
+# (``.q4r/ismn_stations.json``, SPEC-convert.md rev D). Both
+# ``align`` and ``run_validation`` maintain the ``inherits-from``
+# text pointers, so the fixture mirrors that convention exactly.
+
+#: ``.q4r/ismn_stations.json`` column order — SPEC-convert.md
+#: § ".q4r/ismn_stations.json"; pinned by
+#: ``next_qa4raster_convert.writer.ISMN_STATIONS_COLUMNS``.
+ISMN_STATIONS_COLUMNS = (
+    "land_pixel_id",
+    "network",
+    "depth_m",
+    "station_id",
+    "lat",
+    "lon",
+    "original_timestamp_index",
+)
+
+#: Number of ISMN N entries in the unit chain fixture.
+ISMN_N_ENTRIES = 6
+
+#: Land mask shared by every store in the ISMN fixtures. The station
+#: table's ``land_pixel_id`` values (3 and 7) are members — the
+#: full-grid corroboration the reader records on ``DataFrame.attrs``.
+ISMN_LAND_MASK = {
+    "version": 1,
+    "target_grid": "test_9km_grid",
+    "n_full_pixels": 100,
+    "n_land_pixels": 10,
+    "land_pixel_ids": [2, 3, 5, 7, 11, 13, 17, 19, 23, 29],
+}
+
+#: Station table for the unit chain fixture. Deliberately exercises
+#: more than one network, more than one ``depth_m``, and more than
+#: one station sharing a ``land_pixel_id`` (3 and 7) so the three
+#: aggregation levels produce genuinely different tables.
+ISMN_STATION_ROWS = [
+    [3, "COSMOS", 0.05, "COSMOS-001", -33.61, 150.74, 0],
+    [3, "COSMOS", 0.05, "COSMOS-002", -33.62, 150.75, 0],
+    [3, "COSMOS", 0.10, "COSMOS-001", -33.61, 150.74, 0],
+    [3, "SMAPVEX", 0.05, "SV-001", -33.63, 150.76, 0],
+    [7, "COSMOS", 0.05, "COSMOS-003", -34.10, 151.20, 0],
+    [7, "SMAPVEX", 0.05, "SV-002", -34.11, 151.21, 0],
+]
+
+#: Per-metric values parallel to ``ISMN_STATION_ROWS``. ``bias``
+#: carries an all-NaN group (row 2) so the all-non-finite contract is
+#: exercised; ``pearson_r`` carries a single NaN (row 5).
+ISMN_METRIC_VALUES = {
+    "pearson_r": [0.10, 0.30, 0.40, 0.50, 0.70, np.nan],
+    "bias": [1.00, np.nan, np.nan, 4.00, 5.00, 6.00],
+    "rmsd": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
+}
+
+#: Values for the second (non-ISMN) comparison in the unit chain.
+ISMN_SECOND_COMPARISON_VALUES = [9.0, 8.0, 7.0, 6.0, 5.0, 4.0]
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _write_land_mask(store: Path, payload: dict) -> None:
+    """Write ``.q4r/land_mask.json`` inside a zarr store directory."""
+    _write_json(store / ".q4r" / "land_mask.json", payload)
+
+
+def _write_ismn_stations(store: Path, rows: list[list]) -> None:
+    """Write ``.q4r/ismn_stations.json`` inside a zarr store directory."""
+    _write_json(
+        store / ".q4r" / "ismn_stations.json",
+        {
+            "version": 1,
+            "n_stations": len(rows),
+            "columns": list(ISMN_STATIONS_COLUMNS),
+            "rows": rows,
+        },
+    )
+
+
+def _write_inherits_from(store: Path, pointers: dict[str, Path]) -> None:
+    """Write ``.q4r/inherits-from/<name>`` text pointers (SPEC-align.md).
+
+    Each file holds the absolute, resolved path of the source zarr,
+    matching what ``align`` (and now ``run_validation``) write.
+    """
+    inherits = store / ".q4r" / "inherits-from"
+    inherits.mkdir(parents=True, exist_ok=True)
+    for name, target in pointers.items():
+        (inherits / name).write_text(str(Path(target).resolve()) + "\n", encoding="utf-8")
+
+
+def _write_run_sidecar(store: Path, *, n_pixels: int) -> None:
+    """Write the ``.q4r/run.json`` sidecar the kernel's writer emits."""
+    _write_json(
+        store / ".q4r" / "run.json",
+        {
+            "run_id": "test-fixture-run-ismn",
+            "n_pixels": n_pixels,
+            "ok_pixels": n_pixels,
+            "error_pixels": 0,
+            "duration_seconds": 0.01,
+        },
+    )
+
+
+def _build_reader_chain_store(
+    path: Path,
+    *,
+    with_ismn: bool,
+    land_mask: dict | None = None,
+) -> Path:
+    """Write a minimal ISMN-convert-shaped store (no data arrays needed).
+
+    The reader only ever reads ``.q4r/*.json`` from this hop, so the
+    store is a valid zarr v3 group with the ``time`` axis plus the
+    sidecars.
+    """
+    path.mkdir(parents=True, exist_ok=True)
+    root = zarr.open_group(path, mode="w", zarr_format=3)
+    root.create_array(
+        "time",
+        data=np.array([EPOCH_NS, EPOCH_NS + DAY_NS], dtype=np.int64),
+        chunks=(2,),
+    )
+    root.attrs["q4r_role"] = "test-fixture-ismn-convert"
+    if land_mask is not None:
+        _write_land_mask(path, land_mask)
+    if with_ismn:
+        _write_ismn_stations(path, [list(row) for row in ISMN_STATION_ROWS])
+    return path
+
+
+def build_ismn_reader_chain(root: Path, *, with_ismn: bool = True, force: bool = False) -> Path:
+    """Write the ISMN ``inherits-from`` chain; return the result zarr path.
+
+    Layout under ``root``::
+
+        root/
+          ismn_result.zarr/            # <- ResultReader target
+            gpi/ lat/ lon/                       (length 6)
+            pairwise_cmp0_pearson_r/ bias/ rmsd/ (length 6)
+            pairwise_cmp1_pearson_r/             (length 6)
+            .q4r/run.json
+            .q4r/inherits-from/
+              reference.txt        -> ismn_aligned.zarr
+              comparison_00.txt    -> ismn_aligned.zarr
+              comparison_01.txt    -> ismn_aligned2.zarr
+          ismn_aligned.zarr/           # hop 1 (align's output)
+            .q4r/land_mask.json
+            .q4r/inherits-from/
+              reference.txt        -> ismn_reference_convert.zarr
+              comparison.txt       -> ismn_convert.zarr
+          ismn_convert.zarr/           # hop 2 (convert's output)
+            .q4r/ismn_stations.json    (absent when with_ismn=False)
+            .q4r/land_mask.json
+          ismn_aligned2.zarr/          # hop 1 of comparison 1 (not ISMN)
+            .q4r/inherits-from/comparison.txt -> ismn_convert2.zarr
+          ismn_convert2.zarr/          # hop 2 of comparison 1 (not ISMN)
+            .q4r/land_mask.json
+          ismn_reference_reference_convert.zarr/   # reference convert stub
+            .q4r/land_mask.json
+
+    ``with_ismn=False`` builds the identical chain with **no**
+    ``ismn_stations.json`` in it, for the ``KeyError`` paths.
+    """
+    root = Path(root)
+    if force and root.exists():
+        shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True, exist_ok=True)
+
+    result = root / "ismn_result.zarr"
+    aligned = root / "ismn_aligned.zarr"
+    aligned2 = root / "ismn_aligned2.zarr"
+    convert = root / "ismn_convert.zarr"
+    convert2 = root / "ismn_convert2.zarr"
+    ref_convert = root / "ismn_reference_convert.zarr"
+
+    # -- hop 2 / leaves ----------------------------------------------------
+    _build_reader_chain_store(convert, with_ismn=with_ismn, land_mask=dict(ISMN_LAND_MASK))
+    _build_reader_chain_store(convert2, with_ismn=False, land_mask=dict(ISMN_LAND_MASK))
+    _build_reader_chain_store(ref_convert, with_ismn=False, land_mask=dict(ISMN_LAND_MASK))
+
+    # -- hop 1 -------------------------------------------------------------
+    for store in (aligned, aligned2):
+        store.mkdir(parents=True, exist_ok=True)
+        zarr.open_group(store, mode="w", zarr_format=3).attrs["q4r_role"] = "test-fixture-aligned"
+    _write_land_mask(aligned, dict(ISMN_LAND_MASK))
+    _write_land_mask(aligned2, dict(ISMN_LAND_MASK))
+    _write_inherits_from(
+        aligned,
+        {"reference.txt": ref_convert, "comparison.txt": convert},
+    )
+    _write_inherits_from(aligned2, {"comparison.txt": convert2})
+
+    # -- the result zarr ---------------------------------------------------
+    n = ISMN_N_ENTRIES
+    result.mkdir(parents=True, exist_ok=True)
+    root_g = zarr.open_group(result, mode="w", zarr_format=3)
+    root_g.attrs["q4r_role"] = "test-fixture-result-ismn"
+    lat = np.array([-33.61, -33.62, -33.63, -34.10, -34.11, -34.12], dtype=np.float64)
+    lon = np.array([150.74, 150.75, 150.76, 151.20, 151.21, 151.22], dtype=np.float64)
+    gpi = np.array([3, 3, 3, 7, 7, 12], dtype=np.int64)
+    root_g.create_array("gpi", data=gpi, chunks=(n,))
+    root_g.create_array("lat", data=lat, chunks=(n,))
+    root_g.create_array("lon", data=lon, chunks=(n,))
+    for name, values in ISMN_METRIC_VALUES.items():
+        root_g.create_array(
+            f"pairwise_cmp0_{name}",
+            data=np.asarray(values, dtype=np.float64),
+            chunks=(n,),
+        )
+    root_g.create_array(
+        "pairwise_cmp1_pearson_r",
+        data=np.asarray(ISMN_SECOND_COMPARISON_VALUES, dtype=np.float64),
+        chunks=(n,),
+    )
+    _write_run_sidecar(result, n_pixels=n)
+    _write_inherits_from(
+        result,
+        {
+            "reference.txt": aligned,
+            "comparison_00.txt": aligned,
+            "comparison_01.txt": aligned2,
+        },
+    )
+    return result
+
+
+#: Six-entry grid shared by the e2e reference + ISMN comparison. Two
+#: coordinates repeat so the ISMN station table can hold stations that
+#: share a ``land_pixel_id`` while ``align``'s elementwise grid check
+#: still passes (``align.writer._check_grid``).
+ISMN_E2E_LAT = np.array([10.0, 10.0, 20.0, 20.0, 30.0, 30.0], dtype=np.float64)
+ISMN_E2E_LON = np.array([-10.0, -10.0, 0.0, 0.0, 10.0, 10.0], dtype=np.float64)
+ISMN_E2E_GPI = np.array([100, 100, 200, 200, 300, 300], dtype=np.int64)
+
+#: The e2e pipeline fixture's land mask. Distinct from
+#: ``ISMN_LAND_MASK`` (which belongs to the reader-chain fixture) because
+#: this one is consumed by ``rust-core``, which validates
+#: ``len(land_pixel_ids) == N`` (SPEC-rust-core § Sparse land-pixel form,
+#: Task 43). The e2e grid has N = 6, so the mask must list exactly 6
+#: full-grid ids — ``ISMN_LAND_MASK``'s 10 ids describe a different,
+#: larger grid and are correctly rejected.
+ISMN_E2E_LAND_MASK = {
+    "version": 1,
+    "target_grid": "test_9km_grid_e2e",
+    "n_full_pixels": 1000,
+    "n_land_pixels": int(ISMN_E2E_GPI.shape[0]),
+    "land_pixel_ids": [int(v) for v in ISMN_E2E_GPI],
+}
+
+
+def build_ismn_pipeline_inputs(root: Path, *, force: bool = False) -> dict:
+    """Build convert-style inputs for the ``run_validation`` ISMN e2e flow.
+
+    Writes ``root/reference.zarr`` (a SMAP-like reference) and
+    ``root/ismn_compare.zarr`` (an ISMN comparison carrying
+    ``.q4r/ismn_stations.json`` + ``.q4r/land_mask.json``), both on
+    the same 6-entry grid and 30-day time axis.
+
+    Returns a dict with the paths plus the arrays the tests assert
+    against: ``reference``, ``comparison``, ``row_sidecar``,
+    ``time_ns``, ``grid``, and ``values``.
+    """
+    root = Path(root)
+    if force and root.exists():
+        shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True, exist_ok=True)
+
+    time_ns = np.arange(EPOCH_NS, EPOCH_NS + 30 * DAY_NS, DAY_NS, dtype=np.int64)
+    n_t, n_p = time_ns.shape[0], ISMN_E2E_LAT.shape[0]
+    t = np.arange(n_t, dtype=np.float64)
+    ref_values = np.zeros((n_t, n_p), dtype=np.float64)
+    cmp_values = np.zeros((n_t, n_p), dtype=np.float64)
+    for p in range(n_p):
+        ref_values[:, p] = np.sin(2 * np.pi * (t + p) / 10) + 1.0
+        cmp_values[:, p] = ref_values[:, p] + 0.1
+
+    ref_path = root / "reference.zarr"
+    cmp_path = root / "ismn_compare.zarr"
+
+    ref_path.mkdir(parents=True, exist_ok=True)
+    ref_root = zarr.open_group(ref_path, mode="w", zarr_format=3)
+    ref_root.create_array(
+        "time",
+        data=time_ns,
+        chunks=(n_t,),
+        attributes={"units": "nanoseconds since 1970-01-01T00:00:00Z"},
+    )
+    ref_root.create_array("lat", data=ISMN_E2E_LAT, chunks=(n_p,))
+    ref_root.create_array("lon", data=ISMN_E2E_LON, chunks=(n_p,))
+    ref_root.create_array("gpi", data=ISMN_E2E_GPI, chunks=(n_p,))
+    ref_root.create_array("land_pixel_id", data=ISMN_E2E_GPI, chunks=(n_p,))
+    ref_root.create_array(
+        "soil_moisture",
+        data=ref_values,
+        chunks=(min(n_t, 365), min(n_p, 256)),
+    )
+    ref_root.attrs["q4r_role"] = "test-fixture-convert"
+    _write_land_mask(ref_path, dict(ISMN_E2E_LAND_MASK))
+
+    cmp_path.mkdir(parents=True, exist_ok=True)
+    cmp_root = zarr.open_group(cmp_path, mode="w", zarr_format=3)
+    cmp_root.create_array(
+        "time",
+        data=time_ns + (6 * 3_600_000_000_000),  # +6 h drift
+        chunks=(n_t,),
+        attributes={"units": "nanoseconds since 1970-01-01T00:00:00Z"},
+    )
+    cmp_root.create_array("lat", data=ISMN_E2E_LAT, chunks=(n_p,))
+    cmp_root.create_array("lon", data=ISMN_E2E_LON, chunks=(n_p,))
+    cmp_root.create_array("gpi", data=ISMN_E2E_GPI, chunks=(n_p,))
+    station_ids = np.array([int(row[0]) for row in ISMN_STATION_ROWS], dtype=np.int64)
+    cmp_root.create_array("land_pixel_id", data=station_ids, chunks=(n_p,))
+    cmp_root.create_array(
+        "soil_moisture",
+        data=cmp_values,
+        chunks=(min(n_t, 365), min(n_p, 256)),
+    )
+    cmp_root.attrs["q4r_role"] = "test-fixture-convert-ismn"
+    _write_land_mask(cmp_path, dict(ISMN_E2E_LAND_MASK))
+    _write_ismn_stations(cmp_path, [list(row) for row in ISMN_STATION_ROWS])
+
+    return {
+        "root": root,
+        "reference": ref_path,
+        "comparison": cmp_path,
+        "row_sidecar": cmp_path / ".q4r" / "ismn_stations.json",
+        "time_ns": time_ns,
+        "grid": {"lat": ISMN_E2E_LAT, "lon": ISMN_E2E_LON, "gpi": ISMN_E2E_GPI},
+        "values": {"reference": ref_values, "comparison": cmp_values},
+    }
 
 
 if __name__ == "__main__":

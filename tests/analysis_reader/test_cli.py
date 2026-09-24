@@ -227,10 +227,10 @@ def synthetic_config_files(tmp_path: Path) -> tuple[Path, Path, Path]:
 
     Returns ``(config_path, ref_zarr_path, cmp_zarr_path)``.
     """
-    from tests.analysis_reader.test_e2e import (
+    from tests.analysis_reader.conftest import (
         DAY_NS,
         EPOCH,
-        _build_convert_style_zarr,
+        build_convert_style_zarr,
     )
 
     time_ref = np.arange(EPOCH, EPOCH + 30 * DAY_NS, DAY_NS, dtype=np.int64)
@@ -247,7 +247,7 @@ def synthetic_config_files(tmp_path: Path) -> tuple[Path, Path, Path]:
         ref_values[:, p] = np.sin(2 * np.pi * (t + p) / 10) + 1.0
         cmp_values[:, p] = ref_values[:, p] + 0.1
 
-    ref_path = _build_convert_style_zarr(
+    ref_path = build_convert_style_zarr(
         tmp_path / "ref.zarr",
         time_ns=time_ref,
         lat=lat,
@@ -255,7 +255,7 @@ def synthetic_config_files(tmp_path: Path) -> tuple[Path, Path, Path]:
         gpi=gpi,
         values=ref_values,
     )
-    cmp_path = _build_convert_style_zarr(
+    cmp_path = build_convert_style_zarr(
         tmp_path / "cmp.zarr",
         time_ns=time_cmp,
         lat=lat,

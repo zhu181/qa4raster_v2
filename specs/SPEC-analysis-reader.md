@@ -233,7 +233,9 @@ class ResultReader:
 
         If `network` is given, filter to that network only.
         If `depth_m` is given, filter to that depth only.
-        Reads `.q4r/ismn_stations.json` from the aligned zarr.
+        Locates `.q4r/ismn_stations.json` through the result zarr's
+        `.q4r/inherits-from/` chain (ADR-0032; see § Station-table
+        resolution below) — it is not copied into the result zarr.
         Raises `KeyError` if the comparison is not ISMN-derived.
         """
 
@@ -388,6 +390,119 @@ metric results.
 This field has no effect on non-ISMN comparisons — for SMAP,
 NSMC, and FY-3, the per-pixel aggregate is the single metric
 value at that pixel and no aggregation is needed.
+
+#### `.q4r/ismn_aggregates.json` payload (pinned, Task 44)
+
+`run_validation` writes `.q4r/ismn_aggregates.json` into the result
+zarr after the kernel returns, but only when `ismn_aggregate_by` is
+non-empty **and** at least one comparison is ISMN-derived (the
+comparison's `dataset_zarr` carries `.q4r/ismn_stations.json`).
+The payload is a JSON object:
+
+```json
+{
+  "version": 1,
+  "comparisons": [
+    {
+      "index": 0,
+      "short_name": "ismn_header",
+      "metrics": [
+        {
+          "metric": "pearson_r",
+          "aggregates": {
+            "station": {
+              "columns": ["land_pixel_id", "network", "depth_m", "station_id",
+                          "mean", "std", "count", "n_nan"],
+              "records": [
+                {"land_pixel_id": 3, "network": "COSMOS", "depth_m": 0.05,
+                 "station_id": "COSMOS-001", "mean": 0.1, "std": 0.0,
+                 "count": 1, "n_nan": 0}
+              ]
+            },
+            "network": {"columns": ["..."], "records": ["..."]},
+            "pixel": {"columns": ["..."], "records": ["..."]}
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+- One `comparisons[]` entry per ISMN-derived comparison, ascending
+  by comparison index.
+- `metrics[]` lists every pairwise metric array the kernel wrote
+  for that comparison, ascending by metric name.
+- `aggregates` carries exactly the kinds requested in
+  `ismn_aggregate_by` (a subset of `station` / `network` /
+  `pixel`).
+- Each table is `{"columns": [...], "records": [{col: value,
+  ...}, ...]}` — a list of records with explicit column names, no
+  nested index tuples. Records are sorted by the index columns.
+- Non-finite floats are written as `null` (strict JSON — no bare
+  `NaN` / `Infinity` token).
+- The file is written with `sort_keys=True`, so two runs with the
+  same inputs produce byte-identical sidecars.
+
+#### Station-table resolution (rev per ADR-0032)
+
+`ResultReader.aggregate_by_*` never takes a comparison index (the
+signature is pinned above). Pinned resolution rule:
+
+- The station table is resolved for the **lowest-index
+  ISMN-derived comparison**. When several comparisons are
+  ISMN-derived, that is the one used. Callers who need another
+  comparison must read `.q4r/ismn_aggregates.json` (which is keyed
+  by comparison index) or open one reader per result zarr.
+- Resolution walks the result zarr's `.q4r/inherits-from/` chain —
+  `comparison_<ci:02d>.txt` at hop 1, then that zarr's
+  `comparison.txt` at hop 2 (bounded at two hops, per ADR-0032) —
+  and uses the first zarr carrying a `.q4r/ismn_stations.json`
+  whose row count matches the metric array's length.
+- `aggregate_by_station` / `aggregate_by_network` raise `KeyError`
+  when no comparison has a resoluble station table. The message
+  names every hop that was tried and why it was rejected (missing
+  pointer file, missing sidecar, row-count mismatch).
+- `aggregate_by_pixel` works for every comparison. When no station
+  table is resoluble it falls back to comparison `0` and the raw
+  per-pixel metric value: `land_pixel_id` is the result zarr's own
+  pixel coordinate (the auxiliary `gpi` array when present, else
+  the `pixel` index), `mean` is the value, `std` is `0.0` for a
+  finite value and `NaN` otherwise, `count` is `1` / `0`,
+  `n_stations` and `n_networks` are `1`.
+- `.q4r/land_mask.json` is read for full-grid corroboration from
+  the nearest chain member that carries it. The returned
+  `DataFrame.attrs` records `ismn_stations_path`,
+  `comparison_index`, `land_mask_target_grid`, `n_full_pixels`,
+  `n_land_pixels`, and `land_pixel_ids_in_land_mask` (a bool when
+  both sidecars are available: are all sidecar `land_pixel_id`
+  values members of the land mask's `land_pixel_ids`?, else
+  `None`). `land_pixel_id` in the station table is the full-grid
+  SMAP pixel index (`convert`'s ISMN reader assigns it via
+  `lat_lon_to_full_pixel`), not the sparse N index.
+
+Aggregation semantics (all three methods):
+
+- The index columns are **grouping keys**, so a `station`-level row
+  aggregates only the N entries that share all four of
+  `(land_pixel_id, network, depth_m, station_id)`. In the ISMN flat
+  2-D layout each station × network × depth is its own N entry, so a
+  station-level row is normally a single entry (`count + n_nan == 1`);
+  two stations at the same pixel/network/depth stay distinct rows.
+  Collapsing them is what the `network` level is for
+  (`n_stations` counts how many were collapsed).
+- `mean` / `std` skip non-finite entries — `nanmean` /
+  `nanstd(ddof=0)` semantics. A single finite value therefore has
+  `std == 0.0`.
+- `count` is the number of finite values contributed; `n_nan` is
+  the number of non-finite (NaN or ±inf) values contributed.
+- An all-non-finite group yields `mean = std = NaN` and
+  `count = 0` (written as `null` in `.q4r/ismn_aggregates.json`).
+- `network=` filters on the sidecar's `network` string exactly.
+  `depth_m=` filters on the sidecar's `depth_m` **exact value** —
+  no tolerance, and no `depth_from` / `depth_to` reconciliation.
+  The value the sidecar carries is the contract (`convert` fills
+  it from the sensor's `depth_from`).
 
 ### v1 backwards-compatibility with `neo_qa4raster` config
 
@@ -643,6 +758,38 @@ silently changed in place.
 
 ## Changelog
 
+- **Task 44 implementation correction (station-level grouping):** the
+  `.q4r/ismn_aggregates.json` example record for
+  `(3, COSMOS, 0.05, COSMOS-001)` was internally inconsistent: it
+  carried `count: 2` / `mean: 0.2` / `std: 0.1` — the *network* level's
+  numbers — while the pinned station-level index already includes
+  `station_id`. Since all four index columns are grouping keys, a
+  station-level row can only aggregate N entries sharing all four, so
+  the example now reads `mean: 0.1, std: 0.0, count: 1, n_nan: 0`, and
+  § Aggregation semantics states the singleton expectation explicitly
+  (collapsing co-located stations is the `network` level's job, via
+  `n_stations`). The implementation
+  (`src/next_qa4raster/analysis/reader.py`) and the hand-computed
+  expectations in `tests/analysis_reader/test_ismn_aggregates.py`
+  follow this reading.
+- **rev per ADR-0032 (Task 44 — payload and resolution pinned):**
+  § ISMN re-bucketing config gains two subsections.
+  "`.q4r/ismn_aggregates.json` payload (pinned, Task 44)" fixes the
+  sidecar shape (a `comparisons[]` list keyed by comparison index +
+  short name, per-metric `station` / `network` / `pixel` tables as
+  `{"columns": [...], "records": [{col: value, ...}]}`, non-finite
+  floats as `null`, `sort_keys=True`).
+  "Station-table resolution (rev per ADR-0032)" pins the
+  no-comparison-index rule (lowest-index ISMN-derived comparison),
+  the two-hop `inherits-from` walk, the `KeyError`-names-the-missing-
+  hop contract, the non-ISMN `aggregate_by_pixel` fallback
+  (`land_pixel_id` from the result zarr's `gpi` / pixel index,
+  `n_stations = n_networks = 1`), the `land_mask.json` full-grid
+  corroboration recorded on `DataFrame.attrs`, the
+  `nanmean` / `nanstd(ddof=0)` NaN semantics, and the
+  `depth_m` exact-value (no tolerance) filter contract. No `pub`
+  Python surface change beyond the `ismn_aggregate_by` config field
+  and the three ADR-0031 methods.
 - **rev per ADR-0032:** the ISMN station table is resolved by
   provenance, not by a new constructor parameter. `run_validation`
   writes `.q4r/inherits-from/reference.txt` and
