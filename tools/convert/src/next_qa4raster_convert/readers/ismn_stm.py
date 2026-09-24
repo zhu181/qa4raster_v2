@@ -159,7 +159,21 @@ class IsmnStmReader(BaseReader):
         a literal ``NaN``) are surfaced as ``NaN`` in the output. The
         output's ``times`` axis is the union of all sensors' timestamps
         in the requested period, sorted ascending.
+
+        Point-to-grid (Task 39, per ``SPEC-convert.md`` § Resolved
+        Decisions #6/#8): every station is assigned to its containing
+        SMAP 9 km EASE-Grid 2.0 pixel via
+        :func:`next_qa4raster_convert.grids.smap_grid.lat_lon_to_full_pixel`.
+        The ids go out two ways — ``meta["land_pixel_ids"]`` (the
+        1-D ``int64`` array the sparse zarr root carries) and the
+        ``ismn_stations`` row table (parallel to the N axis). Multiple
+        stations in the same SMAP pixel keep distinct N entries (no
+        mean, no collapse). Stations with no observation in the period
+        still get a parallel row with ``original_timestamp_index = -1``
+        so the sidecar rows stay 1:1 with ``lat``/``lon``/``gpi``.
         """
+        from next_qa4raster_convert.grids.smap_grid import lat_lon_to_full_pixel
+
         # Build (gpi -> path) reverse map. We restrict to the
         # discovery subset the user asked about, so out-of-grid gpis
         # silently drop rather than raising.
@@ -190,9 +204,20 @@ class IsmnStmReader(BaseReader):
                     "lon": np.asarray([], dtype=np.float64),
                     "lat": np.asarray([], dtype=np.float64),
                 },
+                ismn_stations=[],
             )
 
         rows: list[dict] = []
+        # Per-station metadata captured during the parse loop: gpi ->
+        # (network, depth_from, station_id). Captured for every station
+        # that passes the filters — independent of whether it has rows
+        # in the period — so the station rows stay parallel to the N
+        # axis even for no-data stations.
+        station_meta: dict[int, tuple[str, float, str]] = {}
+        # gpi -> first observation timestamp in the period (a recorded
+        # row counts even when the value is the -9999 sentinel; the
+        # sentinel → NaN conversion below doesn't affect this).
+        first_seen: dict[int, datetime] = {}
         for stm_path in requested_paths:
             header, sensors = parse_stm_file(stm_path)
             if header is None or not sensors:
@@ -203,9 +228,16 @@ class IsmnStmReader(BaseReader):
                 # applied later (e.g. depth) could still drop it; skip.
                 continue
             gpi = stable_gpi(stm_path)
+            station_meta[gpi] = (
+                sensor_id.network,
+                float(header.depth_from),
+                sensor_id.station,
+            )
             for ts, value, ismn_flag, _orig_flag in sensors[0].rows:
                 if ts < start or ts > end:
                     continue
+                if gpi not in first_seen or ts < first_seen[gpi]:
+                    first_seen[gpi] = ts
                 rows.append(
                     {
                         "time": ts,
@@ -224,6 +256,15 @@ class IsmnStmReader(BaseReader):
                     "lon": np.asarray(aligned_lons, dtype=np.float64),
                     "lat": np.asarray(aligned_lats, dtype=np.float64),
                 },
+                ismn_stations=self._station_rows(
+                    aligned_gpis,
+                    aligned_lons,
+                    aligned_lats,
+                    station_meta,
+                    first_seen,
+                    {},
+                    lat_lon_to_full_pixel,
+                ),
             )
 
         df = pd.DataFrame(rows)
@@ -246,6 +287,18 @@ class IsmnStmReader(BaseReader):
         times = pd.DatetimeIndex(pivot.index)
         values = pivot.to_numpy(dtype=np.float64, na_value=np.nan)  # shape (T, N)
 
+        ts_pos = {ts: i for i, ts in enumerate(times)}
+        station_rows = self._station_rows(
+            aligned_gpis,
+            aligned_lons,
+            aligned_lats,
+            station_meta,
+            first_seen,
+            ts_pos,
+            lat_lon_to_full_pixel,
+        )
+        land_pixel_ids = np.asarray([row[0] for row in station_rows], dtype=np.int64)
+
         return ReadResult(
             times=times,
             data={var_short: values},
@@ -253,10 +306,75 @@ class IsmnStmReader(BaseReader):
                 "gpi": np.asarray(aligned_gpis, dtype=np.int64),
                 "lon": np.asarray(aligned_lons, dtype=np.float64),
                 "lat": np.asarray(aligned_lats, dtype=np.float64),
+                "land_pixel_ids": land_pixel_ids,
             },
+            ismn_stations=station_rows,
         )
 
     # -- internals -----------------------------------------------------------
+
+    def _station_rows(
+        self,
+        aligned_gpis: list[int],
+        aligned_lons: list[float],
+        aligned_lats: list[float],
+        station_meta: dict[int, tuple[str, float, str]],
+        first_seen: dict[int, datetime],
+        ts_pos: dict,
+        lat_lon_to_full_pixel_fn,
+    ) -> list[list]:
+        """Build the ISMN station rows parallel to the N axis.
+
+        One row per aligned station, in the
+        ``writer.ISMN_STATIONS_COLUMNS`` order: ``[land_pixel_id,
+        network, depth_m, station_id, lat, lon,
+        original_timestamp_index]``. ``depth_m`` is the sensor's
+        ``depth_from`` (the top of the measured layer; equal to
+        ``depth_to`` for point sensors). ``original_timestamp_index``
+        is the position in the output ``time`` axis of the station's
+        first observation, or ``-1`` when the station has no
+        observation in the period (so the rows stay 1:1 with
+        ``lat``/``lon``/``gpi`` even for no-data stations).
+
+        ``lat_lon_to_full_pixel_fn`` is injected (defaults to the real
+        :func:`next_qa4raster_convert.grids.smap_grid.lat_lon_to_full_pixel`
+        at the call sites) so tests can aim the assignment at a
+        synthetic grid.
+        """
+        from next_qa4raster_convert.writer import ISMN_STATIONS_COLUMNS
+
+        if len(ISMN_STATIONS_COLUMNS) != 7:  # pragma: no cover — layout guard
+            raise ReaderError(
+                f"ISMN station row layout changed: {ISMN_STATIONS_COLUMNS}"
+            )
+
+        station_rows: list[list] = []
+        for g, lon_val, lat_val in zip(aligned_gpis, aligned_lons, aligned_lats, strict=True):
+            meta3 = station_meta.get(g)
+            if meta3 is None:
+                # Defensive: the file changed between grid() and read()
+                # (mtime race). Emit a parallel row with unknown station
+                # metadata so the rows stay 1:1 with lat/lon/gpi.
+                network_name, depth_from, station_name = None, None, None
+            else:
+                network_name, depth_from, station_name = meta3
+            first_ts = first_seen.get(g)
+            first_idx = (
+                ts_pos.get(pd.Timestamp(first_ts), -1) if first_ts is not None else -1
+            )
+            pid = int(lat_lon_to_full_pixel_fn(float(lat_val), float(lon_val)))
+            station_rows.append(
+                [
+                    pid,
+                    network_name,
+                    depth_from,
+                    station_name,
+                    float(lat_val),
+                    float(lon_val),
+                    int(first_idx),
+                ]
+            )
+        return station_rows
 
     def _iter_stm_files(self):
         """Walk ``<root>/<Network>/<Station>/*.stm`` and yield the .stm files.

@@ -15,6 +15,7 @@ gaps. This module imports nothing from the deprecated sibling.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -45,6 +46,10 @@ class ConvertedData:
     gpi: np.ndarray  # (N,) int64
     values: dict[str, np.ndarray]  # name -> (T, N) float64
     flags: dict[str, np.ndarray] = field(default_factory=dict)  # name -> (T, N)
+    # ISMN station rows (Task 39, rev D per ADR-0031 #8): one row per
+    # N entry, parallel to lat/lon/gpi, in the
+    # writer.ISMN_STATIONS_COLUMNS order. None for non-ISMN datasets.
+    ismn_stations: list[list] | None = None
 
     @property
     def n_pixels(self) -> int:
@@ -291,6 +296,11 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
     gpi_arr = _meta_tensor(meta, "gpi", np.asarray(gpis, dtype=np.int64))
     lon_arr = _meta_tensor(meta, "lon", np.asarray(lons, dtype=np.float64))
     lat_arr = _meta_tensor(meta, "lat", np.asarray(lats, dtype=np.float64))
+    # ISMN point-to-grid (Task 39): readers that assign stations to
+    # SMAP pixels forward the per-station ids; everyone else gets the
+    # documented placeholder (contiguous 0..N-1; the production
+    # mapping lands when the real SMAP land-mask binary integrates).
+    ismn_rows = getattr(result, "ismn_stations", None)
 
     data = ConvertedData(
         time_ns=time_ns,
@@ -299,6 +309,7 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
         gpi=gpi_arr,
         values=values,
         flags=flags,
+        ismn_stations=ismn_rows,
     )
 
     _LOGGER.info(
@@ -323,11 +334,15 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
             files=result.files,
         )
     else:
-        # Sparse land-pixel form (rev D, per ADR-0031 #7). Each
-        # selected reader pixel gets a sparse ``land_pixel_id``
-        # (placeholder: contiguous 0..N-1; the production mapping
-        # lands when the real SMAP land-mask binary integrates).
-        land_pixel_ids = np.arange(data.n_pixels, dtype=np.int64)
+        # Sparse land-pixel form (rev D, per ADR-0031 #7). Readers
+        # that assign their pixels to SMAP grid points (ISMN
+        # point-to-grid, Task 39) forward the per-station ids via
+        # meta; everyone else gets the documented placeholder
+        # (contiguous 0..N-1; the production mapping lands when the
+        # real SMAP land-mask binary integrates).
+        land_pixel_ids = _meta_tensor(
+            meta, "land_pixel_ids", np.arange(data.n_pixels, dtype=np.int64)
+        )
         writer.write_sparse_dataset_zarr(
             output_dir=output,
             time_ns=data.time_ns,
@@ -340,6 +355,9 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
             chunk_hint_pixels=config.chunk_hint_pixels,
             config=config,
             files=result.files,
+            # ISMN-only sidecar (rev D, per ADR-0031 #8); None for
+            # non-ISMN datasets so no sidecar is written.
+            ismn_stations=data.ismn_stations,
         )
     _LOGGER.info(
         "convert: done — %s: %d timesteps x %d pixels, arrays=%s",
@@ -474,4 +492,15 @@ def _read_back(output: Path, config: ConvertConfig) -> ConvertedData:
         for name in root.array_keys()
         if name.endswith("_flag")
     }
-    return ConvertedData(time_ns=time_ns, lat=lat, lon=lon, gpi=gpi, values=values, flags=flags)
+    # ISMN station rows (Task 39): re-read the sidecar so the
+    # idempotent no-op path returns the same populated ConvertedData
+    # a fresh convert would (rows parallel to lat/lon/gpi).
+    ismn_stations: list[list] | None = None
+    ismn_sidecar = p / ".q4r" / "ismn_stations.json"
+    if ismn_sidecar.exists():
+        payload = json.loads(ismn_sidecar.read_text(encoding="utf-8"))
+        ismn_stations = payload.get("rows")
+    return ConvertedData(
+        time_ns=time_ns, lat=lat, lon=lon, gpi=gpi, values=values, flags=flags,
+        ismn_stations=ismn_stations,
+    )

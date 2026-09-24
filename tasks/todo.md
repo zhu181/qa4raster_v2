@@ -2039,7 +2039,9 @@ first).
 
 ---
 
-### Task 39: convert rev D — ISMN point-to-grid + ismn_stations.json  [ ]
+### Task 39: convert rev D — ISMN point-to-grid + ismn_stations.json  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
 
 **Description:** Extend the `ismn_stm` reader to assign each ISMN
 station to its containing SMAP pixel (point-to-grid) and write the
@@ -2375,7 +2377,7 @@ implementation tasks complete).
 - [ ] Task 36: sparse e2e integration test written (fails initially).
 - [ ] Task 37: convert SMAP sparse + land_mask.json.
 - [ ] Task 38: convert NSMC bilinear + FY-3 compositing.
-- [ ] Task 39: convert ISMN point-to-grid + ismn_stations.json.
+- [x] Task 39: convert ISMN point-to-grid + ismn_stations.json.
 - [ ] Task 40: align grid-equality regression test passes.
 - [ ] Task 41: preprocess CDF matching.
 - [ ] Task 42: preprocess sliding-window anomaly.

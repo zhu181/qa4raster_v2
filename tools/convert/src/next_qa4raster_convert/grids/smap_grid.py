@@ -36,6 +36,7 @@ Cross-references
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -156,3 +157,121 @@ def bbox_to_land_indices(
     # the real per-pixel lat/lon table lands, replace the body
     # with ``np.flatnonzero(in_bbox_mask)``.
     return np.arange(land_pixel_ids_array.shape[0], dtype=np.int64)
+
+
+# ---------------------------------------------------------------------------
+# EASE-Grid 2.0 Global (M09) forward/inverse projection (Task 39)
+# ---------------------------------------------------------------------------
+#
+# The SMAP 9 km EASE-Grid 2.0 global grid is a cylindrical
+# equal-area projection (NSIDC EASE-Grid 2.0, Brodzik et al. 2012):
+# standard parallel 30°, origin longitude 0°, authalic Earth radius.
+# The documented SMAP global 9 km product dimensions are 3856 columns
+# × 1624 rows; the cell size is derived below so the grid spans
+# exactly ±180° in x and the full ±90° in y — a self-consistent v1
+# definition whose inverse is exact.
+#
+# PLACEHOLDER STRATEGY (same as ``_build_land_pixel_ids`` above): the
+# projection constants below are the integration point for the real
+# NSIDC grid definition — when the official cell size / origin land
+# (with the real ``SMAP_land_mask.tif``), replace the constants and
+# the derived cells; the function signatures stay unchanged. The
+# land *mask* (which full-grid pixels are land) is still the
+# placeholder; point-to-grid assignment is well-defined without it.
+
+#: Authalic Earth radius (km) used by EASE-Grid 2.0 (NSIDC).
+R_AUTHALIC_KM: float = 6371.228
+
+#: Standard parallel of the EASE-Grid 2.0 global projection (degrees).
+LAT_TS_DEG: float = 30.0
+
+#: Columns of the SMAP global 9 km (M09) grid (documented product dims).
+M09_N_COLS: int = 3856
+
+#: Rows of the SMAP global 9 km (M09) grid (documented product dims).
+M09_N_ROWS: int = 1624
+
+#: Total pixels in the M09 grid (rows × cols).
+M09_N_PIXELS: int = M09_N_ROWS * M09_N_COLS
+
+_COS_LAT_TS: float = math.cos(math.radians(LAT_TS_DEG))
+
+#: Half-extent of the grid in x (km): spans exactly ±180° of longitude.
+_X_MAX_KM: float = math.pi * R_AUTHALIC_KM * _COS_LAT_TS
+
+#: Half-extent of the grid in y (km): spans the full ±90° of latitude.
+_Y_MAX_KM: float = R_AUTHALIC_KM / _COS_LAT_TS
+
+#: Derived cell size in x (km) — ≈ 8.997 km for the documented dims.
+_X_CELL_KM: float = 2.0 * _X_MAX_KM / M09_N_COLS
+
+#: Derived cell size in y (km) — ≈ 9.059 km for the documented dims.
+_Y_CELL_KM: float = 2.0 * _Y_MAX_KM / M09_N_ROWS
+
+
+def lat_lon_to_full_pixel(lat: float, lon: float) -> int:
+    """Assign a (lat, lon) point to its containing M09 full-grid pixel.
+
+    The ISMN point-to-grid transform per ``SPEC-convert.md`` §
+    Resolved Decisions #6: each station is assigned to its containing
+    SMAP 9 km EASE-Grid 2.0 pixel. Row-major indexing with north at
+    row 0 and west at col 0: ``full_index = row * M09_N_COLS + col``.
+
+    The projection is the self-consistent M09 definition documented
+    in this module's header (cylindrical equal-area, standard
+    parallel 30°, derived ≈9 km cells). Longitude is normalised to
+    ``[-180, 180)`` before projection so antimeridian inputs wrap
+    deterministically.
+
+    Parameters
+    ----------
+    lat, lon
+        Point coordinates in degrees.
+
+    Returns
+    -------
+    int
+        The 1-D full-grid pixel index in ``[0, M09_N_PIXELS)``.
+
+    Raises
+    ------
+    ValueError
+        When ``lat`` is outside ``[-90, 90]``.
+    """
+    lat = float(lat)
+    lon = float(lon)
+    if not (-90.0 <= lat <= 90.0):
+        raise ValueError(f"lat {lat} outside [-90, 90]")
+    # Normalise to [-180, 180) so lon=180 wraps to the west edge.
+    lon = (lon + 180.0) % 360.0 - 180.0
+    x = R_AUTHALIC_KM * math.radians(lon) * _COS_LAT_TS
+    y = R_AUTHALIC_KM * math.sin(math.radians(lat)) / _COS_LAT_TS
+    col = int((x + _X_MAX_KM) / _X_CELL_KM)
+    row = int((_Y_MAX_KM - y) / _Y_CELL_KM)
+    col = min(max(col, 0), M09_N_COLS - 1)
+    row = min(max(row, 0), M09_N_ROWS - 1)
+    return row * M09_N_COLS + col
+
+
+def full_pixel_to_lat_lon(idx: int) -> tuple[float, float]:
+    """Return the (lat, lon) center of an M09 full-grid pixel.
+
+    Inverse of :func:`lat_lon_to_full_pixel` at pixel centers: the
+    round-trip ``lat_lon_to_full_pixel(full_pixel_to_lat_lon(idx))``
+    returns ``idx`` exactly. Used by tests and (later) by the
+    analysis layer to map sparse N back to coordinates.
+
+    Raises
+    ------
+    ValueError
+        When ``idx`` is outside ``[0, M09_N_PIXELS)``.
+    """
+    idx = int(idx)
+    if not (0 <= idx < M09_N_PIXELS):
+        raise ValueError(f"full pixel index {idx} outside [0, {M09_N_PIXELS})")
+    row, col = divmod(idx, M09_N_COLS)
+    x = -_X_MAX_KM + (col + 0.5) * _X_CELL_KM
+    y = _Y_MAX_KM - (row + 0.5) * _Y_CELL_KM
+    lon = math.degrees(x / (R_AUTHALIC_KM * _COS_LAT_TS))
+    lat = math.degrees(math.asin(y * _COS_LAT_TS / R_AUTHALIC_KM))
+    return (lat, lon)

@@ -55,12 +55,20 @@ class ReadResult:
     provenance hash work stays bounded by what was read instead of
     the entire archive. Defaults to ``None`` for backwards compat
     with vendored readers.
+
+    ``ismn_stations`` (Task 39, convert rev D per ADR-0031 #8) is the
+    per-station row table for ISMN-shaped outputs: one row per N
+    entry, each ``[land_pixel_id, network, depth_m, station_id, lat,
+    lon, original_timestamp_index]`` in the
+    ``writer.ISMN_STATIONS_COLUMNS`` order, parallel to the ``lat`` /
+    ``lon`` / ``gpi`` arrays. ``None`` for non-ISMN readers.
     """
 
     times: pd.DatetimeIndex
     data: dict[str, np.ndarray] = field(default_factory=dict)
     meta: dict[str, np.ndarray] = field(default_factory=dict)
     files: list[Path] | None = None
+    ismn_stations: list[list] | None = None
 
     def is_empty(self) -> bool:
         if not self.times.size:

@@ -1,0 +1,14 @@
+{
+  "_doc": "Example config for ISMN header-list convert (rev D, per ADR-0031 and SPEC-convert.md § Resolved Decisions #6/#8). The `ismn_stm` reader assigns each station to its containing SMAP 9 km EASE-Grid 2.0 pixel via grids.smap_grid.lat_lon_to_full_pixel (always-on, not opt-in) and writes the flat (T, N) zarr: each station x network x depth is its own N entry, no within-pixel mean. It also writes the .q4r/ismn_stations.json sidecar (columns per SPEC-convert.md § '.q4r/ismn_stations.json'). Storage path points at an ISMN header/variable file list; the synthetic path below is for the example only.",
+  "dataset": {
+    "short_name": "ismn_header_demo",
+    "reader": "ismn_stm",
+    "storage_path": "synthetic://ignore",
+    "variable": { "short_name": "soil_moisture" },
+    "bbox": [36.0, -98.0, 37.0, -96.0]
+  },
+  "time_range": ["2015-01-01", "2015-01-31"],
+  "chunk_hint_pixels": 256,
+  "idempotency": "mtime",
+  "output": "F:/DATA/zarr/ismn_header_demo.zarr"
+}

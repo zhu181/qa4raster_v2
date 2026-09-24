@@ -46,6 +46,25 @@ VARIABLE_TIME_CHUNK = 365
 #: ADR-0031 #7). Sibling to ``chunk_hint.json`` + ``source.json``.
 LAND_MASK_FILENAME = "land_mask.json"
 
+#: Sidecar filename for the ISMN station table (rev D, per
+#: ADR-0031 #8). Written **only** for ISMN convert outputs; sibling
+#: to ``land_mask.json``.
+ISMN_STATIONS_FILENAME = "ismn_stations.json"
+
+#: Column order of the ``.q4r/ismn_stations.json`` ``rows`` table per
+#: ``SPEC-convert.md`` § ".q4r/ismn_stations.json". The rows are
+#: positional lists in this order (JSON arrays), parallel to the
+#: zarr root's ``land_pixel_id`` / ``lat`` / ``lon`` / ``gpi`` arrays.
+ISMN_STATIONS_COLUMNS = [
+    "land_pixel_id",
+    "network",
+    "depth_m",
+    "station_id",
+    "lat",
+    "lon",
+    "original_timestamp_index",
+]
+
 
 def write_dataset_zarr(
     *,
@@ -160,6 +179,7 @@ def write_sparse_dataset_zarr(
     config: ConvertConfig | None = None,
     files: Sequence[Path] | None = None,
     land_mask_payload: dict[str, Any] | None = None,
+    ismn_stations: list[list] | None = None,
 ) -> Path:
     """Atomically write the sparse land-pixel form of a per-dataset zarr.
 
@@ -197,6 +217,22 @@ def write_sparse_dataset_zarr(
         ``SMAP_FULL_N_PIXELS`` constants in
         :mod:`next_qa4raster_convert.grids.smap_grid`. Tests pass
         custom payloads to assert specific sidecar shapes.
+    ismn_stations
+        Optional per-station row table (Task 39, rev D per
+        ADR-0031 #8) — written to ``.q4r/ismn_stations.json`` and
+        present **only** for ISMN convert outputs. One row per N
+        entry, each a positional list in the
+        ``ISMN_STATIONS_COLUMNS`` order, parallel to ``lat``/``lon``/
+        ``gpi``. ``None`` (the default) for non-ISMN datasets: no
+        sidecar is written. A row count different from the N axis
+        raises :class:`ConvertError` (the parallel-array contract).
+        numpy scalars in rows are coerced to Python scalars before
+        serialisation.
+
+    Raises
+    ------
+    ConvertError
+        On shape mismatches or a mid-write failure.
     """
     if not values:
         raise ConvertError("no value arrays to write")
@@ -210,6 +246,11 @@ def write_sparse_dataset_zarr(
         raise ConvertError(
             "lat/lon/gpi length must match the N axis",
             context={"n_p": int(n_p), "lat_len": int(lat.shape[0]), "lon_len": int(lon.shape[0]), "gpi_len": int(gpi.shape[0])},
+        )
+    if ismn_stations is not None and len(ismn_stations) != n_p:
+        raise ConvertError(
+            "ismn_stations rows must be parallel to the N axis",
+            context={"n_rows": len(ismn_stations), "n_p": int(n_p)},
         )
     for name, arr in values.items():
         if arr.shape != (n_t, n_p):
@@ -264,6 +305,8 @@ def write_sparse_dataset_zarr(
             land_pixel_ids,
             payload=land_mask_payload,
         )
+        if ismn_stations is not None:
+            _write_ismn_stations_json(tmp, ismn_stations)
         if config is not None:
             sidecars.write_sidecars(
                 tmp,
@@ -334,6 +377,39 @@ def _write_land_mask_json(
     q4r = output_dir / ".q4r"
     q4r.mkdir(parents=True, exist_ok=True)
     sidecar = q4r / LAND_MASK_FILENAME
+    sidecar.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    return sidecar
+
+
+def _write_ismn_stations_json(output_dir: Path, rows: list[list]) -> Path:
+    """Write the ``.q4r/ismn_stations.json`` sidecar per ``SPEC-convert.md``.
+
+    Present **only** for ISMN convert outputs (rev D, per ADR-0031
+    #8). The schema is fixed:
+
+    * ``version`` — integer (locked at 1 for v1).
+    * ``n_stations`` — the row count (== the N axis length).
+    * ``columns`` — the ``ISMN_STATIONS_COLUMNS`` order.
+    * ``rows`` — one positional list per N entry, parallel to the
+      zarr root's ``land_pixel_id`` / ``lat`` / ``lon`` / ``gpi``
+      arrays. ``original_timestamp_index`` is ``-1`` when the station
+      has no observation in the period.
+
+    numpy scalars in rows are coerced to Python scalars so
+    ``json.dumps`` serialises cleanly. Returns the written path.
+    """
+    coerced = [
+        [v.item() if isinstance(v, np.generic) else v for v in row] for row in rows
+    ]
+    payload = {
+        "version": 1,
+        "n_stations": len(coerced),
+        "columns": ISMN_STATIONS_COLUMNS,
+        "rows": coerced,
+    }
+    q4r = output_dir / ".q4r"
+    q4r.mkdir(parents=True, exist_ok=True)
+    sidecar = q4r / ISMN_STATIONS_FILENAME
     sidecar.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     return sidecar
 
