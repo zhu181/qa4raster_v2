@@ -32,6 +32,15 @@ dependencies = [
     # [tool.maturin] below); pyo3-bindings has no Python deps.
     "numpy>=2.0",
     "zarr>=3.0",
+    # Task 42 (preprocess sliding-window anomaly) computes the rolling
+    # anomaly baseline with `pandas.Series.rolling` — the implementation
+    # explicitly chosen in SPEC-preprocess.md § Tech Stack ("Anomaly
+    # baseline | `pandas.Series.rolling` (centered or trailing) — window
+    # semantics are well-defined, NaN-aware, and reproducible").
+    # Declaring it here records the spec-approved stack as a direct
+    # dependency (it was already present transitively via pytesmo); this
+    # adds no new third-party dependency and no `scipy`.
+    "pandas>=2.2",
     # Task 16 (analysis-reader config + deprecation adapter)
     # declares pydantic v2 models for the JSON config schema
     # (SPEC-analysis-reader.md § Tech Stack). The parser and the

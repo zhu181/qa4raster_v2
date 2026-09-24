@@ -9,7 +9,9 @@
 > Consumed by: `specs/SPEC-analysis-reader.md` (orchestrator),
 > `specs/SPEC-rust-core.md` (sees the same `(T, N)` shape; values
 > only are transformed, layout is unchanged)
-> Status: approved (rev A)
+> Status: approved (rev B — Task 42 corrected the anomaly prose's
+> centered trailing NaN band and pinned the `window_size > T`
+> warning reason; see § Changelog)
 
 ## Objective
 
@@ -438,16 +440,27 @@ in `.q4r/preprocess.json`:
 orchestrator surfaces warnings via the standard `logging`
 channel and continues.
 
+The sliding-window anomaly uses the same entry shape with
+`kind: "sliding_window_anomaly"` and a single currently-defined
+`reason: "window_size_exceeds_timesteps"` (see § Sliding-window
+anomaly → Edge cases). `n_pixels` and `gpi_indices` are
+populated as above, so a consumer can parse
+`preprocess_warnings` without branching on the transform type.
+
 ### Sliding-window anomaly
 
 Per-pixel algorithm:
 
 1. Build a rolling per-pixel mean of size `window_size`.
-   Centered mode uses a symmetric window around the
-   current row (the first `window_size // 2` and last
-   `ceil(window_size / 2)` rows are NaN). Trailing mode
-   uses only rows `<= current_row` (the first
-   `window_size - 1` rows are NaN).
+   Centered mode centers the window on the current row; with a
+   full-window requirement (`min_periods=window_size`) that
+   leaves the first `window_size // 2` rows and the last
+   `(window_size - 1) // 2` rows NaN. Note the two bands are
+   equal only for odd `window_size`: a centered window of even
+   size `w` spans offsets `[-w // 2, ..., w - w // 2 - 1]` and is
+   therefore intrinsically one row short at the tail. Trailing
+   mode uses only rows `<= current_row` (the first
+   `window_size - 1` rows are NaN, no tail band).
 2. Subtract: `comparison_anomaly[i, p] = comparison[i, p] -
    baseline[i, p]`. Where the baseline is NaN (window
    edges) the result is NaN; where the source value is
@@ -491,7 +504,10 @@ the end) of the column.
   input is NaN). Degenerate identity; not an error.
 - **`window_size > T`:** every row's window is incomplete;
   the transform emits an all-NaN column. Recorded as a
-  `preprocess_warnings` entry.
+  `preprocess_warnings` entry with
+  `kind: "sliding_window_anomaly"` and
+  `reason: "window_size_exceeds_timesteps"` (pinned by
+  `tests/preprocess/test_integration.py`).
 - **All-NaN pixel:** as in the input (no warning — it's
   the source data).
 - **Summary statistic:** v1 is mean only. Median / sum /
@@ -745,6 +761,29 @@ Resolved during the spec drafting for this module
      the rev lands.
 
 ## Changelog
+
+- **rev B (Task 42):** two corrections to the
+  sliding-window-anomaly section, both settling the spec against
+  its own normative pseudocode (the anomaly baseline is
+  `pandas.Series.rolling`; the pseudocode is the
+  reference-of-record):
+  - § Transforms → Sliding-window anomaly step 1 described the
+    centered trailing NaN band as `ceil(window_size / 2)` rows.
+    pandas' centered geometry gives `(window_size - 1) // 2`
+    rows — one fewer, for every `window_size`. The bands are
+    equal only for odd `window_size`; a centered even-sized
+    window is intrinsically asymmetric at the tail. Prose fixed;
+    no algorithm change.
+  - § Edge cases left the `window_size > T` warning's `reason`
+    string unpinned. It is now pinned to
+    `"window_size_exceeds_timesteps"` with
+    `kind: "sliding_window_anomaly"`, and § Edge case reporting
+    documents that both transforms share the
+    `{kind, reason, n_pixels, gpi_indices}` entry shape.
+  Both are documentation/contract fixes only; the Task 42
+  implementation already matched the pseudocode and the new
+  pinned strings, and `tests/preprocess/test_anomaly.py` /
+  `test_integration.py` pin the geometry and the reason.
 
 - **rev A (this revision):** initial spec, per
   [`docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md`](../docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md).

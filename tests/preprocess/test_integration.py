@@ -5,6 +5,13 @@ tiny synthetic aligned zarr (T = 200, N = 8) per SPEC-preprocess.md
 § Testing Strategy. Checks output shape, byte-identical reference,
 expected ``comparison`` diffs, and the sidecar contract.
 
+Task 42 extends this with anomaly-only and both-transforms runs. The
+both-transforms run pins the spec's **execution order** (SPEC-preprocess.md
+§ Code Style step 1 then step 2): CDF matching first, then the
+sliding-window anomaly on the CDF-matched comparison values. The
+ordering is observable because applying the anomaly to the raw
+comparison gives a different column.
+
 The pipeline contract (SPEC-preprocess.md § Objective): the output
 shape is ``(T, N)`` — identical to the input — so ``rust-core`` sees
 the same shape and computes metrics identically; only ``comparison``'s
@@ -16,12 +23,15 @@ Run: ``pytest tests/preprocess/test_integration.py``
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 import zarr
 
+from next_qa4raster import __version__ as _PKG_VERSION
 from next_qa4raster.preprocess import (
     CdfMatchSpec,
     PreprocessSpec,
+    SlidingWindowAnomalySpec,
     apply_transforms,
 )
 from next_qa4raster.preprocess.sidecar import read_preprocess_sidecar
@@ -30,6 +40,26 @@ from next_qa4raster.preprocess.sidecar import read_preprocess_sidecar
 # the first 100 rows (half-open [start, stop)).
 TRAINING_PERIOD = ("2020-01-01", "2020-04-10")
 N_TRAINING_ROWS = 100
+
+#: Anomaly window used by the Task 42 integration runs.
+ANOMALY_WINDOW = 5
+
+
+def _pandas_anomaly(column: np.ndarray, window_size: int, mode: str) -> np.ndarray:
+    """Independent re-implementation of the spec's anomaly pseudocode.
+
+    Used to prove the orchestrator applied the anomaly to the
+    CDF-matched values: it is the same pandas expression the module
+    documents (SPEC-preprocess.md § Transforms → Sliding-window anomaly),
+    evaluated in the test on the CDF-only output.
+    """
+    series = pd.Series(column)
+    baseline = series.rolling(
+        window=window_size,
+        center=(mode == "centered"),
+        min_periods=window_size,
+    ).mean()
+    return (series - baseline).to_numpy()
 
 
 class TestNoopRun:
@@ -181,3 +211,181 @@ class TestParameterValidation:
         # overwrite=True re-runs cleanly.
         result = apply_transforms(zarr_path, output, PreprocessSpec(), overwrite=True)
         assert result == output
+
+
+class TestAnomalyOnlyRun:
+    """Task 42 — sliding-window anomaly as the only enabled transform."""
+
+    def test_anomaly_only_produces_valid_zarr(self, build_aligned_zarr, tmp_path):
+        zarr_path, _, reference, comparison = build_aligned_zarr(200, 8)
+        output = tmp_path / "anom.zarr"
+        spec = PreprocessSpec(
+            anomaly=SlidingWindowAnomalySpec(
+                enabled=True, window_size=ANOMALY_WINDOW, mode="trailing"
+            )
+        )
+
+        result = apply_transforms(zarr_path, output, spec)
+
+        assert result == output
+        root = zarr.open_group(output, mode="r")
+        out = np.asarray(root["comparison"][:], dtype=np.float64)
+        # Output shape (T, N) identical to input.
+        assert out.shape == comparison.shape == (200, 8)
+        # reference column byte-identical to input.
+        np.testing.assert_array_equal(root["reference"][:], reference)
+        # Trailing mode: the first window_size - 1 rows are NaN.
+        assert np.all(np.isnan(out[: ANOMALY_WINDOW - 1, :]))
+        # Interior rows are finite and genuinely de-trended.
+        assert np.all(np.isfinite(out[ANOMALY_WINDOW - 1 :, :]))
+        assert not np.array_equal(out[ANOMALY_WINDOW - 1 :, :], comparison[ANOMALY_WINDOW - 1 :, :])
+
+    def test_anomaly_only_sidecar_records_provenance(self, build_aligned_zarr, tmp_path):
+        zarr_path, _, _, _ = build_aligned_zarr(200, 8)
+        output = tmp_path / "anom.zarr"
+        spec = PreprocessSpec(
+            anomaly=SlidingWindowAnomalySpec(
+                enabled=True, window_size=ANOMALY_WINDOW, mode="centered"
+            )
+        )
+
+        apply_transforms(zarr_path, output, spec)
+
+        sidecar = read_preprocess_sidecar(output)
+        applied = sidecar["transforms_applied"]
+        assert len(applied) == 1, applied
+        entry = applied[0]
+        assert entry["type"] == "sliding_window_anomaly"
+        assert entry["window_size"] == ANOMALY_WINDOW
+        assert entry["mode"] == "centered"
+        assert entry["applied_at"].endswith("Z")
+        assert entry["preprocessor_version"] == f"next_qa4raster {_PKG_VERSION}"
+        # No degenerate pixels for a full-length window.
+        assert sidecar["preprocess_warnings"] == []
+
+    def test_anomaly_window_exceeding_timesteps_warns(self, build_aligned_zarr, tmp_path):
+        zarr_path, _, reference, _ = build_aligned_zarr(10, 4)
+        output = tmp_path / "short.zarr"
+        spec = PreprocessSpec(
+            anomaly=SlidingWindowAnomalySpec(enabled=True, window_size=20, mode="centered")
+        )
+
+        apply_transforms(zarr_path, output, spec)
+
+        root = zarr.open_group(output, mode="r")
+        out = np.asarray(root["comparison"][:], dtype=np.float64)
+        # window_size (20) > T (10): every pixel is all-NaN.
+        assert out.shape == (10, 4)
+        assert np.all(np.isnan(out))
+        np.testing.assert_array_equal(root["reference"][:], reference)
+
+        sidecar = read_preprocess_sidecar(output)
+        # The transform is still provenance-recorded ...
+        assert sidecar["transforms_applied"][-1]["type"] == "sliding_window_anomaly"
+        # ... and exactly one warning records the degenerate window.
+        warnings = sidecar["preprocess_warnings"]
+        assert len(warnings) == 1, warnings
+        warning = warnings[0]
+        assert warning["kind"] == "sliding_window_anomaly"
+        assert warning["reason"] == "window_size_exceeds_timesteps"
+        assert warning["n_pixels"] == 4
+        assert warning["gpi_indices"] == [0, 1, 2, 3]
+
+
+class TestBothTransformsRun:
+    """Task 42 — CDF matching then anomaly, in that order."""
+
+    def test_both_transforms_preserve_shape_and_reference(self, build_aligned_zarr, tmp_path):
+        zarr_path, _, reference, _ = build_aligned_zarr(200, 8, with_flag=True)
+        output = tmp_path / "both.zarr"
+        spec = PreprocessSpec(
+            cdf_match=CdfMatchSpec(enabled=True, training_period=TRAINING_PERIOD),
+            anomaly=SlidingWindowAnomalySpec(
+                enabled=True, window_size=ANOMALY_WINDOW, mode="centered"
+            ),
+        )
+
+        apply_transforms(zarr_path, output, spec)
+
+        root = zarr.open_group(output, mode="r")
+        src = zarr.open_group(zarr_path, mode="r")
+        assert root["comparison"].shape == (200, 8)
+        for name in ("time", "lat", "lon", "gpi", "reference", "comparison"):
+            assert root[name].shape == src[name].shape, name
+        # reference byte-identical; comparison_flag copied verbatim.
+        np.testing.assert_array_equal(root["reference"][:], reference)
+        np.testing.assert_array_equal(
+            root["comparison_flag"][:], np.zeros((200, 8), dtype=np.uint8)
+        )
+
+    def test_both_transforms_sidecar_records_both_in_application_order(
+        self, build_aligned_zarr, tmp_path
+    ):
+        zarr_path, _, _, _ = build_aligned_zarr(200, 8)
+        output = tmp_path / "both.zarr"
+        spec = PreprocessSpec(
+            cdf_match=CdfMatchSpec(enabled=True, training_period=TRAINING_PERIOD),
+            anomaly=SlidingWindowAnomalySpec(
+                enabled=True, window_size=ANOMALY_WINDOW, mode="centered"
+            ),
+        )
+
+        apply_transforms(zarr_path, output, spec)
+
+        sidecar = read_preprocess_sidecar(output)
+        applied = sidecar["transforms_applied"]
+        assert [entry["type"] for entry in applied] == [
+            "cdf_match",
+            "sliding_window_anomaly",
+        ], applied
+        anomaly_entry = applied[1]
+        assert anomaly_entry["window_size"] == ANOMALY_WINDOW
+        assert anomaly_entry["mode"] == "centered"
+        assert anomaly_entry["applied_at"].endswith("Z")
+        assert anomaly_entry["preprocessor_version"] == f"next_qa4raster {_PKG_VERSION}"
+        # CDF provenance is untouched by the anomaly addition.
+        assert applied[0]["n_training_rows"] == N_TRAINING_ROWS
+
+    def test_both_transforms_apply_cdf_then_anomaly(self, build_aligned_zarr, tmp_path):
+        zarr_path, _, _, _ = build_aligned_zarr(200, 8)
+        cdf_only = tmp_path / "cdf.zarr"
+        anomaly_only = tmp_path / "anom.zarr"
+        both = tmp_path / "both.zarr"
+        cdf_spec = PreprocessSpec(
+            cdf_match=CdfMatchSpec(enabled=True, training_period=TRAINING_PERIOD)
+        )
+        anomaly_spec = PreprocessSpec(
+            anomaly=SlidingWindowAnomalySpec(
+                enabled=True, window_size=ANOMALY_WINDOW, mode="centered"
+            )
+        )
+        both_spec = PreprocessSpec(
+            cdf_match=CdfMatchSpec(enabled=True, training_period=TRAINING_PERIOD),
+            anomaly=SlidingWindowAnomalySpec(
+                enabled=True, window_size=ANOMALY_WINDOW, mode="centered"
+            ),
+        )
+
+        apply_transforms(zarr_path, cdf_only, cdf_spec)
+        apply_transforms(zarr_path, anomaly_only, anomaly_spec)
+        apply_transforms(zarr_path, both, both_spec)
+
+        cdf_vals = np.asarray(
+            zarr.open_group(cdf_only, mode="r")["comparison"][:], dtype=np.float64
+        )
+        anomaly_vals = np.asarray(
+            zarr.open_group(anomaly_only, mode="r")["comparison"][:], dtype=np.float64
+        )
+        both_vals = np.asarray(zarr.open_group(both, mode="r")["comparison"][:], dtype=np.float64)
+
+        # Ordering is observable: anomaly-on-raw-comparison (what the
+        # reverse order would produce) is NOT the both-run output ...
+        assert not np.allclose(both_vals, anomaly_vals, rtol=1e-12, atol=1e-12, equal_nan=True)
+        # ... and the both-run output equals the spec's anomaly expression
+        # evaluated on the CDF-only output, i.e. CDF ran first.
+        expected = np.empty_like(cdf_vals)
+        for p in range(cdf_vals.shape[1]):
+            expected[:, p] = _pandas_anomaly(cdf_vals[:, p], ANOMALY_WINDOW, "centered")
+        np.testing.assert_array_equal(np.isnan(both_vals), np.isnan(expected))
+        finite = ~np.isnan(expected)
+        np.testing.assert_allclose(both_vals[finite], expected[finite], rtol=1e-12, atol=1e-12)

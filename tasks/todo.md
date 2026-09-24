@@ -2177,7 +2177,7 @@ outputs).
 
 **Verification:**
 
-- [x] `pytest tests/preprocess/test_cdf_match.py` passes (11 tests).
+- [x] `pytest tests/preprocess/test_cdf_match.py` passes (10 tests).
 - [x] `pytest tests/preprocess/test_sidecar.py` passes (6 tests).
 - [x] `pytest tests/preprocess/test_integration.py` passes (no-op
       + CDF-only runs; 10 tests). Whole directory: **27 passed**.
@@ -2228,7 +2228,7 @@ implements it; a no-op or CDF-only run never reaches it.
 
 ---
 
-### Task 42: preprocess — sliding-window anomaly implementation  [ ]
+### Task 42: preprocess — sliding-window anomaly implementation  [DONE]
 
 **Description:** Implement the sliding-window anomaly transform per
 `SPEC-preprocess.md` § Transforms → Sliding-window anomaly.
@@ -2245,19 +2245,58 @@ implements it; a no-op or CDF-only run never reaches it.
 
 **Acceptance criteria:**
 
-- [ ] `apply_transforms(..., spec=PreprocessSpec(anomaly=SlidingWindowAnomalySpec(enabled=True, ...)))` works.
-- [ ] Both transforms enabled together works (CDF then anomaly).
-- [ ] Output shape `(T, N)` preserved; `reference` byte-identical.
-- [ ] Edge-case warnings recorded in sidecar
+- [x] `apply_transforms(..., spec=PreprocessSpec(anomaly=SlidingWindowAnomalySpec(enabled=True, ...)))` works.
+- [x] Both transforms enabled together works (CDF then anomaly).
+- [x] Output shape `(T, N)` preserved; `reference` byte-identical.
+- [x] Edge-case warnings recorded in sidecar
       (`preprocess_warnings`).
 
 **Verification:**
 
-- [ ] `pytest tests/preprocess/test_anomaly.py` passes.
-- [ ] `pytest tests/preprocess/test_integration.py` passes (both
-      transforms).
-- [ ] `pytest tests/preprocess/test_properties.py` passes
-      (hypothesis: shape preserved, NaN positions preserved).
+- [x] `pytest tests/preprocess/test_anomaly.py` passes (21 tests).
+- [x] `pytest tests/preprocess/test_integration.py` passes
+      (anomaly-only + both-transforms + no-op + CDF-only; 17 tests).
+- [x] `pytest tests/preprocess/test_properties.py` passes
+      (hypothesis: shape preserved, output NaN pattern a *superset*
+      of the input's, `window_size == 1` exact zeros, determinism,
+      `window_size > T` all-NaN; 5 tests).
+- [x] Whole directory: **59 passed** (was 27).
+- [x] `pytest tests` collects cleanly: **201 passed, 1 failed,
+      0 collection errors** — the failure is the pre-existing
+      `tests/scripts/test_check_env_contract.py::test_documented_vars_parsed`
+      (`NEXT_Q4R_TEST_REF_INSTALL_PATH` missing from the
+      `SPEC-dist.md` table; unrelated to this workstream).
+- [x] `ruff check` + `ruff format --check` clean on
+      `src/next_qa4raster/preprocess` and `tests/preprocess`.
+
+Task 42 notes (recorded for the next reader):
+
+1. `anomaly_one_pixel` is the spec's `pandas.Series.rolling`
+   pseudocode verbatim (`center=(mode == "centered")`,
+   `min_periods=window_size`), so `pandas>=2.2` is now a declared
+   runtime dependency — the one place SPEC-preprocess.md § Tech
+   Stack pins pandas. No `scipy`.
+2. **Spec rev B.** Two spec-open points were settled by updating
+   `SPEC-preprocess.md` (Status line + Changelog "rev B") rather
+   than leaving them as code comments:
+   - the centered **trailing** NaN band is `(window_size - 1) // 2`
+     rows, not the prose's `ceil(window_size / 2)` — the old prose
+     contradicted its own normative pseudocode (verified directly
+     against pandas for `window_size` 2..7); and
+   - the `window_size > T` warning's `reason` is now pinned to
+     `"window_size_exceeds_timesteps"` with
+     `kind: "sliding_window_anomaly"`, and § Edge case reporting
+     records that both transforms share the
+     `{kind, reason, n_pixels, gpi_indices}` entry shape.
+3. `tests/preprocess/__init__.py` was added: `test_integration.py`
+   and `test_properties.py` now exist in both `tests/align/` and
+   `tests/preprocess/`, and without the package marker pytest's
+   `prepend` import mode gave each pair the same top-level module
+   name — `pytest tests` failed to collect with `import file
+   mismatch`. Mirrors the `tests/analysis_reader/__init__.py`
+   precedent. **This was a Task 41 regression** (Task 41's own
+   single-directory run hid it); the whole-tree gate is what
+   caught it.
 
 **Dependencies:** Task 41.
 
@@ -2265,10 +2304,13 @@ implements it; a no-op or CDF-only run never reaches it.
 
 - `src/next_qa4raster/preprocess/anomaly.py`
 - `src/next_qa4raster/preprocess/core.py`
-- `src/next_qa4raster/preprocess/writer.py`
-- `src/next_qa4raster/preprocess/sidecar.py`
 - `tests/preprocess/test_anomaly.py` (new)
+- `tests/preprocess/test_properties.py` (new)
 - `tests/preprocess/test_integration.py` (extend)
+- `tests/preprocess/__init__.py` (new — package marker fixing the
+  `pytest tests` basename collision)
+- `pyproject.toml` + `uv.lock` (declare `pandas>=2.2`, the
+  spec-pinned anomaly baseline; no new package downloaded)
 
 **Estimated scope:** M
 
@@ -2428,7 +2470,7 @@ implementation tasks complete).
 - [x] Task 39: convert ISMN point-to-grid + ismn_stations.json.
 - [ ] Task 40: align grid-equality regression test passes.
 - [x] Task 41: preprocess CDF matching.
-- [ ] Task 42: preprocess sliding-window anomaly.
+- [x] Task 42: preprocess sliding-window anomaly.
 - [ ] Task 43: rust-core land_pixel_id + land_mask.json reader.
 - [ ] Task 44: analysis-reader ISMN aggregate_by_* + config field.
 - [ ] Task 45: sparse e2e integration test passes.
