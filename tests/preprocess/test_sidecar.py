@@ -20,9 +20,13 @@ Run: ``pytest tests/preprocess/test_sidecar.py``
 
 from __future__ import annotations
 
+import json
+
 import pytest
+import zarr
 
 from next_qa4raster.preprocess.sidecar import (
+    copy_land_mask_sidecar,
     read_preprocess_sidecar,
     write_preprocess_sidecar,
 )
@@ -146,3 +150,93 @@ class TestParseErrors:
         output.mkdir(parents=True)
         with pytest.raises(FileNotFoundError):
             read_preprocess_sidecar(output)
+
+
+class TestLandMaskCarryForward:
+    """rev C — the sparse→full-grid mapping survives preprocess.
+
+    ``rust-core`` reads ``.q4r/land_mask.json`` from *its own input
+    store*, which in the ``align → preprocess → run`` chain is the
+    preprocessed zarr. So ``preprocess`` must carry the sidecar
+    forward, exactly as ``align`` does for ``convert → align``
+    (SPEC-preprocess.md § Aligned Zarr Shape (after preprocess),
+    § Changelog rev C).
+    """
+
+    LAND_MASK = {
+        "version": 1,
+        "target_grid": "smap_9km_ease_grid_2",
+        "n_full_pixels": 9634952,
+        "n_land_pixels": 4,
+        "land_pixel_ids": [7, 12, 40, 4096],
+    }
+
+    def _write_aligned_with_land_mask(self, tmp_path, payload):
+        aligned = tmp_path / "aligned.zarr"
+        q4r = aligned / ".q4r"
+        q4r.mkdir(parents=True)
+        (q4r / "land_mask.json").write_text(json.dumps(payload), encoding="utf-8")
+        return aligned
+
+    def test_land_mask_copied_when_aligned_input_carries_one(self, tmp_path):
+        aligned = self._write_aligned_with_land_mask(tmp_path, self.LAND_MASK)
+        output = tmp_path / "out.zarr"
+        output.mkdir(parents=True)
+
+        write_preprocess_sidecar(output, aligned_zarr=aligned, transforms_applied=[])
+
+        copied = output / ".q4r" / "land_mask.json"
+        assert copied.exists(), (
+            "preprocessed store is missing .q4r/land_mask.json — "
+            "SPEC-preprocess.md § Aligned Zarr Shape (after preprocess) "
+            "rev C requires the sparse→full-grid mapping to be carried "
+            "forward from the aligned input."
+        )
+        assert json.loads(copied.read_text(encoding="utf-8")) == self.LAND_MASK
+
+    def test_copied_land_mask_is_verbatim(self, tmp_path):
+        # Deliberately odd formatting/key order: the carry-forward must
+        # be a byte-for-byte copy, not a re-serialization.
+        raw = '{"land_pixel_ids": [7, 12],  "version": 1,\n "n_land_pixels": 2}'
+        aligned = tmp_path / "aligned.zarr"
+        (aligned / ".q4r").mkdir(parents=True)
+        (aligned / ".q4r" / "land_mask.json").write_text(raw, encoding="utf-8")
+        output = tmp_path / "out.zarr"
+        output.mkdir(parents=True)
+
+        write_preprocess_sidecar(output, aligned_zarr=aligned, transforms_applied=[])
+
+        assert (output / ".q4r" / "land_mask.json").read_text(encoding="utf-8") == raw
+
+    def test_absent_land_mask_stays_absent(self, tmp_path):
+        aligned = tmp_path / "aligned.zarr"
+        aligned.mkdir(parents=True)
+        output = tmp_path / "out.zarr"
+        output.mkdir(parents=True)
+
+        write_preprocess_sidecar(output, aligned_zarr=aligned, transforms_applied=[])
+
+        # Dense form: no sidecar in, no sidecar out — and not an error.
+        assert not (output / ".q4r" / "land_mask.json").exists()
+
+    def test_copy_helper_reports_whether_it_copied(self, tmp_path):
+        aligned = self._write_aligned_with_land_mask(tmp_path, self.LAND_MASK)
+        bare = tmp_path / "bare.zarr"
+        bare.mkdir(parents=True)
+
+        assert copy_land_mask_sidecar(tmp_path / "o1.zarr", aligned) is True
+        assert copy_land_mask_sidecar(tmp_path / "o2.zarr", bare) is False
+        assert (tmp_path / "o1.zarr" / ".q4r" / "land_mask.json").exists()
+        assert not (tmp_path / "o2.zarr" / ".q4r" / "land_mask.json").exists()
+
+    def test_land_mask_is_not_a_zarr_array(self, tmp_path):
+        # The sidecar lives beside the arrays in `.q4r/`; copying it
+        # must not create a zarr component.
+        aligned = self._write_aligned_with_land_mask(tmp_path, self.LAND_MASK)
+        output = tmp_path / "out.zarr"
+        zarr.open_group(output, mode="w", zarr_format=3)
+
+        write_preprocess_sidecar(output, aligned_zarr=aligned, transforms_applied=[])
+
+        root = zarr.open_group(output, mode="r")
+        assert "land_mask" not in set(root.array_keys())

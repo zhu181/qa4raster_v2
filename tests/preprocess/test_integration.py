@@ -22,6 +22,8 @@ Run: ``pytest tests/preprocess/test_integration.py``
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -389,3 +391,69 @@ class TestBothTransformsRun:
         np.testing.assert_array_equal(np.isnan(both_vals), np.isnan(expected))
         finite = ~np.isnan(expected)
         np.testing.assert_allclose(both_vals[finite], expected[finite], rtol=1e-12, atol=1e-12)
+
+
+class TestLandMaskCarryForward:
+    """rev C — ``apply_transforms`` keeps the sparse→full-grid mapping.
+
+    ``rust-core`` opens the *preprocessed* zarr and reads
+    ``.q4r/land_mask.json`` from it, so the sidecar must survive this
+    stage (SPEC-preprocess.md § Aligned Zarr Shape (after preprocess),
+    § Changelog rev C). Caught by the Task 45 sparse-e2e gate, which
+    found the result zarr's auxiliary coordinates silently reverting
+    to sparse positions whenever a transform was enabled.
+    """
+
+    LAND_MASK_IDS = [7, 12, 40, 4096, 51, 3, 88, 900]
+
+    @staticmethod
+    def _attach_land_mask(zarr_path, ids):
+        payload = {
+            "version": 1,
+            "target_grid": "smap_9km_ease_grid_2",
+            "n_full_pixels": 9634952,
+            "n_land_pixels": len(ids),
+            "land_pixel_ids": list(ids),
+        }
+        path = zarr_path / ".q4r" / "land_mask.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return payload
+
+    def test_full_run_carries_land_mask_forward(self, build_aligned_zarr, tmp_path):
+        zarr_path, _, _, _ = build_aligned_zarr(200, 8)
+        payload = self._attach_land_mask(zarr_path, self.LAND_MASK_IDS)
+        output = tmp_path / "out.zarr"
+
+        apply_transforms(
+            zarr_path,
+            output,
+            PreprocessSpec(cdf_match=CdfMatchSpec(enabled=True, training_period=TRAINING_PERIOD)),
+        )
+
+        copied = output / ".q4r" / "land_mask.json"
+        assert copied.exists(), (
+            "preprocess dropped .q4r/land_mask.json — rust-core reads the "
+            "sidecar from the preprocessed store, so the result zarr would "
+            "lose its full-grid auxiliary coordinates (ADR-0027/ADR-0031)."
+        )
+        assert json.loads(copied.read_text(encoding="utf-8")) == payload
+
+    def test_noop_run_carries_land_mask_forward(self, build_aligned_zarr, tmp_path):
+        zarr_path, _, _, _ = build_aligned_zarr(200, 8)
+        payload = self._attach_land_mask(zarr_path, self.LAND_MASK_IDS)
+        output = tmp_path / "out.zarr"
+
+        apply_transforms(zarr_path, output, PreprocessSpec())
+
+        copied = output / ".q4r" / "land_mask.json"
+        assert copied.exists()
+        assert json.loads(copied.read_text(encoding="utf-8")) == payload
+
+    def test_dense_input_produces_no_land_mask(self, build_aligned_zarr, tmp_path):
+        zarr_path, _, _, _ = build_aligned_zarr(200, 8)
+        output = tmp_path / "out.zarr"
+
+        apply_transforms(zarr_path, output, PreprocessSpec())
+
+        assert not (output / ".q4r" / "land_mask.json").exists()

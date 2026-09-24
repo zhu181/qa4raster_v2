@@ -9,9 +9,11 @@
 > Consumed by: `specs/SPEC-analysis-reader.md` (orchestrator),
 > `specs/SPEC-rust-core.md` (sees the same `(T, N)` shape; values
 > only are transformed, layout is unchanged)
-> Status: approved (rev B — Task 42 corrected the anomaly prose's
+> Status: approved (rev C — rev B corrected the anomaly prose's
 > centered trailing NaN band and pinned the `window_size > T`
-> warning reason; see § Changelog)
+> warning reason; rev C carries the aligned input's
+> `.q4r/land_mask.json` forward so the sparse form survives
+> `align → preprocess → rust-core`. See § Changelog)
 
 ## Objective
 
@@ -261,6 +263,7 @@ The output of `apply_transforms` for one pair:
 ├── comparison_flag               # 2-D uint8,   shape (T, N), copied verbatim
 └── .q4r/
     ├── preprocess.json           # records the transform provenance
+    ├── land_mask.json            # copied from the aligned input, when present
     └── inherits-from/aligned.txt # absolute path of the source aligned zarr
 ```
 
@@ -307,6 +310,34 @@ Key points:
 - `.q4r/inherits-from/aligned.txt` is human-readable
   provenance; humans audit it, the orchestrator uses it to
   chain `align → preprocess → run`.
+
+- `.q4r/land_mask.json` is **copied forward verbatim** from
+  the aligned input when the aligned input carries it, and
+  is simply absent when it does not. This mirrors
+  [`SPEC-align.md`](SPEC-align.md) § "Sparse land-pixel form
+  (rev B, per ADR-0031)", which introduced the same
+  carry-forward for `convert → align`.
+
+  The reason it must be carried at *this* stage rather than
+  left to `align` is that `rust-core` reads the sidecar from
+  **its own input store**. In the `align → preprocess → run`
+  chain that store is the *preprocessed* zarr, so a dropped
+  sidecar would silently degrade the result zarr's auxiliary
+  coordinates from full-grid `land_pixel_id` values back to
+  0..N-1 sparse positions (ADR-0027 / ADR-0031 #7). Neither
+  `preprocess.json` nor `inherits-from/` is a substitute:
+  `rust-core` does not walk provenance chains.
+
+  `preprocess` does **not** copy any other sidecar. In
+  particular `.q4r/ismn_stations.json` is deliberately not
+  carried here — per
+  [`ADR-0032`](../docs/decisions/0032-ismn-station-provenance-through-the-pipeline.md)
+  the analysis layer *locates* the nearest ISMN station table
+  by walking `inherits-from` at read time rather than copying
+  the (large) station row table forward through every stage.
+  The land mask is different in kind: it is small, it is
+  consumed by the Rust kernel rather than by the analysis
+  layer, and the kernel cannot walk a provenance chain.
 
 The consequence: **`rust-core` and `pyo3-bindings` neither
 know nor care that `preprocess` exists**. They consume a
@@ -706,6 +737,12 @@ The module is "done for v1" when:
    (no-finite-reference-in-training-window,
    window-larger-than-T) are recorded in the sidecar and
    surfaced via `logging` without aborting the run.
+9. When the aligned input carries `.q4r/land_mask.json`,
+   the preprocessed output carries a byte-identical copy,
+   so `rust-core` still emits full-grid auxiliary
+   coordinates from the sparse form (rev C, per the Task 45
+   gate). Absent input sidecar ⇒ absent output sidecar,
+   never an error.
 
 ## Resolved Decisions
 
@@ -761,6 +798,28 @@ Resolved during the spec drafting for this module
      the rev lands.
 
 ## Changelog
+
+- **rev C (Task 45 gate):** the `align → preprocess → rust-core`
+  chain dropped the sparse→full-grid mapping. `align` carries
+  `.q4r/land_mask.json` forward (rev B of SPEC-align), but
+  `preprocess` did not, and `rust-core` reads the sidecar from *its
+  own input store* — the preprocessed zarr. The result was a result
+  zarr whose `lat`/`lon`/`gpi` auxiliary coordinates silently
+  reverted from full-grid `land_pixel_id` values to 0..N-1 sparse
+  positions, silently defeating ADR-0031 #7 + ADR-0027 for every
+  pipeline that enables a transform. `preprocess` now copies the
+  sidecar forward verbatim when the aligned input carries it
+  (absent ⇒ absent, not an error), mirroring align rev B.
+  `.q4r/ismn_stations.json` is deliberately **not** carried —
+  ADR-0032 has the analysis layer locate it via `inherits-from`
+  instead. Acceptance criterion 9 added; § Aligned Zarr Shape
+  (after preprocess) documents the carried sidecar and why it is
+  small enough (and kernel-facing enough) to copy when the station
+  table is not. Caught by
+  `crates/ref-tests/python/test_sparse_e2e.py`
+  (`test_sparse_e2e_pipeline_full_round_trip`), which asserts the
+  sidecar survives the stage and that the result zarr's `gpi` holds
+  the gapped `land_pixel_id` set rather than the sparse positions.
 
 - **rev B (Task 42):** two corrections to the
   sliding-window-anomaly section, both settling the spec against

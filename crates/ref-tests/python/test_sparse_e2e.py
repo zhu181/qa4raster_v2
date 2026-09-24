@@ -6,10 +6,10 @@ which implements
 [`docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md`](../../../docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md)
 (ADR-0031, ``PROPOSED → ACCEPTED`` when the integration test passes).
 
-This file is **RED-only**: every test in it is expected to fail
-against the v1 code. The failures pin down the four new contracts
-ADR-0031 adds on top of the v1 ``convert → align → rust-core``
-pipeline:
+This file started **RED-only** (Task 36): every test in it was
+expected to fail against the v1 code, pinning down the new
+contracts ADR-0031 adds on top of the v1
+``convert → align → rust-core`` pipeline:
 
   1. ``convert`` emits the **sparse land-pixel** output form
      (SPEC-convert.md § "Sparse land-pixel layout (rev D)").
@@ -23,11 +23,19 @@ pipeline:
      ADR-0031)") because every convert output is already on the
      SMAP 9 km EASE-Grid 2.0 sparse land-pixel grid.
 
-When Tasks 37 (convert SMAP identity regrid + sparse output) and
-39 (convert ISMN point-to-grid + flat 2-D) land, every test below
-turns GREEN. When they all turn GREEN, the integration gate for
-the whole ADR-0031 workstream has been crossed — Tasks 38, 40, 41,
-42, 43, 44 land against a passing test rather than a moving target.
+All five tests are **GREEN**. The fourth acceptance criterion of the
+Task 45 gate — a `.q4r/ismn_aggregates.json` sidecar on an ISMN
+comparison — is still pending Task 44 (analysis-reader ISMN
+aggregation), so ADR-0031 stays ``PROPOSED`` until that lands.
+
+A note on how test 5's fixtures changed at the gate (Task 45):
+Tasks 37/39 landed with the synthetic reader producing **its own**
+N, so a hand-built comparison store on an assumed 10×10 grid could
+no longer align against the real convert output. The comparison
+store is now built *on convert's grid* by reading convert's own
+coordinate arrays back (``_build_ismn_store_on_grid``), and the
+convert stage is followed by a real ``preprocess`` stage before the
+kernel runs.
 
 Test strategy
 -------------
@@ -38,48 +46,40 @@ not read raw HDF5/ISMN, and no real SMAP/ISMN extract exists in
 the workspace. The test exercises the same code paths with
 **synthetic** data:
 
-* A 10×10 pixel "SMAP 9 km EASE-Grid 2.0 subset" (100 pixels,
-  30 timesteps) is generated in-memory with ``numpy``.
-* A handful of ISMN-style station N entries (one station × one
-  network × one depth per land pixel) is generated on the same
-  sparse grid.
-* For the **real** ``convert`` portion of the pipeline (the
-  sparse-form assertion), we invoke the
-  ``next_qa4raster_convert convert`` CLI on a tiny synthetic
-  config and assert its output carries the new sparse form. The
-  CLI today emits the dense full-grid form (no ``land_pixel_id``
-  array, no ``.q4r/land_mask.json``, no ``.q4r/ismn_stations.json``);
-  the assertion fires RED.
-* For the **align → run** portion (the integration portion that
-  should work *after* Tasks 37/39 land), we construct the
-  sparse-form SMAP and ISMN zarr stores directly with
-  ``zarr-python`` — these stores mimic exactly what Task 37 + 39
-  will produce — and drive the real
-  ``align.reference_driven`` and the real
-  ``next_qa4raster._native.run`` against them. The pipeline
-  portion of the test currently runs because we built the
-  sparse-form zarrs by hand; its assertions all hold GREEN. The
-  test as a whole is RED because the *convert* assertions in the
-  same file fail.
-
-This split keeps the RED signal focused on the one thing that
-has not landed yet (convert sparse form + sidecars) while
-demonstrating that the rest of the pipeline is ready for the
-implementation to drop in.
+* The **reference** store is produced by the **real**
+  ``next_qa4raster_convert convert`` CLI on a tiny synthetic SMAP
+  config. Its N axis length is therefore whatever the synthetic
+  reader yields — the test reads it back and never assumes a
+  pixel count.
+* The **comparison** store (ISMN-like) is built directly with
+  ``zarr-python`` on that same grid: it reuses convert's ``time``,
+  ``lat``, ``lon``, ``gpi`` and ``land_pixel_id`` arrays verbatim,
+  because ``align`` requires byte-identical lat/lon across the pair
+  and the synthetic reader's N is its own (an assumed 10×10 grid
+  cannot align against it). It carries a one-station-per-N-entry
+  ``.q4r/ismn_stations.json`` table (one station × one network ×
+  one depth per land pixel), which models the trivial ISMN case.
+  Test 3 covers the *real* ISMN convert path and its sidecar.
+* The store is built by hand only because the vendored ``ismn_stm``
+  reader needs real STM files on disk; the on-disk layout mirrors
+  convert rev D exactly.
+* The pipeline then runs for real end to end:
+  ``align.reference_driven`` →
+  ``preprocess.apply_transforms`` (CDF matching enabled) →
+  ``next_qa4raster._native.run``.
 
 Test list
 ---------
 
 1. ``test_convert_smap_emits_land_pixel_id_array`` — the sparse
-   form's spine array. RED today (no ``land_pixel_id``).
+   form's spine array.
 2. ``test_convert_writes_land_mask_json_sidecar`` — the
-   sparse→full-grid mapping sidecar. RED today (file missing).
+   sparse→full-grid mapping sidecar.
 3. ``test_convert_ismn_writes_ismn_stations_json_sidecar`` —
-   the ISMN station table sidecar. RED today (file missing).
-   Builds a small synthetic ISMN ``data_separate_files_header``
-   STM tree under tmp and invokes the real
-   ``next_qa4raster_convert convert`` CLI against the vendored
-   ``ismn_stm`` reader.
+   the ISMN station table sidecar. Builds a small synthetic ISMN
+   ``data_separate_files_header`` STM tree under tmp and invokes
+   the real ``next_qa4raster_convert convert`` CLI against the
+   vendored ``ismn_stm`` reader.
 4. ``test_align_grid_equality_passes_on_sparse_form_inputs`` —
    exercises the spec's "grid-equality check passes trivially"
    note. Calls real convert twice on identical synthetic configs
@@ -88,9 +88,12 @@ Test list
    output carries ``.q4r/land_mask.json``, and the align
    invariant holds.
 5. ``test_sparse_e2e_pipeline_full_round_trip`` — the full
-   convert-aligned-rust-core integration. Combines the convert
-   assertions (RED) with the pipeline success invariants (GREEN
-   once convert emits the sparse form).
+   ``convert → align → preprocess → rust-core`` integration, and
+   the ADR-0031 acceptance gate. Asserts the sparse convert form,
+   the align invariant + ``land_mask.json`` carry, preprocess's
+   ``(T, N)``/``reference`` invariance, the kernel's per-pixel
+   summary on the sparse N axis, and the result zarr's
+   full-grid ``lat``/``lon``/``gpi`` auxiliary arrays.
 
 References
 ----------
@@ -103,8 +106,14 @@ References
   #8, only for ISMN)".
 * SPEC-align.md § "Note (rev B, per ADR-0031)" — grid-equality
   passes trivially.
-* tasks/todo.md § Task 36 — the task definition this test
-  implements.
+* SPEC-preprocess.md § Objective and § Aligned Zarr Shape (after
+  preprocess) — identical ``(T, N)``, ``reference`` untouched.
+* SPEC-rust-core.md § "Sparse land-pixel form (rev per ADR-0031)"
+  and ADR-0027 — full-grid auxiliary coordinates in the result
+  store.
+* docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md
+  — the decision this test gates (PROPOSED → ACCEPTED).
+* tasks/todo.md § Task 36 (the test) and § Task 45 (the gate).
 """
 
 from __future__ import annotations
@@ -128,87 +137,79 @@ from next_qa4raster._native import (
     run as native_run,
 )
 from next_qa4raster.align import AlignedPair, reference_driven
+from next_qa4raster.preprocess import CdfMatchSpec, PreprocessSpec, apply_transforms
 
 # All synthetic data below uses a single fixed seed so the test is
 # deterministic across runs and across machines (TDD discipline:
 # tests must be deterministic, per SPEC-ref-tests.md § Boundaries).
 SEED = 1729
 
-# A small SMAP 9 km EASE-Grid 2.0 subset: 10x10 pixels, 30 daily
-# timesteps. The bbox is purely for human readability; we generate
-# the lat/lon arrays directly so the test does not depend on the
-# SMAP grid generator (which Task 37 introduces into the
-# convert package).
-N_LAND_PIXELS = 100  # 10x10 sparse land-pixel subset
+#: CDF-matching training window for the preprocess stage. The
+#: synthetic SMAP config's ``time_range`` is 2020-01-01..2020-01-30
+#: (30 daily rows), so this selects the whole aligned time axis —
+#: the exact half-open semantics are pinned in
+#: ``tests/preprocess/test_integration.py``; here we only need a
+#: non-empty window.
+TRAINING_PERIOD = ("2020-01-01", "2020-02-01")
+
+# The sparse N axis length is NOT a constant here. It is whatever
+# the real ``convert`` SMAP invocation produces from the synthetic
+# reader — the test reads it back from the convert output and aims
+# the comparison store at that grid (see
+# ``_build_ismn_store_on_grid``). The pre-Task-45 version hard-coded
+# a 10x10 = 100-pixel subset, which stopped matching convert's own
+# deterministic N once Task 37 landed.
 N_TIMESTEPS = 30
 
-# Lat/lon range chosen so synthetic stations and synthetic SMAP
-# pixels can coexist in the same bbox without aliasing. The exact
-# numbers are arbitrary — what matters is that every "land pixel"
-# gets one SMAP N entry and one ISMN N entry (for the comparison
-# station count we just pick one station per land pixel so the
-# matching algorithm has uniform coverage).
-_LAT_RANGE = (10.0, 20.0)  # 10 degrees of latitude → 10 rows
-_LON_RANGE = (110.0, 120.0)  # 10 degrees of longitude → 10 cols
+# Lat/lon range chosen so the synthetic ISMN STM tree and the
+# synthetic SMAP reader can coexist in the same bbox. The exact
+# numbers are arbitrary; they only have to be a bbox the convert
+# config validates.
+_LAT_RANGE = (10.0, 20.0)
+_LON_RANGE = (110.0, 120.0)
 
 
 # ---------------------------------------------------------------------------
-# Synthetic data builders
+# Sparse-form store builders
 # ---------------------------------------------------------------------------
 
 
-def _synthetic_smap_grid(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return ``(lat, lon, land_pixel_id)`` for the small sparse SMAP subset.
+def _implant_noncontiguous_land_mask(output_path: Path, *, seed: int) -> np.ndarray:
+    """Replace a store's ``land_pixel_id`` + ``land_mask.json`` with a gapped mask.
 
-    The lat/lon arrays are spaced evenly across the bbox; land
-    pixel IDs are 0..N-1 (a contiguous slice of the full SMAP
-    grid's land-pixel ordering — exactly the form convert rev D
-    will emit per SPEC-convert.md § "Sparse land-pixel layout
-    (rev D)").
+    The synthetic SMAP reader emits a **contiguous placeholder**
+    land mask (``land_pixel_ids == [0, 1, ..., N-1]``), which makes
+    ``land_pixel_id`` indistinguishable from a plain sparse position
+    index. That would make an assertion like "the result zarr's
+    ``gpi`` equals ``land_pixel_id``" pass vacuously even if the
+    sparse→full-grid mapping were dropped entirely.
+
+    A real SMAP 9 km EASE-Grid 2.0 land mask is *non-contiguous* —
+    that non-contiguity is the whole reason ``land_pixel_id`` exists
+    (SPEC-convert.md § ".q4r/land_mask.json"). So this helper rewrites
+    both the zarr array and the sidecar with a strictly ascending,
+    gapped index set, leaving the store's own ``gpi`` array alone.
+    The result is a fixture where ``gpi != land_pixel_id``, which is
+    what makes the full-grid assertions meaningful.
+
+    Returns the implanted ids.
     """
-    lats_1d = np.linspace(_LAT_RANGE[0], _LAT_RANGE[1], 10, dtype=np.float64)
-    lons_1d = np.linspace(_LON_RANGE[0], _LON_RANGE[1], 10, dtype=np.float64)
-    lon_grid, lat_grid = np.meshgrid(lons_1d, lats_1d)
-    lat = lat_grid.ravel()
-    lon = lon_grid.ravel()
-    assert lat.size == N_LAND_PIXELS, lat.size
-    land_pixel_ids = np.arange(N_LAND_PIXELS, dtype=np.int64)
-    return lat, lon, land_pixel_ids
+    root = zarr.open_group(output_path, mode="r+")
+    n_p = int(root["land_pixel_id"].shape[0])
+    rng = np.random.default_rng(seed + 2)
+    # Strictly ascending with gaps of at least 3, starting at 7, so
+    # the ids can never coincide with the sparse positions 0..N-1.
+    new_ids = 7 + np.cumsum(rng.integers(low=3, high=50, size=n_p)).astype(np.int64)
+    assert np.all(np.diff(new_ids) >= 3), new_ids
 
+    root["land_pixel_id"][:] = new_ids
 
-def _synthetic_smap_signal(rng: np.random.Generator) -> np.ndarray:
-    """Return ``(T, N)`` synthetic SMAP soil-moisture array."""
-    phase = rng.uniform(0.0, 2 * np.pi, size=N_LAND_PIXELS)
-    amp = rng.uniform(0.1, 0.3, size=N_LAND_PIXELS)
-    t = np.linspace(0, 4 * np.pi, N_TIMESTEPS, dtype=np.float64)
-    base = 0.25 + np.outer(np.sin(t), amp * np.ones(N_LAND_PIXELS))  # (T, N)
-    # Per-pixel phase shift via broadcasting: shape (T, N)
-    phase_signal = 0.05 * np.sin(np.add.outer(t, phase))
-    noise = rng.normal(scale=0.01, size=(N_TIMESTEPS, N_LAND_PIXELS))
-    return base + phase_signal + noise
-
-
-def _synthetic_ismn_signal(rng: np.random.Generator, ref: np.ndarray) -> np.ndarray:
-    """Return ``(T, N)`` synthetic ISMN signal: ref + known bias + noise.
-
-    One station × one network × one depth per land pixel — the
-    N entries are parallel to SMAP's N entries (same land_pixel_id
-    ordering). Per SPEC-convert.md § ".q4r/ismn_stations.json" each
-    station × network × depth is its own N entry; we model the
-    trivial case of one station per land pixel for the test.
-    """
-    bias = rng.uniform(-0.05, 0.05, size=N_LAND_PIXELS)
-    noise = rng.normal(scale=0.005, size=(N_TIMESTEPS, N_LAND_PIXELS))
-    return ref + bias + noise
-
-
-def _time_ns_array() -> np.ndarray:
-    """Return ``(T,)`` int64 ns timestamps at daily spacing.
-
-    Epoch starts 2020-01-01 UTC, one reading per day for 30 days.
-    """
-    base = np.datetime64("2020-01-01T00:00:00", "ns").astype(np.int64)
-    return base + (np.arange(N_TIMESTEPS, dtype=np.int64) * 86_400 * 1_000_000_000)
+    sidecar_path = output_path / ".q4r" / "land_mask.json"
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    sidecar["land_pixel_ids"] = new_ids.tolist()
+    sidecar["n_land_pixels"] = n_p
+    sidecar_path.write_text(json.dumps(sidecar, indent=2, sort_keys=True), encoding="utf-8")
+    return new_ids
 
 
 def _write_sparse_zarr(
@@ -239,7 +240,17 @@ def _write_sparse_zarr(
     root = zarr.open_group(root_path, mode="w", zarr_format=3)
 
     n_t, n_p = soil_moisture.shape
-    assert n_p == N_LAND_PIXELS, (n_p, N_LAND_PIXELS)
+    # The sparse N axis and the full-grid index array are one and the
+    # same length by convert's contract
+    # (SPEC-convert.md § "Sparse land-pixel layout (rev D)":
+    # ``land_pixel_id`` has length N).
+    assert land_pixel_ids.size == n_p, (land_pixel_ids.size, n_p)
+    assert lat.size == n_p and lon.size == n_p and gpi.size == n_p, (
+        lat.size,
+        lon.size,
+        gpi.size,
+        n_p,
+    )
 
     root.create_array(
         "time",
@@ -267,8 +278,8 @@ def _write_sparse_zarr(
     land_mask = {
         "version": 1,
         "target_grid": "smap_9km_ease_grid_2",
-        "n_full_pixels": int(n_full_pixels) if n_full_pixels is not None else N_LAND_PIXELS,
-        "n_land_pixels": N_LAND_PIXELS,
+        "n_full_pixels": int(n_full_pixels) if n_full_pixels is not None else n_p,
+        "n_land_pixels": int(n_p),
         "land_pixel_ids": land_pixel_ids.tolist(),
     }
     (q4r / "land_mask.json").write_text(
@@ -299,84 +310,76 @@ def _write_sparse_zarr(
     return root_path
 
 
-def _make_synthetic_smap_inputs(
-    tmp_path: Path,
+def _build_ismn_store_on_grid(
+    output_path: Path,
     *,
     seed: int,
-) -> tuple[Path, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Build the sparse-form SMAP-like zarr used as the reference.
+    smap_output: Path,
+) -> Path:
+    """Build the sparse-form ISMN-like comparison zarr on ``smap_output``'s grid.
 
-    Returns ``(zarr_path, time_ns, lat, lon, gpi, soil_moisture)``
-    so the caller can reuse the same arrays to derive the ISMN
-    signal (so both stores are on the same grid + time axis).
+    Reads the *real* ``convert`` SMAP output at ``smap_output`` and
+    mirrors its three coordinate axes byte-for-byte — ``time``,
+    ``lat``, ``lon``, ``gpi`` and ``land_pixel_id`` — because
+    ``align.reference_driven`` requires the pair's ``lat`` / ``lon``
+    arrays to be identical (SPEC-align.md § Public Python Surface,
+    ``_check_grid``).
+
+    This replaces the pre-Task-45 approach of hard-coding a 10×10
+    (100-pixel) synthetic grid: the ``synthetic`` convert reader is
+    deterministic but yields its own N, so the comparison store has
+    to be aimed at that grid rather than at an assumed 100 pixels.
+    (Aligning a hand-built store on a *different* grid to a convert
+    output raises ``ValueError("Reference and comparison must share
+    the same lat grid")``; see the Task 40 note in ``tasks/todo.md``.)
+
+    ``soil_moisture`` is the SMAP signal + a per-pixel bias + noise,
+    so the kernel has a well-conditioned pair with a known
+    systematic difference. Stations are 1:1 with land pixels (one
+    station × one network × one depth per N entry), which models the
+    trivial ISMN case: per SPEC-convert.md
+    § ".q4r/ismn_stations.json" each station × network × depth is its
+    own N entry. The row table column order matches the one declared
+    in ``_write_sparse_zarr``:
+    ``[land_pixel_id, network, depth_m, station_id, lat, lon,
+    original_timestamp_index]``.
     """
-    rng = np.random.default_rng(seed)
-    lat, lon, land_pixel_ids = _synthetic_smap_grid(rng)
-    time_ns = _time_ns_array()
-    soil_moisture = _synthetic_smap_signal(rng)
-    gpi = np.arange(N_LAND_PIXELS, dtype=np.int64)
-    zarr_path = tmp_path / "smap_sparse.zarr"
-    _write_sparse_zarr(
-        zarr_path,
+    root = zarr.open_group(smap_output, mode="r")
+    time_ns = np.asarray(root["time"][:], dtype=np.int64)
+    lat = np.asarray(root["lat"][:], dtype=np.float64)
+    lon = np.asarray(root["lon"][:], dtype=np.float64)
+    gpi = np.asarray(root["gpi"][:], dtype=np.int64)
+    land_pixel_ids = np.asarray(root["land_pixel_id"][:], dtype=np.int64)
+    smap_signal = np.asarray(root["soil_moisture"][:], dtype=np.float64)
+    n_p = int(land_pixel_ids.size)
+
+    rng = np.random.default_rng(seed + 1)
+    bias = rng.uniform(-0.05, 0.05, size=n_p)
+    noise = rng.normal(scale=0.005, size=smap_signal.shape)
+    ismn_signal = smap_signal + bias + noise
+
+    stations: list[list] = [
+        [
+            int(land_pixel_ids[i]),
+            "COSMOS",
+            0.05,
+            f"COSMOS-{i:04d}",
+            float(lat[i]),
+            float(lon[i]),
+            0,  # original_timestamp_index — first observation
+        ]
+        for i in range(n_p)
+    ]
+
+    return _write_sparse_zarr(
+        output_path,
         time_ns=time_ns,
         lat=lat,
         lon=lon,
         gpi=gpi,
         land_pixel_ids=land_pixel_ids,
-        soil_moisture=soil_moisture,
-        n_full_pixels=N_LAND_PIXELS,
-    )
-    return zarr_path, time_ns, lat, lon, gpi, soil_moisture
-
-
-def _make_synthetic_ismn_inputs(
-    tmp_path: Path,
-    *,
-    seed: int,
-    smap_lat: np.ndarray,
-    smap_lon: np.ndarray,
-    smap_time_ns: np.ndarray,
-    smap_gpi: np.ndarray,
-    smap_land_pixel_ids: np.ndarray,
-    smap_signal: np.ndarray,
-) -> Path:
-    """Build the sparse-form ISMN-like zarr used as the comparison.
-
-    Same grid and time axis as the SMAP zarr; ``soil_moisture`` is
-    SMAP + bias + noise (per-pixel). Stations are 1:1 with land
-    pixels (one station × one network × one depth per land
-    pixel). The ``.q4r/ismn_stations.json`` row table matches the
-    column order declared in ``_write_sparse_zarr``:
-    ``[land_pixel_id, network, depth_m, station_id, lat, lon,
-    original_timestamp_index]``.
-    """
-    rng = np.random.default_rng(seed + 1)
-    ismn_signal = _synthetic_ismn_signal(rng, smap_signal)
-
-    stations: list[list] = []
-    for i in range(N_LAND_PIXELS):
-        stations.append(
-            [
-                int(smap_land_pixel_ids[i]),
-                "COSMOS",
-                0.05,
-                f"COSMOS-{i:04d}",
-                float(smap_lat[i]),
-                float(smap_lon[i]),
-                0,  # original_timestamp_index — first observation
-            ]
-        )
-
-    return _write_sparse_zarr(
-        tmp_path / "ismn_sparse.zarr",
-        time_ns=smap_time_ns,
-        lat=smap_lat,
-        lon=smap_lon,
-        gpi=smap_gpi,
-        land_pixel_ids=smap_land_pixel_ids,
         soil_moisture=ismn_signal,
         ismn_stations=stations,
-        n_full_pixels=N_LAND_PIXELS,
     )
 
 
@@ -680,32 +683,40 @@ def test_align_grid_equality_passes_on_sparse_form_inputs(tmp_path):
 
 
 def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
-    """Full sparse-form convert → align → rust-core round-trip on synthetic data.
+    """Full sparse-form convert → align → preprocess → rust-core round-trip.
 
-    Once Tasks 37 (convert SMAP) and 39 (convert ISMN) land, this
-    test exercises the entire v2 architecture end to end:
+    The Task 36 integration gate (ADR-0031: PROPOSED → ACCEPTED when
+    this passes). It exercises the entire v2 architecture end to end
+    on synthetic data:
 
         next_qa4raster_convert convert --config smap.json …
-        next_qa4raster_convert convert --config ismn.json …
         align.reference_driven([AlignedPair(smap, ismn, …)])
+        preprocess.apply_transforms(aligned, preprocessed, spec)
         next_qa4raster._native.run(ValidationConfig(…), output)
 
-    Today the test is RED because convert does not emit the
-    sparse form. After Task 37 + 39 land, the test should pass:
-    the convert assertions turn GREEN, the align + run assertions
-    hold GREEN (the manually-built sparse zarrs already pass the
-    pipeline), and the overall test reports GREEN.
-
     Pipeline invariants asserted (per SPEC-ref-tests.md § "4.
-    End-to-end pipeline" + SPEC-align.md § Aligned Zarr Shape):
+    End-to-end pipeline", SPEC-align.md § Aligned Zarr Shape,
+    SPEC-preprocess.md § Aligned Zarr Shape, and SPEC-rust-core.md
+    § "Sparse land-pixel form"):
 
-    * ``n_matched_rows + n_unmatched_rows == T_reference`` —
-      the spec's mandatory invariant on every aligned output.
-    * The ``_native.run`` summary reports
-      ``ok_pixels == n_pixels`` — every metric produces a finite
-      value on a well-conditioned synthetic dataset (no
-      NaN-on-arrival failure modes that would silently drop
-      pixels).
+    * The convert output is the sparse land-pixel form:
+      ``land_pixel_id`` present + ``.q4r/land_mask.json`` sidecar,
+      with ``len(land_pixel_id) == N`` and N taken **from convert**,
+      not assumed.
+    * ``n_matched_rows + n_unmatched_rows == T_reference`` — the
+      spec's mandatory invariant on every aligned output.
+    * The aligned zarr carries ``.q4r/land_mask.json`` (rev B).
+    * ``preprocess.apply_transforms`` preserves the ``(T, N)`` shape
+      and the ``reference`` column byte-for-byte, so the kernel sees
+      an unchanged layout (SPEC-preprocess.md § Objective).
+    * The ``_native.run`` summary reports ``n_pixels == N`` (the
+      sparse N axis length convert produced) and
+      ``ok_pixels == n_pixels`` — every pixel produces a finite
+      pairwise metric on a well-conditioned synthetic dataset.
+    * The result zarr carries ``lat`` / ``lon`` / ``gpi`` auxiliary
+      arrays of length N, with ``gpi`` holding the **full-grid**
+      coordinates from ``land_pixel_id`` (SPEC-rust-core.md
+      § "Sparse land-pixel form", ADR-0027).
     """
     # --- Stage 1: real convert on a SMAP-like config ---
     smap_cfg = tmp_path / "smap_synthetic.json"
@@ -718,9 +729,6 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
     )
 
     # --- Stage 2: assert convert output is sparse-form ---
-    # This is the primary RED assertion. Today's writer emits
-    # only `time` / `lat` / `lon` / `gpi` / `soil_moisture`; the
-    # sparse-form contract adds `land_pixel_id` + the sidecars.
     smap_root = zarr.open_group(smap_output, mode="r")
     assert "land_pixel_id" in smap_root.array_keys(), (
         "convert output is missing `land_pixel_id` — see "
@@ -732,28 +740,47 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
         "`test_convert_writes_land_mask_json_sidecar` for the "
         "full ADR-0031 diagnostic."
     )
+    smap_land_pixel_ids = np.asarray(smap_root["land_pixel_id"][:], dtype=np.int64)
+    n_land_pixels = int(smap_land_pixel_ids.size)
+    assert n_land_pixels > 0, "convert produced an empty sparse N axis"
+    assert smap_root["soil_moisture"].shape[1] == n_land_pixels, (
+        "the sparse N axis and `land_pixel_id` disagree: "
+        f"soil_moisture N={smap_root['soil_moisture'].shape[1]}, "
+        f"land_pixel_id len={n_land_pixels}"
+    )
 
-    # --- Stage 3: build ISMN-like sparse zarr directly ---
-    # We construct the ISMN store by hand because the vendored
-    # ``ismn_stm`` reader requires real STM files on disk. The
-    # store mirrors exactly what convert rev D will produce
-    # (Task 39), so the rest of the pipeline runs against the
-    # same shape. After Task 39 lands, this stage can be replaced
-    # by a second convert CLI invocation on an ISMN config.
-    smap_lat = np.asarray(smap_root["lat"][:], dtype=np.float64)
-    smap_lon = np.asarray(smap_root["lon"][:], dtype=np.float64)
+    # The synthetic reader's placeholder land mask is contiguous, so
+    # `land_pixel_id` would equal the sparse positions and the
+    # full-grid assertions below would be vacuous. Implant a gapped
+    # mask (the shape a real SMAP land mask has) and keep the
+    # convert-produced `gpi` (= sparse positions) as a control.
     smap_gpi = np.asarray(smap_root["gpi"][:], dtype=np.int64)
-    smap_signal = np.asarray(smap_root["soil_moisture"][:], dtype=np.float64)
-    smap_time_ns = np.asarray(smap_root["time"][:], dtype=np.int64)
-    ismn_output = _make_synthetic_ismn_inputs(
-        tmp_path,
+    smap_land_pixel_ids = _implant_noncontiguous_land_mask(smap_output, seed=SEED)
+    assert not np.array_equal(smap_gpi, smap_land_pixel_ids), (
+        "fixture is degenerate: the implanted land_pixel_id still equals the "
+        "sparse-position gpi, so the full-grid assertions would prove nothing"
+    )
+
+    # --- Stage 3: alignable ISMN-like sparse zarr on convert's grid ---
+    # Built by hand because the vendored ``ismn_stm`` reader needs
+    # real STM files on disk (test 3 covers the real ISMN convert
+    # path + its ``.q4r/ismn_stations.json`` sidecar). The store
+    # mirrors convert rev D's sparse layout exactly, and — critically
+    # — reuses convert's own time / lat / lon / gpi / land_pixel_id
+    # arrays, because align requires byte-identical lat/lon across
+    # the pair. A hand-built store on an *assumed* grid cannot work:
+    # the synthetic reader's N is its own.
+    ismn_output = _build_ismn_store_on_grid(
+        tmp_path / "ismn_sparse.zarr",
         seed=SEED,
-        smap_lat=smap_lat,
-        smap_lon=smap_lon,
-        smap_time_ns=smap_time_ns,
-        smap_gpi=smap_gpi,
-        smap_land_pixel_ids=np.arange(N_LAND_PIXELS, dtype=np.int64),
-        smap_signal=smap_signal,
+        smap_output=smap_output,
+    )
+    ismn_stations = json.loads(
+        (ismn_output / ".q4r" / "ismn_stations.json").read_text(encoding="utf-8")
+    )
+    assert len(ismn_stations["rows"]) == n_land_pixels, (
+        f"ISMN station table has {len(ismn_stations['rows'])} rows, "
+        f"expected one per sparse N entry ({n_land_pixels})"
     )
 
     # --- Stage 4: align the two sparse-form inputs ---
@@ -769,6 +796,12 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
         overwrite=True,
     )
     assert len(aligned) == 1, aligned
+    assert (aligned_path / ".q4r" / "land_mask.json").exists(), (
+        "aligned zarr is missing .q4r/land_mask.json — SPEC-align.md § "
+        "'Sparse land-pixel form (rev B, per ADR-0031)' requires the "
+        "aligned zarr to carry the sidecar copied from the reference "
+        "convert output."
+    )
     aligned_sidecar = json.loads(
         (aligned[0] / ".q4r" / "alignment.json").read_text(encoding="utf-8")
     )
@@ -779,25 +812,112 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
         f"requires the sum to equal the reference's time axis length."
     )
 
-    # --- Stage 5: run the metric kernel on the aligned output ---
+    # --- Stage 5: preprocess the aligned pair (both transforms) ---
+    # Per SPEC-preprocess.md § Objective the output has the same
+    # (T, N) shape and a byte-identical `reference` column, so the
+    # kernel is not re-instrumented by this stage.
+    preprocessed_path = tmp_path / "preprocessed_sparse.zarr"
+    apply_transforms(
+        aligned_path,
+        preprocessed_path,
+        PreprocessSpec(
+            cdf_match=CdfMatchSpec(
+                enabled=True,
+                training_period=TRAINING_PERIOD,
+            ),
+        ),
+    )
+    aligned_root = zarr.open_group(aligned_path, mode="r")
+    pre_root = zarr.open_group(preprocessed_path, mode="r")
+    for name in ("time", "lat", "lon", "gpi", "reference", "comparison"):
+        assert pre_root[name].shape == aligned_root[name].shape, (
+            f"preprocess changed the `{name}` shape: "
+            f"{pre_root[name].shape} != {aligned_root[name].shape} "
+            f"(SPEC-preprocess.md § Objective requires an identical "
+            f"(T, N) layout)"
+        )
+    np.testing.assert_array_equal(
+        np.asarray(pre_root["reference"][:]),
+        np.asarray(aligned_root["reference"][:]),
+        err_msg=(
+            "preprocess must leave `reference` byte-identical — "
+            "only `comparison`'s values are transformed "
+            "(SPEC-preprocess.md § Aligned Zarr Shape)"
+        ),
+    )
+    preprocess_sidecar = json.loads(
+        (preprocessed_path / ".q4r" / "preprocess.json").read_text(encoding="utf-8")
+    )
+    assert [t["type"] for t in preprocess_sidecar["transforms_applied"]] == ["cdf_match"], (
+        preprocess_sidecar["transforms_applied"]
+    )
+
+    # The sparse→full-grid mapping must survive preprocess, exactly as
+    # it survives align (SPEC-align.md § "Sparse land-pixel form (rev B,
+    # per ADR-0031)"). `rust-core` reads `.q4r/land_mask.json` from
+    # *its* input store — which is the preprocessed store, not the
+    # aligned one — so a dropped sidecar silently reverts the result
+    # zarr's auxiliary coordinates to sparse positions.
+    assert (preprocessed_path / ".q4r" / "land_mask.json").exists(), (
+        "preprocessed zarr is missing .q4r/land_mask.json — preprocess must "
+        "carry the input aligned zarr's land_mask sidecar forward (mirroring "
+        "align rev B), otherwise rust-core cannot emit the result zarr's "
+        "full-grid auxiliary coordinates (ADR-0027 / ADR-0031)."
+    )
+    preprocessed_land_mask = json.loads(
+        (preprocessed_path / ".q4r" / "land_mask.json").read_text(encoding="utf-8")
+    )
+    assert preprocessed_land_mask["land_pixel_ids"] == smap_land_pixel_ids.tolist(), (
+        "the land_mask sidecar carried through preprocess does not match the "
+        "aligned zarr's mapping"
+    )
+
+    # --- Stage 6: run the metric kernel on the preprocessed zarr ---
     result_path = tmp_path / "result_sparse.zarr"
     summary = native_run(
         ValidationConfig(
-            reference=DatasetRef(str(aligned[0]), "reference"),
-            comparisons=[DatasetRef(str(aligned[0]), "comparison")],
+            reference=DatasetRef(str(preprocessed_path), "reference"),
+            comparisons=[DatasetRef(str(preprocessed_path), "comparison")],
             scope=MetricScope.PAIRWISE,
         ),
         result_path,
     )
-    assert summary.n_pixels == N_LAND_PIXELS, (
+    assert summary.n_pixels == n_land_pixels, (
         f"_native.run summary n_pixels={summary.n_pixels}, expected "
-        f"{N_LAND_PIXELS} (the sparse-form N axis length)"
+        f"{n_land_pixels} (the sparse-form N axis length convert produced)"
     )
-    assert summary.ok_pixels == N_LAND_PIXELS, (
+    assert summary.ok_pixels == n_land_pixels, (
         f"_native.run summary ok_pixels={summary.ok_pixels}, expected "
-        f"{N_LAND_PIXELS} (every pixel must produce a finite pairwise "
+        f"{n_land_pixels} (every pixel must produce a finite pairwise "
         f"metric on the well-conditioned synthetic dataset). "
         f"error_pixels={summary.error_pixels}."
+    )
+
+    # --- Stage 7: the result zarr carries full-grid aux coordinates ---
+    # SPEC-rust-core.md § "Sparse land-pixel form (rev per ADR-0031)":
+    # when the input carries `.q4r/land_mask.json`, the per-pixel
+    # full-grid coordinates are emitted in the result's auxiliary
+    # arrays (ADR-0027 pins that lat/lon/gpi exist at all).
+    result_root = zarr.open_group(result_path, mode="r")
+    for name in ("lat", "lon", "gpi"):
+        assert name in result_root.array_keys(), (
+            f"result zarr is missing the `{name}` auxiliary array — "
+            f"ADR-0027 / SPEC-rust-core.md § 'Sparse land-pixel form' "
+            f"require lat/lon/gpi in the result store."
+        )
+        assert int(result_root[name].shape[0]) == n_land_pixels, (
+            f"result `{name}` length {result_root[name].shape[0]} != "
+            f"sparse N {n_land_pixels}"
+        )
+    np.testing.assert_array_equal(
+        np.asarray(result_root["gpi"][:], dtype=np.int64),
+        smap_land_pixel_ids,
+        err_msg=(
+            "the result zarr's `gpi` must hold the FULL-GRID "
+            "`land_pixel_id` coordinates, not the 0..N-1 sparse "
+            "positions — SPEC-rust-core.md § 'Sparse land-pixel form "
+            "(rev per ADR-0031)'."
+        ),
     )
 
 
