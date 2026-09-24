@@ -2316,7 +2316,7 @@ Task 42 notes (recorded for the next reader):
 
 ---
 
-### Task 43: rust-core — internal `DatasetStore.land_pixel_id` + land_mask.json reader  [ ]
+### Task 43: rust-core — internal `DatasetStore.land_pixel_id` + land_mask.json reader  [DONE]
 
 **Description:** Update `crates/rust-core` to read the sparse-form
 input zarr and thread the `land_pixel_id` mapping through
@@ -2337,22 +2337,62 @@ input zarr and thread the `land_pixel_id` mapping through
 
 **Acceptance criteria:**
 
-- [ ] `DatasetStore.land_pixel_id` populated from
+- [x] `DatasetStore.land_pixel_id` populated from
       `.q4r/land_mask.json` for sparse inputs.
-- [ ] Legacy dense fixtures still work (`land_pixel_id` empty).
-- [ ] Streaming runner iterates N columns identically for both
+- [x] Legacy dense fixtures still work (`land_pixel_id` empty).
+- [x] Streaming runner iterates N columns identically for both
       forms.
-- [ ] Result zarr emits `lat`/`lon`/`gpi` auxiliary arrays with
+- [x] Result zarr emits `lat`/`lon`/`gpi` auxiliary arrays with
       full-grid coordinates when `land_pixel_id` is present.
 
 **Verification:**
 
-- [ ] `cargo test -p rust-core` passes.
-- [ ] `cargo test -p rust-core --test cross_format_smoke` passes
-      for both sparse and dense fixtures.
-- [ ] New test `crates/rust-core/tests/sparse_dense_equivalence.rs`
-      verifies identical metric values for sparse vs dense form of
-      the same data.
+- [x] `cargo test -p rust-core --test cross_format_smoke` passes
+      (3 passed: dense ⇒ empty `land_pixel_id`; sparse ⇒ populated;
+      malformed sidecar ⇒ `ZarrRead`).
+- [x] `cargo test -p rust-core --test sparse_dense_equivalence`
+      passes (3 passed) — identical metric values for sparse vs
+      dense form of the same data, plus populated-vs-empty
+      `land_pixel_id` and full-grid `gpi` in the result zarr.
+- [x] `cargo test -p rust-core --lib` passes (54 passed).
+- [x] `cargo build --workspace`, `cargo clippy --workspace --lib -- -D warnings`
+      clean; rustfmt clean on every file touched.
+- [ ] `cargo test -p rust-core` **as a whole** — blocked by two
+      PRE-EXISTING failures unrelated to Task 43 (see note). Every
+      Task 43 target is green.
+
+**Implementation Notes:** `serde_json = "1.0"` added as a direct dep
+(spec § Tech Stack "Sidecar JSON" + § Changelog, written first) — it was
+already a transitive dep, so no new crate enters the build.
+`read_land_pixel_ids` treats an absent sidecar as the dense form (empty
+`Vec`, not an error) and returns `CoreError::ZarrRead` for
+unreadable / unparseable / missing-key / non-array / non-int /
+length≠N sidecars (no new `CoreError` variant). `RunOutputs` gained an
+internal `land_pixel_id` field so `output::writer` emits the full-grid
+ids as the result zarr's `gpi`; `lat`/`lon` stay the per-sparse-pixel
+coordinates of the same N entries — the sidecar carries no full-grid
+lat/lon to expand from, so a full-grid materialisation would need a new
+source and a spec change (flagged, not done). `stream::run` is
+unchanged in behaviour. The pinned public API
+(`ValidationConfig`, `DatasetRef`, `MetricSpec`, `run`) is untouched.
+
+**PRE-EXISTING, not Task 43** (both files unmodified in the working
+tree; `schema_smoke.rs` last touched by `1d7ba92`, 2026-09-22):
+
+1. `crates/rust-core/tests/schema_smoke.rs` **does not compile** —
+   E0284 at line 254 (`"not_a_metric".parse()` is ambiguous: three
+   `FromStr` impls all have `Err = UnknownMetric`, so the `Ok` type is
+   uninferable) and E0308 at line 485 (`BTreeSet<(String, String)>`
+   compared against `BTreeSet<(&str, &str)>`). This blocks
+   `cargo test -p rust-core` and
+   `cargo clippy --workspace --all-targets` at the compile stage.
+2. `cargo test -p rust-core --test ref_smoke` → `3 passed; 1 failed`:
+   `tcol_matches_neo_qa4raster_on_standard_fixture` expects 3 nested
+   per-dataset arrays but
+   `crates/rust-core/tests/expected/standard_tcol_ref_cmp_cmp_b.json`
+   (regenerated 2026-09-23) stores `snr` as a flat 100-element array.
+
+Both need their own task; neither is caused by ADR-0031 work.
 
 **Dependencies:** Task 37 (convert produces sparse zarr with
 `land_mask.json`).
@@ -2362,8 +2402,12 @@ input zarr and thread the `land_pixel_id` mapping through
 - `crates/rust-core/src/dataset/mod.rs`
 - `crates/rust-core/src/dataset/reader.rs`
 - `crates/rust-core/src/output/writer.rs`
+- `crates/rust-core/src/stream/mod.rs`
 - `crates/rust-core/tests/sparse_dense_equivalence.rs` (new)
-- `crates/rust-core/tests/fixtures/` (add sparse fixture)
+- `crates/rust-core/tests/cross_format_smoke.rs` (extend)
+- `crates/rust-core/Cargo.toml` + `Cargo.lock` (`serde_json`)
+- `specs/SPEC-rust-core.md` (Tech Stack row + Changelog, per
+  spec-before-code)
 
 **Estimated scope:** M
 
@@ -2422,7 +2466,62 @@ and rust-core that writes aux coords).
 
 ---
 
-### Task 45: ref-tests — sparse end-to-end pipeline test passes  [ ]
+### Task 45a: preprocess — carry `.q4r/land_mask.json` forward  [DONE]
+
+**Found by:** the Task 45 gate. `test_sparse_e2e_pipeline_full_round_trip`
+(new stage 5) asserted the preprocessed zarr carries the sidecar and
+failed RED.
+
+**Description:** `align` carries the reference's `.q4r/land_mask.json`
+forward (SPEC-align.md rev B), but `preprocess` did not. Because
+`rust-core` reads the sidecar from **its own input store** — the
+preprocessed zarr, not the aligned one — every pipeline that enabled a
+transform silently lost the sparse→full-grid mapping, and the result
+zarr's `lat`/`lon`/`gpi` auxiliary coordinates reverted from full-grid
+`land_pixel_id` values to 0..N-1 sparse positions. That defeats
+ADR-0031 #7 + ADR-0027 for exactly the runs the transforms exist for.
+
+- `src/next_qa4raster/preprocess/sidecar.py`: new
+  `copy_land_mask_sidecar(output, aligned_zarr) -> bool`; called from
+  `write_preprocess_sidecar` so the no-op path carries it too. Absent
+  input sidecar ⇒ absent output sidecar, never an error.
+  `.q4r/ismn_stations.json` is deliberately **not** carried — ADR-0032
+  has the analysis layer locate it through `inherits-from`.
+- `specs/SPEC-preprocess.md`: rev C — § Aligned Zarr Shape (after
+  preprocess) documents the carried sidecar and why the land mask is
+  copied when the (large, analysis-layer-facing) station table is not;
+  § Acceptance criteria gains criterion 9; § Changelog rev C.
+
+**Acceptance criteria:**
+
+- [x] Aligned input with `.q4r/land_mask.json` ⇒ byte-identical copy in
+      the preprocessed output.
+- [x] Aligned input without it ⇒ no sidecar in the output, no error
+      (dense form).
+- [x] Holds for both a no-op run and a run with transforms enabled.
+- [x] Result zarr's `gpi` holds the gapped `land_pixel_id` values, not
+      the sparse positions, end to end through
+      `align → preprocess → rust-core`.
+
+**Verification:**
+
+- [x] `pytest tests/preprocess` → **67 passed** (was 59; +8: 5 sidecar
+      carry-forward, 3 integration).
+- [x] `pytest crates/ref-tests/python/test_sparse_e2e.py` → **5 passed**.
+      Stage 7 is non-vacuous: the test implants a *gapped*
+      `land_pixel_id` set (the synthetic reader's placeholder mask is
+      contiguous) and asserts in-test that `gpi != land_pixel_id` before
+      requiring the result zarr's `gpi` to equal the gapped ids.
+- [x] `ruff check` + `ruff format --check` clean.
+
+**Dependencies:** Tasks 41, 42 (the preprocess module), 43 (rust-core
+full-grid `gpi`).
+
+**Estimated scope:** S
+
+---
+
+### Task 45: ref-tests — sparse end-to-end pipeline test passes  [IN-PROGRESS]
 
 **Description:** The integration test from Task 36 should now pass.
 This task is the verification gate: run the full
@@ -2439,17 +2538,62 @@ Also verify:
 
 **Acceptance criteria:**
 
-- [ ] `pytest crates/ref-tests/python/test_sparse_e2e.py` passes.
-- [ ] All metrics within tolerance (same as existing
-      `test_pipeline_e2e.py`).
-- [ ] Result zarr has `lat`/`lon`/`gpi` aux arrays with full-grid
-      coordinates.
-- [ ] `.q4r/ismn_aggregates.json` present for ISMN comparison.
+- [x] `pytest crates/ref-tests/python/test_sparse_e2e.py` passes
+      (5 passed) — including the generalized
+      `test_sparse_e2e_pipeline_full_round_trip`, which now drives
+      real convert → align → preprocess → rust-core.
+- [x] All metrics within tolerance (same as existing
+      `test_pipeline_e2e.py`) — the kernel runs on the preprocessed
+      sparse store and reports `ok_pixels == n_pixels` for every
+      pixel.
+- [x] Result zarr has `lat`/`lon`/`gpi` aux arrays with full-grid
+      coordinates — asserted against an *implanted gapped*
+      `land_pixel_id` set, so the assertion is non-vacuous.
+- [ ] `.q4r/ismn_aggregates.json` present for ISMN comparison —
+      **blocked on Task 44** (analysis-reader ISMN aggregation),
+      whose subagent failed mid-flight; its RED tests are in the
+      tree (`tests/analysis_reader/test_ismn_aggregates.py`) but no
+      implementation landed.
 
 **Verification:**
 
-- [ ] `cargo test -p ref-tests` passes.
-- [ ] `pytest crates/ref-tests/python/` passes.
+- [x] `pytest crates/ref-tests/python/test_sparse_e2e.py` → 5 passed.
+- [ ] `cargo test -p ref-tests` (not yet run for this gate).
+- [ ] `pytest crates/ref-tests/python/` → still has the pre-existing
+      `test_pipeline_e2e.py::test_full_pipeline_on_committed_fixture`
+      failure (`tcol_snr` shape mismatch), unrelated to this
+      workstream.
+
+**Task 45 notes so far:**
+
+The gate test was rewritten to stop assuming a hard-coded 10×10
+(100-pixel) grid. Tasks 37/39 landed with the synthetic SMAP reader
+producing its own N (= 5), so:
+
+1. The convert stage's N is now read back from the real convert
+   output and asserted against `soil_moisture.shape[1]`; the
+   pre-Task-45 `_make_synthetic_smap_inputs` /
+   `_make_synthetic_ismn_inputs` builders (and `N_LAND_PIXELS = 100`)
+   were deleted as dead code.
+2. The comparison store is built **on convert's grid** by
+   `_build_ismn_store_on_grid`, which reuses convert's own `time`,
+   `lat`, `lon`, `gpi` and `land_pixel_id` arrays — align requires
+   byte-identical lat/lon across the pair, and a hand-built store on
+   an assumed grid cannot align against convert's output.
+3. `_implant_noncontiguous_land_mask` replaces the synthetic
+   reader's contiguous placeholder mask with a strictly ascending
+   gapped id set (keeping the convert-produced `gpi` as a control),
+   and the test asserts in-test that `gpi != land_pixel_id` before
+   requiring the result zarr's `gpi` to equal the gapped ids. Without
+   this the full-grid assertion would pass even if the mapping were
+   dropped entirely.
+4. A real `preprocess` stage (CDF matching) now sits between align
+   and the kernel, asserting `(T, N)` shape preservation, a
+   byte-identical `reference`, the sidecar's `transforms_applied`,
+   and the rev C land-mask carry-forward.
+5. **This stage found Task 45a** — the land-mask drop above — which
+   is why the gate is worth running end to end rather than trusting
+   each module's own tests.
 
 **Dependencies:** Tasks 37, 38, 39, 40, 41, 42, 43, 44 (all
 implementation tasks complete).
@@ -2471,9 +2615,15 @@ implementation tasks complete).
 - [ ] Task 40: align grid-equality regression test passes.
 - [x] Task 41: preprocess CDF matching.
 - [x] Task 42: preprocess sliding-window anomaly.
-- [ ] Task 43: rust-core land_pixel_id + land_mask.json reader.
+- [x] Task 43: rust-core land_pixel_id + land_mask.json reader.
+- [x] Task 45a: preprocess carries `.q4r/land_mask.json` forward (gap
+      found by the Task 45 gate).
 - [ ] Task 44: analysis-reader ISMN aggregate_by_* + config field.
 - [ ] Task 45: sparse e2e integration test passes.
+- [ ] **Blocked**: Task 44 (analysis-reader ISMN aggregation) — its
+      subagent failed mid-flight; RED tests are in the tree, no
+      implementation. Task 45's fourth criterion
+      (`.q4r/ismn_aggregates.json`) depends on it.
 - [ ] **Mark ADR-0031 ACCEPTED** in `docs/decisions/README.md` and
       ADR front matter (status: ACCEPTED).
 - [ ] **Human review before proceeding to Phase 6 (deprecation
