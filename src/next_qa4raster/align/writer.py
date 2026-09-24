@@ -12,6 +12,10 @@ Public surface (SPEC-align.md § Aligned Zarr Shape, § Code Style):
 - ``write_aligned_pair(reference_zarr, comparison_zarr, output,
   variable, window_hours)`` — write the pair-aligned zarr at
   ``output``; return the dict that goes into ``.q4r/alignment.json``.
+  When the reference carries ``.q4r/land_mask.json`` (convert rev D
+  sparse form), the sidecar is copied into the aligned store (rev B,
+  per ADR-0031); a legacy dense reference simply carries no
+  land_mask sidecar.
 
 The atomic-write helper ``_publish`` mirrors the convert writer's
 (``SPEC-convert.md`` § Code Style): POSIX ``os.replace`` is
@@ -40,6 +44,15 @@ VARIABLE_TIME_CHUNK = 365
 #: Default chunk size along the pixel axis. Matches
 #: ``convert``'s ``chunk_hint_pixels`` default of 256.
 VARIABLE_PIXEL_CHUNK = 256
+
+#: Sidecar filename for the sparse→full-grid mapping, copied from the
+#: reference convert output into the aligned store (rev B, per
+#: ADR-0031). The filename is pinned in ``SPEC-convert.md`` §
+#: ".q4r/land_mask.json"; it is hard-coded here rather than imported
+#: from the convert package because ``align`` consumes convert's
+#: *zarr output*, not its Python package (no runtime dependency on
+#: ``next_qa4raster_convert``).
+LAND_MASK_FILENAME = "land_mask.json"
 
 
 def _check_grid(reference_zarr: zarr.Group, comparison_zarr: zarr.Group) -> None:
@@ -124,6 +137,29 @@ def _write_alignment_sidecar(
     (inherits / "comparison.txt").write_text(
         str(Path(comparison_path).resolve()) + "\n", encoding="utf-8"
     )
+
+
+def _copy_land_mask_sidecar(tmp: Path, reference_zarr: zarr.Group) -> bool:
+    """Copy the reference's ``.q4r/land_mask.json`` into the aligned store.
+
+    SPEC-align.md § "Sparse land-pixel form (rev B, per ADR-0031)":
+    the aligned zarr carries a ``.q4r/land_mask.json`` sidecar that
+    mirrors the reference convert output's sidecar so the analysis
+    layer can map the sparse N axis back to full-grid coordinates.
+    The copy is a no-op (returns ``False``) when the reference is the
+    legacy dense form — no sidecar, nothing to copy, and the aligned
+    output simply carries no land_mask sidecar either.
+    """
+    ref_root = _group_store_path(reference_zarr)
+    if not ref_root:
+        return False
+    src = ref_root / ".q4r" / LAND_MASK_FILENAME
+    if not src.exists():
+        return False
+    q4r = tmp / ".q4r"
+    q4r.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, q4r / LAND_MASK_FILENAME)
+    return True
 
 
 def _publish(tmp: Path, output: Path) -> None:
@@ -265,6 +301,12 @@ def write_aligned_pair(
             n_matched=n_matched,
             n_unmatched=n_unmatched,
         )
+
+        # Sparse land-pixel form (rev B, per ADR-0031): carry the
+        # reference's .q4r/land_mask.json so the sparse N axis can be
+        # mapped back to full-grid coordinates. No-op for a legacy
+        # dense reference (no sidecar to copy).
+        _copy_land_mask_sidecar(tmp, reference_zarr)
 
         _publish(tmp, output)
     except Exception:

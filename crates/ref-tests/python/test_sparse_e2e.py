@@ -82,12 +82,11 @@ Test list
    ``ismn_stm`` reader.
 4. ``test_align_grid_equality_passes_on_sparse_form_inputs`` —
    exercises the spec's "grid-equality check passes trivially"
-   note. Calls real convert on a SMAP synthetic config and
-   tries to align the dense output against a manually-built
-   sparse-form zarr on a different grid; today align raises
-   ``ValueError("Reference and comparison must share the same
-   lat grid")`` (after Tasks 37 + 39 land, both convert outputs
-   are on the SMAP grid → align succeeds).
+   note. Calls real convert twice on identical synthetic configs
+   (same reader seed → same 5-GPI grid) and aligns the two
+   rev D sparse outputs; asserts align succeeds, the aligned
+   output carries ``.q4r/land_mask.json``, and the align
+   invariant holds.
 5. ``test_sparse_e2e_pipeline_full_round_trip`` — the full
    convert-aligned-rust-core integration. Combines the convert
    assertions (RED) with the pipeline success invariants (GREEN
@@ -602,7 +601,7 @@ def test_convert_ismn_writes_ismn_stations_json_sidecar(tmp_path):
 
 
 def test_align_grid_equality_passes_on_sparse_form_inputs(tmp_path):
-    """``align.reference_driven`` accepts a real convert output + sparse-form ISMN.
+    """``align.reference_driven`` accepts two convert rev D sparse outputs.
 
     SPEC-align.md § "Note (rev B, per ADR-0031)": after convert
     rev D, every per-dataset output is on the SMAP 9 km
@@ -610,15 +609,22 @@ def test_align_grid_equality_passes_on_sparse_form_inputs(tmp_path):
     check in ``align`` (``array_equal(lat)`` /
     ``array_equal(lon)``) passes trivially.
 
-    Today the test fires RED: the SMAP synthetic reader emits 5
-    random GPIs on a non-SMAP grid, and the manually-built ISMN
-    sparse zarr is on the test's 10×10 SMAP bbox — different
-    grids, so align raises ``ValueError("Reference and
-    comparison must share the same lat grid")``. After Task 37
-    + 39 land, both convert outputs are on the SMAP grid and
-    align succeeds; the same manually-built ISMN sparse zarr is
-    re-aimed at the convert SMAP grid (or replaced by a second
-    convert invocation) and the test turns GREEN.
+    The comparison is a **second real convert invocation** on an
+    identical synthetic-reader config: the ``SyntheticReader`` is
+    deterministic per seed, so both outputs share the same 5-GPI
+    grid and lat/lon arrays — the "both inputs already on the SMAP
+    sparse grid" case. (An earlier draft of this test built the
+    comparison as a manually-written sparse zarr on the test's
+    10×10 bbox; that store sits on a different grid than the
+    convert output, so align raised
+    ``ValueError("Reference and comparison must share the same lat
+    grid")``. Per the task's own resolution the comparison is
+    re-aimed at the convert grid via a second convert invocation,
+    which also exercises the real rev D writer on both sides.)
+
+    The aligned output must also carry ``.q4r/land_mask.json``
+    copied from the reference (SPEC-align.md § "Sparse land-pixel
+    form (rev B, per ADR-0031)").
     """
     # --- Reference: real convert on a SMAP synthetic config ---
     smap_cfg = tmp_path / "smap_synthetic.json"
@@ -630,55 +636,39 @@ def test_align_grid_equality_passes_on_sparse_form_inputs(tmp_path):
         f"stdout={smap_proc.stdout} stderr={smap_proc.stderr}"
     )
 
-    # --- Comparison: manually-built sparse-form ISMN zarr on the
-    #     test's 10x10 SMAP bbox (different from the real convert's
-    #     5-GPI random grid) ---
-    ismn_path = tmp_path / "ismn_sparse_bbox.zarr"
-    _, smap_time_ns_manual, lat_manual, lon_manual, _, smap_signal_manual = (
-        _make_synthetic_smap_inputs(tmp_path, seed=SEED)
-    )
-    _write_sparse_zarr(
-        ismn_path,
-        time_ns=smap_time_ns_manual,
-        lat=lat_manual,
-        lon=lon_manual,
-        gpi=np.arange(N_LAND_PIXELS, dtype=np.int64),
-        land_pixel_ids=np.arange(N_LAND_PIXELS, dtype=np.int64),
-        soil_moisture=smap_signal_manual
-        + np.random.default_rng(SEED + 1).normal(scale=0.01, size=smap_signal_manual.shape),
-        n_full_pixels=N_LAND_PIXELS,
+    # --- Comparison: second real convert invocation (same synthetic
+    #     reader seed → identical 5-GPI grid + lat/lon arrays) ---
+    cmp_cfg = tmp_path / "smap_synthetic_cmp.json"
+    cmp_output = tmp_path / "smap_synthetic_cmp.zarr"
+    _write_smap_synthetic_convert_config(cmp_cfg, cmp_output)
+    cmp_proc = _invoke_convert_cli(cmp_cfg)
+    assert cmp_proc.returncode == 0, (
+        f"comparison convert failed (rc={cmp_proc.returncode}): "
+        f"stdout={cmp_proc.stdout} stderr={cmp_proc.stderr}"
     )
 
     aligned_path = tmp_path / "aligned_sparse.zarr"
-    try:
-        aligned = reference_driven(
-            [
-                AlignedPair(
-                    reference=smap_output,
-                    comparison=ismn_path,
-                    output=aligned_path,
-                ),
-            ],
-            overwrite=True,
-        )
-    except (ValueError, RuntimeError) as exc:
-        # ``reference_driven`` wraps per-pair ``ValueError`` (the
-        # spec's "grids don't match" case) as ``RuntimeError`` with
-        # ``partial_outputs`` attached; we accept either today.
-        # After Tasks 37 + 39 land, both convert outputs are on the
-        # SMAP grid and align succeeds (no exception).
-        pytest.fail(
-            "align raised on convert-output vs sparse-form zarr — "
-            "this is the spec's grid-equality check failing because "
-            "convert (today, dense) emits its own reader grid, not the SMAP "
-            "sparse land-pixel grid. Per SPEC-align.md § 'Note (rev B, per "
-            "ADR-0031)' this check must pass trivially after Tasks 37 + 39 "
-            "land (both convert outputs on the SMAP 9 km EASE-Grid 2.0 "
-            "sparse land-pixel grid). Underlying error: " + repr(exc)
-        )
+    aligned = reference_driven(
+        [
+            AlignedPair(
+                reference=smap_output,
+                comparison=cmp_output,
+                output=aligned_path,
+            ),
+        ],
+        overwrite=True,
+    )
 
     assert len(aligned) == 1, aligned
     assert Path(aligned[0]) == aligned_path, aligned
+
+    # rev B: the aligned zarr carries the reference's land_mask.json.
+    assert (aligned_path / ".q4r" / "land_mask.json").exists(), (
+        "aligned zarr is missing .q4r/land_mask.json — SPEC-align.md § "
+        "'Sparse land-pixel form (rev B, per ADR-0031)' requires the "
+        "aligned zarr to carry the sidecar copied from the reference "
+        "convert output."
+    )
 
     sidecar = json.loads((Path(aligned[0]) / ".q4r" / "alignment.json").read_text(encoding="utf-8"))
     assert sidecar["n_matched_rows"] + sidecar["n_unmatched_rows"] == N_TIMESTEPS, (

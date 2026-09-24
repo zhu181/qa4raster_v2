@@ -2060,18 +2060,18 @@ sparse zarr with the `.q4r/ismn_stations.json` sidecar.
 
 **Acceptance criteria:**
 
-- [ ] ISMN config produces sparse zarr with flat 2-D `(T, N)`.
-- [ ] `.q4r/ismn_stations.json` exists with correct columns and
+- [x] ISMN config produces sparse zarr with flat 2-D `(T, N)`.
+- [x] `.q4r/ismn_stations.json` exists with correct columns and
       rows parallel to `lat`/`lon`/`gpi`.
-- [ ] Multiple stations in same pixel → distinct N entries
+- [x] Multiple stations in same pixel → distinct N entries
       (verified by test).
-- [ ] Output opens in `zarr-python` and `zarrs`.
+- [x] Output opens in `zarr-python` and `zarrs`.
 
 **Verification:**
 
-- [ ] `pytest tools/convert/tests/test_ismn_point_to_grid.py` passes.
-- [ ] `pytest tools/convert/tests/test_ismn_stations_sidecar.py` passes.
-- [ ] `cargo test -p rust-core --test cross_format_smoke` passes.
+- [x] `pytest tools/convert/tests/test_ismn_point_to_grid.py` passes.
+- [x] `pytest tools/convert/tests/test_ismn_stations_sidecar.py` passes.
+- [x] `cargo test -p rust-core --test cross_format_smoke` passes.
 
 **Dependencies:** Task 37 (SMAP sparse infrastructure).
 
@@ -2087,14 +2087,19 @@ sparse zarr with the `.q4r/ismn_stations.json` sidecar.
 
 ---
 
-### Task 40: align rev B — grid-equality regression test for sparse form  [ ]
+### Task 40: align rev B — grid-equality regression test for sparse form  [IN-PROGRESS]
+
+**Owner:** incremental-implementation + test-driven-development agent.
 
 **Description:** Verify that `align.reference_driven` passes its
 grid-equality check trivially when both inputs are `convert` rev D
-sparse outputs (both already on SMAP grid). No code change needed
-in `align` — this is a regression test that the grid-equality
-assertion in `align/core.py` (lines 304-307) passes for the new
-sparse form.
+sparse outputs (both already on SMAP grid). The task description
+originally said "no code change needed in `align`" — that holds for
+the grid-equality check itself (SPEC-align.md § "Note (rev B, per
+ADR-0031)"), but rev B's § "Sparse land-pixel form" also mandates
+the aligned zarr carry `.q4r/land_mask.json`, which today's
+`align/writer.py` does not copy. Per AGENTS.md "conflicts are
+resolved by the spec", the copy is in scope for this task.
 
 The test should:
 - Use two `convert` rev D outputs (e.g., SMAP sparse + ISMN sparse)
