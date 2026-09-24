@@ -2142,7 +2142,9 @@ outputs).
 
 ---
 
-### Task 41: preprocess — CDF matching implementation  [ ]
+### Task 41: preprocess — CDF matching implementation  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
 
 **Description:** Implement the CDF matching transform per
 `SPEC-preprocess.md` § Transforms → CDF matching.
@@ -2165,33 +2167,62 @@ outputs).
 
 **Acceptance criteria:**
 
-- [ ] `apply_transforms(aligned_zarr, output, spec=PreprocessSpec(
+- [x] `apply_transforms(aligned_zarr, output, spec=PreprocessSpec(
       cdf_match=CdfMatchSpec(enabled=True, ...)))` produces a
       valid preprocessed zarr.
-- [ ] Output shape is `(T, N)` — identical to input.
-- [ ] `reference` column is byte-identical to input.
-- [ ] `.q4r/preprocess.json` records the transform provenance.
-- [ ] All unit tests pass.
+- [x] Output shape is `(T, N)` — identical to input.
+- [x] `reference` column is byte-identical to input.
+- [x] `.q4r/preprocess.json` records the transform provenance.
+- [x] All unit tests pass.
 
 **Verification:**
 
-- [ ] `pytest tests/preprocess/test_cdf_match.py` passes.
-- [ ] `pytest tests/preprocess/test_sidecar.py` passes.
-- [ ] `pytest tests/preprocess/test_integration.py` passes (no-op
-      + CDF-only runs).
+- [x] `pytest tests/preprocess/test_cdf_match.py` passes (11 tests).
+- [x] `pytest tests/preprocess/test_sidecar.py` passes (6 tests).
+- [x] `pytest tests/preprocess/test_integration.py` passes (no-op
+      + CDF-only runs; 10 tests). Whole directory: **27 passed**.
+
+Two deviations from the spec's illustrative Code Style, both
+recorded in the module docstrings (the prose contract in
+SPEC-preprocess.md § Public Python Surface wins):
+
+1. **Midrank, not `np.interp`-over-`cmp_sorted`.** The spec's
+   pseudocode assigns a tied comparison value the *leftmost* of its
+   ranks (`np.interp` returns the first matching `y`), which
+   contradicts both the pinned hand-computed expectation in
+   `tests/preprocess/test_cdf_match.py` and ADR-0014. The
+   implementation computes the fractional rank with two
+   `np.searchsorted` calls — `(left + right - 1) / 2 / (n - 1)` —
+   which equals `np.interp` for distinct values and the ADR-0014
+   midrank for ties. `scipy.stats.rankdata` was therefore **not**
+   needed and `pyproject.toml` is unchanged (AGENTS.md "Ask first":
+   new dependency).
+2. **`write_preprocess_sidecar` takes `transforms_applied`, not
+   `spec`.** The orchestrator is the only place that knows the
+   concrete training window (`n_training_rows`) and the applied-at
+   timestamp, and `tests/preprocess/test_sidecar.py` pins that
+   signature; the writer stays a pure serializer.
+
+Also: `anomaly.py` is a loud stub (`NotImplementedError`) — Task 42
+implements it; a no-op or CDF-only run never reaches it.
 
 **Dependencies:** Task 40 (need aligned sparse zarr as input).
 
 **Files likely touched:**
 
 - `src/next_qa4raster/preprocess/__init__.py` (new)
+- `src/next_qa4raster/preprocess/types.py` (new — spec Code Style
+  imports `from .types import PreprocessSpec`, so the dataclasses
+  live there and are re-exported from `__init__.py`)
 - `src/next_qa4raster/preprocess/core.py` (new)
 - `src/next_qa4raster/preprocess/cdf_match.py` (new)
 - `src/next_qa4raster/preprocess/anomaly.py` (stub for now)
 - `src/next_qa4raster/preprocess/writer.py` (new)
 - `src/next_qa4raster/preprocess/sidecar.py` (new)
 - `tests/preprocess/` (new directory with test files)
-- `pyproject.toml` (add `scipy` if using `scipy.stats.rankdata`)
+- `pyproject.toml` (add `scipy` if using `scipy.stats.rankdata` —
+  **not needed**: the searchsorted midrank stays inside the
+  approved stack)
 
 **Estimated scope:** L
 
@@ -2396,7 +2427,7 @@ implementation tasks complete).
 - [ ] Task 38: convert NSMC bilinear + FY-3 compositing.
 - [x] Task 39: convert ISMN point-to-grid + ismn_stations.json.
 - [ ] Task 40: align grid-equality regression test passes.
-- [ ] Task 41: preprocess CDF matching.
+- [x] Task 41: preprocess CDF matching.
 - [ ] Task 42: preprocess sliding-window anomaly.
 - [ ] Task 43: rust-core land_pixel_id + land_mask.json reader.
 - [ ] Task 44: analysis-reader ISMN aggregate_by_* + config field.
