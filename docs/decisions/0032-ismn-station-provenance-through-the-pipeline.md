@@ -1,5 +1,5 @@
 ---
-status: PROPOSED
+status: ACCEPTED
 date: 2026-09-23
 source-of-truth: specs/SPEC-analysis-reader.md § Public Python Surface (`aggregate_by_*`) and § ISMN re-bucketing config; specs/SPEC-align.md § Aligned Zarr Shape; specs/SPEC-preprocess.md § Aligned Zarr Shape (after preprocess)
 ---
