@@ -28,6 +28,14 @@ const ABS_TOL: f64 = 1.0e-6;
 /// expected and actual are non-tiny.
 const REL_TOL: f64 = 1.0e-9;
 
+/// Index of the dataset the committed tcol golden JSON encodes. The
+/// per-metric ref emits the triple for the reference series, which is
+/// dataset 0 of `tcol(reference, cmp1, cmp2, ref_ind)`; the golden
+/// therefore covers only dataset slot `TCOL_REF_IND` of each pixel's
+/// `(N, 3)` triple. See the `TODO(regen-output-shape)` note in
+/// `generate_expected.py`.
+const TCOL_REF_IND: usize = 0;
+
 fn fixture(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -278,105 +286,33 @@ fn tcol_matches_neo_qa4raster_on_standard_fixture() {
         .expect("expected json");
     assert_eq!(out.summary.n_pixels, parse_n_pixels(&src));
     let pairs_block = src.find("\"pairs\": [").expect("pairs") + "\"pairs\": [".len();
-    // TcolMetric::all() → [Snr, ErrStd, Beta]. Each pair has three
-    // sub-arrays `snr`, `err_std`, `beta`, each of length 3 (datasets)
-    // × n_pixels.
+    // TcolMetric::all() → [Snr, ErrStd, Beta]. The committed JSON stores
+    // one value per pixel per key: the per-metric ref emits the
+    // `ref_ind = 0` projection of the `(N, 3)` triple (ADR-0030), so the
+    // golden covers only dataset slot `TCOL_REF_IND`.
     let metric_keys = ["snr", "err_std", "beta"];
     let out_buffers = [&out.tcol_snr, &out.tcol_err, &out.tcol_beta];
     for (k_idx, key) in metric_keys.iter().enumerate() {
-        let needle = format!("\"{key}\":");
-        let start = pairs_block + src[pairs_block..].find(&needle).expect(key);
-        // Format: `"snr": [ [<floats>], [<floats>], [<floats>], ... ]`
-        // Find the outer `[` and matching `]`, then split the body
-        // at top-level commas (commas at depth 1).
-        let arr_open = src[start..].find('[').map(|i| start + i).expect("open");
-        let arr_close = find_matching_bracket_from(&src[arr_open..]).unwrap() + arr_open;
-        let body = &src[arr_open + 1..arr_close];
-        let mut dataset_arrays: Vec<Vec<f64>> = Vec::new();
-        for sub in split_top_level(body, ',') {
-            let sub = sub.trim();
-            if sub.is_empty() {
-                continue;
-            }
-            let vals: Vec<f64> = sub
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .split(',')
-                .filter_map(|s| {
-                    let t = s.trim();
-                    if t.is_empty() {
-                        None
-                    } else {
-                        t.parse().ok()
-                    }
-                })
-                .collect();
-            dataset_arrays.push(vals);
-        }
+        let expected_vals = parse_flat_f64_array(&src[pairs_block..], key)
+            .unwrap_or_else(|_| panic!("parse {key}"));
         assert_eq!(
-            dataset_arrays.len(),
-            3,
-            "expected 3 dataset arrays for {key}"
+            expected_vals.len(),
+            out.summary.n_pixels,
+            "expected one golden value per pixel for {key}",
         );
         let out_buf = out_buffers[k_idx];
-        for (d, ds_arr) in dataset_arrays.iter().enumerate() {
-            for (p, &exp) in ds_arr.iter().enumerate() {
-                let slot = p * out.n_tcol_per_pixel + d;
-                let got = out_buf[slot];
-                if !exp.is_finite() && !got.is_finite() {
-                    continue;
-                }
-                assert!(
-                    close_enough(got, exp),
-                    "tcol {key} dataset {d} pixel {p}: rust={got} expected={exp}"
-                );
+        for (p, &exp) in expected_vals.iter().enumerate() {
+            let slot = p * out.n_tcol_per_pixel + TCOL_REF_IND;
+            let got = out_buf[slot];
+            if !exp.is_finite() && !got.is_finite() {
+                continue;
             }
+            assert!(
+                close_enough(got, exp),
+                "tcol {key} dataset {TCOL_REF_IND} pixel {p}: rust={got} expected={exp}"
+            );
         }
     }
-}
-
-/// Find the matching `]` for the `[` at position 0 of `src`. Returns
-/// the offset (relative to 0) of the matching close bracket.
-fn find_matching_bracket_from(src: &str) -> Option<usize> {
-    let bytes = src.as_bytes();
-    let mut depth = 0_usize;
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'[' => depth += 1,
-            b']' => {
-                if depth == 0 {
-                    return None;
-                }
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Split `s` at top-level (depth-0) instances of the separator char.
-fn split_top_level(s: &str, sep: char) -> Vec<String> {
-    let bytes = s.as_bytes();
-    let mut depth = 0_i32;
-    let mut start = 0_usize;
-    let mut out = Vec::new();
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'[' | b'{' => depth += 1,
-            b']' | b'}' => depth -= 1,
-            _ => {}
-        }
-        if b as char == sep && depth == 0 {
-            out.push(s[start..i].to_string());
-            start = i + 1;
-        }
-    }
-    out.push(s[start..].to_string());
-    out
 }
 
 // ---------------------------------------------------------------------------

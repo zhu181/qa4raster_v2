@@ -418,7 +418,7 @@ fn index_of_agreement_matches_neo_qa4raster() {
 }
 
 // ---------------------------------------------------------------------------
-// TCOL_METRICS — 3 tests, one per schema entry. Reference shape (N, 3).
+// TCOL_METRICS — 3 tests, one per schema entry. Reference shape (N,).
 // ---------------------------------------------------------------------------
 //
 // The committed fixture has only one comparison column; the
@@ -428,49 +428,53 @@ fn index_of_agreement_matches_neo_qa4raster() {
 // kernel has three series to consume. The reference values
 // in `fixtures/expected/tcol_*.npy` were computed against the
 // same synthetic triple (see scripts/build_references.py).
+//
+// The committed `.npy` files are 1-D `(N,)`: the per-metric ref
+// `tcol_compute` returns the `ref_ind = 0` projection (ADR-0030), so
+// each pixel's golden value corresponds to dataset slot
+// `TCOL_REF_IND` of the kernel's `(N, 3)` triple. The other two slots
+// are not covered by the committed reference — see the
+// `TODO(regen-output-shape)` notes in `scripts/build_references.py`
+// and `crates/rust-core/tests/generate_expected.py`.
+
+/// Index of the dataset the committed tcol goldens encode. The
+/// per-metric ref computes the triple for the reference series, which
+/// is dataset 0 of `tcol(reference, cmp1, cmp2, ref_ind)`.
+const TCOL_REF_IND: usize = 0;
 
 #[test]
 fn tcol_snr_matches_neo_qa4raster() {
     let fx = fixture();
-    let n = fx.n_pixels();
-    let reference = read_npy_2d(&expected_path("tcol_snr"), n, 3);
+    let reference = load_expected_1d("tcol_snr");
     for (p, (ref_col, cmp_col)) in fx.reference.iter().zip(fx.comparison.iter()).enumerate() {
         let mut cmp_b = cmp_col.clone();
         cmp_b.rotate_right(1);
-        let ours = tcol_kernels::tcol(ref_col, cmp_col, &cmp_b, 0).snr;
-        for k in 0..3 {
-            assert_close_or_both_nan("snr", ours[k], reference[p][k]);
-        }
+        let ours = tcol_kernels::tcol(ref_col, cmp_col, &cmp_b, TCOL_REF_IND).snr;
+        assert_close_or_both_nan("snr", ours[TCOL_REF_IND], reference[p]);
     }
 }
 
 #[test]
 fn tcol_err_std_matches_neo_qa4raster() {
     let fx = fixture();
-    let n = fx.n_pixels();
-    let reference = read_npy_2d(&expected_path("tcol_err_std"), n, 3);
+    let reference = load_expected_1d("tcol_err_std");
     for (p, (ref_col, cmp_col)) in fx.reference.iter().zip(fx.comparison.iter()).enumerate() {
         let mut cmp_b = cmp_col.clone();
         cmp_b.rotate_right(1);
-        let ours = tcol_kernels::tcol(ref_col, cmp_col, &cmp_b, 0).err_std_scaled;
-        for k in 0..3 {
-            assert_close_or_both_nan("err_std", ours[k], reference[p][k]);
-        }
+        let ours = tcol_kernels::tcol(ref_col, cmp_col, &cmp_b, TCOL_REF_IND).err_std_scaled;
+        assert_close_or_both_nan("err_std", ours[TCOL_REF_IND], reference[p]);
     }
 }
 
 #[test]
 fn tcol_beta_matches_neo_qa4raster() {
     let fx = fixture();
-    let n = fx.n_pixels();
-    let reference = read_npy_2d(&expected_path("tcol_beta"), n, 3);
+    let reference = load_expected_1d("tcol_beta");
     for (p, (ref_col, cmp_col)) in fx.reference.iter().zip(fx.comparison.iter()).enumerate() {
         let mut cmp_b = cmp_col.clone();
         cmp_b.rotate_right(1);
-        let ours = tcol_kernels::tcol(ref_col, cmp_col, &cmp_b, 0).beta;
-        for k in 0..3 {
-            assert_close_or_both_nan("beta", ours[k], reference[p][k]);
-        }
+        let ours = tcol_kernels::tcol(ref_col, cmp_col, &cmp_b, TCOL_REF_IND).beta;
+        assert_close_or_both_nan("beta", ours[TCOL_REF_IND], reference[p]);
     }
 }
 

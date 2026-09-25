@@ -82,18 +82,35 @@ from next_qa4raster.align import AlignedPair, reference_driven
 # 13 pairwise metrics in the documented schema order. Each
 # maps to a ``fixtures/expected/<name>.npy`` reference file
 # (1-D, shape ``(n_pixels,)``), except ``mse_decomposition``
-# whose reference is the 4-tuple (mse, bias, var, corr) and
-# whose result-zarr scalar stores only the MSE component
-# (SPEC-analysis-reader simplified v1).
+# whose reference is the 4-tuple (mse, mse_corr, mse_bias, mse_var)
+# per ADR-0033 and whose result-zarr scalar stores only the MSE
+# component (SPEC-analysis-reader simplified v1).
 _PAIRWISE_METRICS = (
-    "pearson_r", "spearman_r", "kendall_tau", "bias", "rmsd", "ubrmsd",
-    "mse_decomposition", "nrmsd", "aad", "mad", "msd",
-    "nash_sutcliffe", "index_of_agreement",
+    "pearson_r",
+    "spearman_r",
+    "kendall_tau",
+    "bias",
+    "rmsd",
+    "ubrmsd",
+    "mse_decomposition",
+    "nrmsd",
+    "aad",
+    "mad",
+    "msd",
+    "nash_sutcliffe",
+    "index_of_agreement",
 )
 
-# 3 tcol metrics; result arrays are shape (n_pixels, 3) and
-# match the committed (N, 3) reference files directly.
+# 3 tcol metrics; result arrays are shape (n_pixels, 3). The
+# committed reference files are 1-D ``(n_pixels,)``: the per-metric
+# ref emits the ``ref_ind = 0`` projection, so only the reference
+# dataset's column is pinned (ADR-0030).
 _TCOL_METRICS = ("tcol_snr", "tcol_err_std", "tcol_beta")
+
+# Dataset slot the committed tcol references encode. The per-metric
+# ref computes the triple for the reference series, which is dataset
+# 0 of ``tcol(reference, cmp1, cmp2, ref_ind)``.
+_TCOL_REF_IND = 0
 
 # 3 stability metrics; result arrays are shape (n_pixels,)
 # and match the committed 1-D reference files directly.
@@ -116,9 +133,7 @@ def test_full_pipeline_on_committed_fixture(tmp_path):
     t_start = time.monotonic()
 
     # 1. Read the committed pair-aligned fixture as ground truth.
-    fixture_g = zarr.open_group(
-        str(FIXTURES / "tiny_synthetic.zarr"), mode="r"
-    )
+    fixture_g = zarr.open_group(str(FIXTURES / "tiny_synthetic.zarr"), mode="r")
     ref_arr = np.asarray(fixture_g["reference"][:], dtype=np.float64)
     cmp_arr = np.asarray(fixture_g["comparison"][:], dtype=np.float64)
     time_ns = np.asarray(fixture_g["time"][:], dtype=np.int64)
@@ -133,23 +148,41 @@ def test_full_pipeline_on_committed_fixture(tmp_path):
     cmp_b = np.roll(cmp_arr, 1, axis=0)
     ref_path = write_zarr(
         tmp_path / "ref.zarr",
-        time_ns=time_ns, lat=lat, lon=lon, gpi=gpi, values=ref_arr,
+        time_ns=time_ns,
+        lat=lat,
+        lon=lon,
+        gpi=gpi,
+        values=ref_arr,
     )
     cmp_path = write_zarr(
         tmp_path / "cmp.zarr",
-        time_ns=time_ns, lat=lat, lon=lon, gpi=gpi, values=cmp_arr,
+        time_ns=time_ns,
+        lat=lat,
+        lon=lon,
+        gpi=gpi,
+        values=cmp_arr,
     )
     cmp_b_path = write_zarr(
         tmp_path / "cmp_b.zarr",
-        time_ns=time_ns, lat=lat, lon=lon, gpi=gpi, values=cmp_b,
+        time_ns=time_ns,
+        lat=lat,
+        lon=lon,
+        gpi=gpi,
+        values=cmp_b,
     )
 
     # 3. Re-align the two pairs. With identical time axes and
     # a 12-hour window, every ref row matches exactly.
-    aligned = reference_driven([
-        AlignedPair(reference=ref_path, comparison=cmp_path, output=tmp_path / "aligned_0.zarr"),
-        AlignedPair(reference=ref_path, comparison=cmp_b_path, output=tmp_path / "aligned_1.zarr"),
-    ])
+    aligned = reference_driven(
+        [
+            AlignedPair(
+                reference=ref_path, comparison=cmp_path, output=tmp_path / "aligned_0.zarr"
+            ),
+            AlignedPair(
+                reference=ref_path, comparison=cmp_b_path, output=tmp_path / "aligned_1.zarr"
+            ),
+        ]
+    )
     assert len(aligned) == 2
     for p in aligned:
         sidecar = json.loads((Path(p) / ".q4r" / "alignment.json").read_text(encoding="utf-8"))
@@ -188,8 +221,10 @@ def test_full_pipeline_on_committed_fixture(tmp_path):
         ours = np.asarray(result_g[result_name][:], dtype=np.float64)
         expected = _load_npy(name)
         # mse_decomposition's committed reference is the 4-tuple
-        # (mse, bias, var, corr); the result zarr stores only the
-        # mse scalar (SPEC-analysis-reader simplified v1 kernel).
+        # (mse, mse_corr, mse_bias, mse_var) — pytesmo's order, per
+        # ADR-0033; the result zarr stores only the mse scalar
+        # (SPEC-analysis-reader simplified v1 kernel), which is slot 0
+        # under either convention.
         if name == "mse_decomposition":
             assert expected.ndim == 2 and expected.shape == (4, 4), expected.shape
             expected = expected[:, 0]  # the mse column
@@ -205,15 +240,22 @@ def test_full_pipeline_on_committed_fixture(tmp_path):
     # --- tcol metrics ---
     for name in _TCOL_METRICS:
         # tcol result arrays are stored at the top level (per
-        # SPEC-rust-core.md § Output Store), named "tcol_<metric>".
+        # SPEC-rust-core.md § Output Store), named "tcol_<metric>",
+        # shape (N, 3) — one row per pixel, one column per dataset of
+        # the triple.
         metric_key = name.removeprefix("tcol_")
         ours = np.asarray(result_g[name][:], dtype=np.float64)
         expected = _load_npy(name)
-        assert ours.shape == expected.shape == (4, 3), (name, ours.shape, expected.shape)
+        # The committed reference is 1-D (N,): the per-metric ref
+        # `tcol_compute` returns the `ref_ind = 0` projection, so the
+        # golden covers only dataset slot `_TCOL_REF_IND`. See the
+        # `TODO(regen-output-shape)` notes in scripts/build_references.py
+        # and crates/rust-core/tests/generate_expected.py.
+        assert expected.shape == (4,), (name, expected.shape)
+        assert ours.shape == (4, 3), (name, ours.shape)
         abs_tol, rel_tol = tolerance_for(metric_key)
         for i in range(4):
-            for k in range(3):
-                assert_close_or_both_nan(metric_key, ours[i, k], expected[i, k])
+            assert_close_or_both_nan(metric_key, ours[i, _TCOL_REF_IND], expected[i])
 
     # --- stability metrics ---
     for name in _STABILITY_METRICS:
