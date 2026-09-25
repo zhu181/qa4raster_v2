@@ -154,8 +154,10 @@ def _per_pixel_tuple4(metric_fn, ref: np.ndarray, cmp_: np.ndarray) -> np.ndarra
     pixel. Returns shape ``(N, 4)``.
 
     Pytesmo's ``mse_decomposition(x, y)`` returns the
-    ``(mse, mse_bias, mse_var, mse_corr)`` 4-tuple directly (no
-    tensor adapter needed).
+    ``(mse, mse_corr, mse_bias, mse_var)`` 4-tuple directly (no
+    tensor adapter needed). The slots are written through verbatim, so
+    the committed ``.npy`` carries pytesmo's component order — the same
+    order the Rust kernel emits (ADR-0033).
     """
     n = ref.shape[1]
     out = np.empty((n, 4), dtype=np.float64)

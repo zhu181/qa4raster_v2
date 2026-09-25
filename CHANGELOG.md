@@ -81,11 +81,26 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- (none — first release)
+- **`mse_decomposition` component order now matches pytesmo.** The
+  Rust kernel previously returned `(mse, mse_bias, mse_var, mse_corr)`
+  (the historical `neo_qa4raster` order); it now returns pytesmo's
+  documented order, `(mse, mse_corr, mse_bias, mse_var)`, per
+  [ADR-0033](docs/decisions/0033-mse-decomposition-component-order.md).
+  **Breaking for direct callers of the Rust kernel** that index slots
+  1–3: slot 1 is now `mse_corr` rather than `mse_bias`. There is no
+  effect on the result zarr — the streaming runner reads slot 0 (the
+  MSE), which is unchanged, and the `(N, 4)` shape is unchanged.
 
 ### Fixed
 
-- (none — first release)
+- `crates/rust-core/tests/schema_smoke.rs` did not compile, which
+  blocked `cargo test -p rust-core` in its entirety (Task 35). The
+  spec/Rust inventory cross-check now runs: 14 tests pass.
+- The tcol golden *consumers* now read the post-Task-27 `(N,)` golden
+  shape instead of the old `(N, 3)` one, so
+  `cargo test -p ref-tests` and `cargo test -p rust-core --test
+  ref_smoke` compare the right values instead of panicking on shape
+  (Task 46).
 
 ### Removed
 

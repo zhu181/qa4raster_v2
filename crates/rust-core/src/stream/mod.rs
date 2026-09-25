@@ -583,7 +583,9 @@ fn metric_fn_for(m: PairwiseMetric) -> fn(&[f64], &[f64]) -> f64 {
         PairwiseMetric::UBRMSD => pairwise_kernels::ubrmsd,
         PairwiseMetric::MseDecomposition => {
             fn mse_only(x: &[f64], y: &[f64]) -> f64 {
-                let [mse, _bias, _var, _corr] = pairwise_kernels::mse_decomposition(x, y);
+                // Slot 0 of `(mse, mse_corr, mse_bias, mse_var)` — the
+                // result zarr stores only the MSE (ADR-0033).
+                let [mse, _corr, _bias, _var] = pairwise_kernels::mse_decomposition(x, y);
                 mse
             }
             mse_only

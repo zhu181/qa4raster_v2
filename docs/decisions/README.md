@@ -97,8 +97,21 @@ references and supersedes the old one (use the `Supersedes` /
 | 0028 | [`netCDF4` is an unconditional runtime dependency](0028-netcdf-as-unconditional-runtime-dep.md) | `specs/SPEC-analysis-reader.md` § Tech Stack; Task 17 Implementation Notes |
 | 0029 | [Pytesmo-pinned, with per-metric simpler-Python references for documented divergences](0029-pytesmo-pinned-with-per-metric-references.md) | `docs/intent/deprecate-neo_qa4raster.md`; `specs/SCHEMA.md` |
 | 0030 | [Vendoring `geo_raster_file` and adding an ISMN STM-direct reader close the SMAP / FY-3 / NSMC / ISMN gaps in `convert` v1](0030-vendoring-geo-raster-and-ismn-readers.md) | `docs/intent/deprecate-neo_qa4raster.md`; `specs/SPEC-convert.md` Resolved Decisions #5 |
+| 0030 | [Tcol `err_std` column carries the scaled value (`err_std * beta`)](0030-tcol-err-std-beta-scaling.md) | `docs/audits/per-metric-classification.md`; `specs/SCHEMA.md` § Tcol metrics — **number collision, see note below** |
 | 0031 | [Regrid lives in `convert`; sparse land-pixel default; new `preprocess` module for run-time CDF / anomaly; ISMN stays flat 2-D](0031-regrid-in-convert-sparse-default-and-preprocess-module.md) | `specs/SPEC-convert.md` Resolved Decisions (rev D) #6-#8; `specs/SPEC-preprocess.md` (new); `specs/SPEC-align.md` / `SPEC-rust-core.md` / `SPEC-analysis-reader.md` revisions |
 | 0032 | [The result zarr carries `inherits-from` pointers so the ISMN station table stays reachable for re-bucketing](0032-ismn-station-provenance-through-the-pipeline.md) | `specs/SPEC-analysis-reader.md` § Public Python Surface (`aggregate_by_*`) and § ISMN re-bucketing config; `specs/SPEC-align.md` § Aligned Zarr Shape |
+| 0033 | [`mse_decomposition` emits pytesmo's component order](0033-mse-decomposition-component-order.md) | `specs/SCHEMA.md` § Pairwise metrics; `docs/audits/per-metric-classification.md` § `mse_decomposition` |
+
+> **Note — duplicate ADR number 0030.** `0030-tcol-err-std-beta-scaling.md`
+> and `0030-vendoring-geo-raster-and-ismn-readers.md` were written by
+> different workstreams and both claimed number 0030. Only the second
+> was listed in this index, so the tcol ADR was effectively invisible
+> to anyone browsing the index even though two specs cite "ADR-0030
+> (proposed)". The tcol ADR is now listed above for discoverability;
+> the number is **not** renumbered because `specs/SCHEMA.md`,
+> `docs/audits/per-metric-classification.md`, and the tcol per-metric
+> reference all cite `ADR-0030` in prose. Renumbering one of the two is
+> outstanding work — see `tasks/todo.md` Task 48.
 
 > Numbering notes:
 >

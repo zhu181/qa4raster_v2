@@ -9,19 +9,26 @@
 > Per-metric correctness stance: see
 > [`docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md`](../docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md).
 > This spec records each metric's *reference target* (pytesmo default,
-> or per-metric simpler-Python ref for documented divergences) but the
-> full per-metric classification audit is a Layer-1 prerequisite
-> (TBD markers below where the audit hasn't landed).
+> or per-metric simpler-Python ref for documented divergences). The
+> per-metric classification audit has landed — see
+> [`docs/audits/per-metric-classification.md`](../docs/audits/per-metric-classification.md)
+> — so every Reference cell below is concrete and no `TBD` markers
+> remain.
 
 ## Status
 
 **APPROVED.** Source of truth for the metric inventory. Per-metric
-classification (which metrics need per-metric simpler-Python refs) is
-TBD pending the Layer-1 audit. The inventory itself (names + shapes)
-mirrors `crates/rust-core/src/dataset/schema.rs` and was transcribed
-from the deprecated sibling's
+classification (which metrics need per-metric simpler-Python refs)
+is complete; the audit is
+[`docs/audits/per-metric-classification.md`](../docs/audits/per-metric-classification.md).
+The inventory itself (names + shapes) mirrors
+`crates/rust-core/src/dataset/schema.rs` and was originally
+transcribed from the deprecated sibling's
 `D:/1_Sources/neo_qa4raster/src/neo_qa4raster/io/schema.py`
 (`PAIRWISE_METRICS`, `TCOL_METRICS`, `STABILITY_METRICS`).
+
+Consumers must not treat the sibling's schema file as a contract:
+where this spec and the sibling disagree, this spec wins.
 
 ## Overview
 
@@ -72,23 +79,25 @@ at one of:
   reference target. Default per ADR-0029.
 - **per-metric simpler-Python ref + ADR-NNNN** — when the metric has
   a documented divergence from pytesmo. The per-metric reference
-  implementation in `crates/ref-tests/references/` (TBD pending
-  Layer-1) is the target. The relevant ADR explains the divergence.
-- **TBD** — when the per-metric classification audit hasn't landed
-  yet; this is a Layer-1 prerequisite per
-  [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md)
-  § "Sequencing note."
+  implementation in `crates/ref-tests/references/` is the target. The
+  relevant ADR explains the divergence.
 
-The known divergence ADRs at the time this spec was written:
+There is no longer a `TBD` state: the Layer-1 classification audit
+has landed and every cell is filled in.
+
+The divergence ADRs at the time of writing:
 
 - ADR-0012 (hand-rolled Theil-Sen year axis; no `chrono` / `time`
   dep).
 - ADR-0013 (bootstrap CI tuple shape `(lower, upper)`).
 - ADR-0014 (tie-handling: Rust averages ranks; `neo_qa4raster` does
   not — affects Spearman, Kendall, MAD).
+- ADR-0030 (`err_std` column carries the *scaled*
+  `err_std * beta` value for tcol).
+- ADR-0033 (`mse_decomposition` emits pytesmo's component order).
 
-These three are reflected in the tables below. Every other metric's
-**Reference** is `TBD` pending the Layer-1 audit.
+These are reflected in the tables below. Every other metric's
+**Reference** is `pytesmo`.
 
 ## Pairwise metrics
 
@@ -108,7 +117,7 @@ value column byte-for-byte.
 | `bias`               | `scalar`  | `(N,)`            | pytesmo                                         | Mean error (comparison − reference). |
 | `rmsd`               | `scalar`  | `(N,)`            | pytesmo                                         | Root-mean-square deviation. |
 | `ubrmsd`             | `scalar`  | `(N,)`            | pytesmo                                         | Unbiased RMSD (after bias removal). |
-| `mse_decomposition`  | `tuple4`  | `(N, 4)`          | pytesmo                                         | The 4-tuple is `(mse, bias², variance, correlation²)`. The only pairwise metric that is not a scalar. |
+| `mse_decomposition`  | `tuple4`  | `(N, 4)`          | pytesmo                                         | The 4-tuple is `(mse, mse_corr, mse_bias, mse_var)` — pytesmo's **documented return order** (ADR-0033). The only pairwise metric that is not a scalar. Index 0 is the MSE itself; index 0 is also the only component the result zarr stores (the streaming runner reads slot 0 only). |
 | `nrmsd`              | `scalar`  | `(N,)`            | pytesmo                                         | Normalised RMSD (RMSD / range of reference). |
 | `aad`                | `scalar`  | `(N,)`            | pytesmo                                         | Average absolute deviation. |
 | `mad`                | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: R-type-7 quantile (interpolates between the two middle values for even-sized inputs); `neo_qa4raster`'s `tensor.median()` returns the lower middle value. |
@@ -199,8 +208,7 @@ spec is the source of truth.
 ## Inventory shape summary
 
 For convenience, the full inventory in `(family, name, shape_tag)`
-form (16 metrics total: 13 pairwise + 3 tcol; stability rows are
-in the stability table above):
+form (19 metrics total: 13 pairwise + 3 tcol + 3 stability):
 
 | Name                | Family    | Shape tag |
 |---------------------|-----------|-----------|
@@ -226,23 +234,38 @@ in the stability table above):
 
 Counts: 13 pairwise / 3 tcol / 3 stability / 19 total.
 
-## TBD markers
+## Classification provenance
 
-The per-metric classification (pytesmo vs. per-metric ref) is TBD
-pending the Layer-1 audit. Each TBD marker in the tables above
-should be replaced with one of:
+Every `Reference` cell above resolves to one of:
 
-- `pytesmo` — once the audit confirms pytesmo's output is the
-  reference target.
-- `per-metric simpler-Python ref` + ADR-NNNN — once the audit
-  identifies a divergence from pytesmo for that metric, with the
-  ADR that documents the divergence.
+- `pytesmo` — the audit confirmed pytesmo's output is the reference
+  target.
+- `per-metric simpler-Python ref` + ADR-NNNN — the audit identified a
+  divergence from pytesmo for that metric, with the ADR that documents
+  the divergence.
 
-The audit is a Layer-1 prerequisite per
-[`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md)
-§ "Sequencing note." The per-metric simpler-Python references live in
-`crates/ref-tests/references/` (location TBD pending Layer-1
-implementation, per ADR-0029 § "Consequences").
+The audit is
+[`docs/audits/per-metric-classification.md`](../docs/audits/per-metric-classification.md).
+The per-metric simpler-Python references live in
+`crates/ref-tests/references/`.
+
+## Changelog
+
+- **2026-09-23 — `mse_decomposition` component order pinned to
+  pytesmo's.** The Reference cell already said `pytesmo`; the *order*
+  of the 4-tuple was wrong (the spec and the kernel emitted
+  `(mse, bias², variance, correlation²)`, pytesmo returns
+  `(mse, mse_corr, mse_bias, mse_var)`). Corrected per ADR-0033, which
+  also reorders `rust-core`'s kernel to match. No shape change:
+  `(N, 4)` either way, and index 0 is the MSE in both orders.
+- **2026-09-23 — stale classification prose removed.** The Status
+  block, § Reference stance, and the former § TBD markers all claimed
+  the per-metric classification was still pending the Layer-1 audit,
+  contradicting the tables — every cell had been filled in by Task 20.
+  Replaced with § Classification provenance. The § Inventory shape
+  summary blurb also claimed "16 metrics total … stability rows are in
+  the stability table above" while the very table below it listed all
+  19; corrected to 19.
 
 ## Cross-references
 

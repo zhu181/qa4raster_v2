@@ -122,7 +122,9 @@ def ubrmsd(x: np.ndarray, y: np.ndarray) -> float:
 
 
 def mse_decomposition(x: np.ndarray, y: np.ndarray) -> float:
-    mse, _bias, _var, _corr = _pt_pairwise.mse_decomposition(x, y)
+    # Only the MSE is pinned here; the result zarr stores slot 0 of
+    # pytesmo's `(mse, mse_corr, mse_bias, mse_var)` tuple (ADR-0033).
+    mse, _corr, _bias, _var = _pt_pairwise.mse_decomposition(x, y)
     return float(mse)
 
 

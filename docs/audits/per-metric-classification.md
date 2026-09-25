@@ -39,7 +39,7 @@
 | `bias`                  | pairwise  | `pytesmo`                                | `mean(x - y)`; pytesmo's `bias` matches.                |
 | `rmsd`                  | pairwise  | `pytesmo`                                | Standard RMSD; matches pytesmo's `rmsd`.                |
 | `ubrmsd`                | pairwise  | `pytesmo`                                | Unbiased RMSD; matches pytesmo's `ubrmsd`.             |
-| `mse_decomposition`     | pairwise  | `pytesmo`                                | The 4-tuple `(mse, bias², variance, corr²)` matches pytesmo's `mse_decomposition`; doc comment in `pairwise.rs` traces the formula to `pytesmo.metrics.pairwise.mse_decomposition`. |
+| `mse_decomposition`     | pairwise  | `pytesmo`                                | Reference target is pytesmo. Component **order** was wrong in the first pass of this audit and is corrected by ADR-0033: the tuple is `(mse, mse_corr, mse_bias, mse_var)`, pytesmo's documented order — not the historical `(mse, bias, var, corr)`. See § `mse_decomposition` below. |
 | `nrmsd`                 | pairwise  | `pytesmo`                                | Normalised RMSD; matches pytesmo's `nrmsd`.             |
 | `aad`                   | pairwise  | `pytesmo`                                | Average absolute deviation; matches pytesmo.           |
 | `mad`                   | pairwise  | `per-metric simpler-Python ref`          | ADR-0014 (R-type-7 median, not lower-middle)            |
@@ -152,14 +152,36 @@ stability rows because they share one kernel.
 
 ### `mse_decomposition`
 
-**Reference:** `pytesmo` (with a clarifying note)
-**Rationale:** The Rust kernel's docstring on `pairwise.rs::mse_decomposition`
-says: "MSE decomposition `(mse, mse_bias, mse_var, mse_corr)` following
-`pytesmo.metrics.pairwise.mse_decomposition` (as called by
-`neo_qa4raster.indicators.pairwise.mse_decomposition`)." The formula
-is a textbook identity: `mse == mse_bias + mse_var + mse_corr`. The unit
-test `mse_decomposition_invariant` confirms this. No divergence from
-pytesmo; no ADR needed.
+**Reference:** `pytesmo`
+**Rationale:** The formula is a textbook identity —
+`mse == mse_corr + mse_bias + mse_var` — and the unit test
+`mse_decomposition_invariant` confirms it. The **component order**,
+however, is part of the contract, and the first pass of this audit
+verified only the identity: it concluded "matches pytesmo's
+`mse_decomposition`; no divergence from pytesmo; no ADR needed"
+without comparing component positions.
+
+That conclusion was wrong. pytesmo 0.18.1's
+`pytesmo.metrics.pairwise.mse_decomposition` documents and returns
+`(mse, mse_corr, mse_bias, mse_var)`. The kernel emitted
+`(mse, mse_bias, mse_var, mse_corr)`, inherited from the historical
+`neo_qa4raster` schema. The values agree to ~1e-15; only their
+positions differed, and index 0 (the MSE) is identical in both
+orders — which is why the pipeline, which reads slot 0 only, never
+noticed.
+
+Resolved by **ADR-0033**: the kernel now emits pytesmo's order. No
+per-metric simpler-Python reference is needed for this metric. The
+regression is pinned by
+`mse_decomposition_component_order_matches_pytesmo` in
+`crates/rust-core/src/metrics/pairwise.rs` and by the slot-by-slot
+comparison against `fixtures/expected/mse_decomposition.npy` in
+`crates/ref-tests/tests/metric_equivalence.rs`.
+
+**Lesson recorded for future audits:** verifying a decomposition's
+algebraic identity says nothing about the order of its tuple. Compare
+the *shape and position* of each returned element against the
+reference, not just the arithmetic relationship between them.
 
 ## Flagged for new ADR
 

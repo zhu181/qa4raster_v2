@@ -92,10 +92,16 @@ pub fn ubrmsd(x: &[f64], y: &[f64]) -> f64 {
     (sum / n as f64).sqrt()
 }
 
-/// MSE decomposition `(mse, mse_bias, mse_var, mse_corr)` following
-/// `pytesmo.metrics.pairwise.mse_decomposition` (as called by
-/// `neo_qa4raster.indicators.pairwise.mse_decomposition`).
+/// MSE decomposition `(mse, mse_corr, mse_bias, mse_var)`.
 ///
+/// The component order is **pytesmo's** documented return order for
+/// `pytesmo.metrics.pairwise.mse_decomposition` — see ADR-0033. It is
+/// not the historical `neo_qa4raster` order (`mse, bias, var, corr`);
+/// index 0 is the MSE under either convention, which is why the
+/// divergence was invisible until the 4-tuple was compared slot by
+/// slot.
+///
+/// The components satisfy `mse == mse_corr + mse_bias + mse_var`.
 /// Returns all-NaN for empty input.
 #[must_use]
 pub fn mse_decomposition(x: &[f64], y: &[f64]) -> [f64; 4] {
@@ -131,7 +137,7 @@ pub fn mse_decomposition(x: &[f64], y: &[f64]) -> [f64; 4] {
         let r = cov / denom;
         2.0 * (sx2 * sy2).sqrt() * (1.0 - r)
     };
-    [mse, mse_bias, mse_var, mse_corr]
+    [mse, mse_corr, mse_bias, mse_var]
 }
 
 /// Normalised RMSD: `rmsd(x, y) / (max([x, y]) - min([x, y]))`.
@@ -369,10 +375,40 @@ mod tests {
         // The components should sum (up to rounding) back to mse.
         let x = [1.0, 2.0, 4.0, 7.0, 11.0];
         let y = [2.0, 3.0, 5.0, 8.0, 12.0];
-        let [mse, mb, mv, mc] = mse_decomposition(&x, &y);
-        let sum = mb + mv + mc;
+        let [mse, mc, mb, mv] = mse_decomposition(&x, &y);
+        let sum = mc + mb + mv;
         assert!((mse - sum).abs() < 1.0e-9, "mse={mse}, sum={sum}");
         assert!(mse > 0.0);
+    }
+
+    #[test]
+    fn mse_decomposition_component_order_matches_pytesmo() {
+        // Order-pinning test for ADR-0033. The tuple is
+        // `(mse, mse_corr, mse_bias, mse_var)`, not the historical
+        // `(mse, mse_bias, mse_var, mse_corr)`.
+        //
+        // For this input x and y have identical deviations from their
+        // own means (both mean-centred series are [-4, -3, -1, 2, 6]),
+        // so:
+        //   mse  = mean((x - y)^2) = 1
+        //   bias = (mean x - mean y)^2 = (5 - 6)^2 = 1     -> index 2
+        //   var  = (sd_x - sd_y)^2 = 0                     -> index 3
+        //   corr = 2*sd_x*sd_y*(1 - r) = 0 (r == 1)        -> index 1
+        //
+        // Indices 1 and 2 therefore hold different values (0 and 1),
+        // which is what makes this input able to detect a reorder.
+        let x = [1.0, 2.0, 4.0, 7.0, 11.0];
+        let y = [2.0, 3.0, 5.0, 8.0, 12.0];
+        let [mse, mc, mb, mv] = mse_decomposition(&x, &y);
+        assert!((mse - 1.0).abs() < 1.0e-12, "mse={mse}");
+        // `r` is cov/sqrt(var_x*var_y); rounding may leave it a hair
+        // short of exactly 1, so the corr component is only ~0.
+        assert!(mc.abs() < 1.0e-12, "mse_corr={mc} (expected ~0 at index 1)");
+        assert!(
+            (mb - 1.0).abs() < 1.0e-12,
+            "mse_bias={mb} (expected 1 at index 2)"
+        );
+        assert!(mv.abs() < 1.0e-12, "mse_var={mv} (expected 0 at index 3)");
     }
 
     #[test]
