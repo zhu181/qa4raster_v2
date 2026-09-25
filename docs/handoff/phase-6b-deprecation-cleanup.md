@@ -370,6 +370,14 @@ Run on the Windows dev box, workspace-local toolchain
 | `uv run pytest crates/ref-tests/python/` (CI step 3) | 24 passed |
 | `tools/convert` e2e (`convert --config examples/synthetic.json`) | exit 0; content-idempotent |
 | `git grep -nE "^import neo_qa4raster \| ^from neo_qa4raster"` | **no matches** ✅ |
+| `uv run --directory tools/convert pytest tests/` | **77 passed, 1 xfailed** (after Tasks 50–51) |
+| `uv run ruff check src tools` / `ruff format --check src tools` | **exit 0** (after Task 51) |
+
+The last two rows were not green in the gauntlet's first pass: the
+convert suite was 73 passed / 2 failed and ruff reported 30 errors plus
+19 unformatted files. Both were closed by Tasks 50–51 on the same day;
+see § Known failures not fixed here for what they were and what the
+verification turned up.
 
 Rust totals: `pyo3-bindings` 42 lib; `ref-tests` 9 lib + 1 + 19 + 3;
 `rust-core` 55 lib + 6 + 3 + 7 + 1 + 6 + 4 + 14 + 3 + 6 test binaries.
@@ -405,17 +413,37 @@ mtime-gated no-rewrite path with a real CSV source and passes.
 
 ### Known failures not fixed here
 
+All three of the convert-suite / lint items below were closed by
+Tasks 50–51 on 2026-09-25; the entries are kept for the record of what
+the gauntlet run found.
+
 - `tools/convert/tests/{test_fy3_compositing.py,
   test_nsmc_regrid.py}` fail under CI's invocation
   (`uv run --directory tools/convert pytest tests/`) because they
   build the example path as `Path("tools/convert/examples/<x>.json")`,
   which only resolves when the CWD is the repo root. The files do
   exist. Owned by the in-flight convert/regrid workstream; see
-  `tasks/todo.md` Task 50.
+  `tasks/todo.md` Task 50. **Fixed** — both now resolve relative to
+  the test file; `TestTemporalComposite`'s four
+  `Path("target/test-output/tmp")` sites were the same class of bug
+  and now use the `tmp_path` fixture. Suite: 73 passed / 2 failed →
+  **77 passed / 1 xfailed**.
 - `ruff check src tools` reports 30 errors and `ruff format --check`
   wants 19 files reformatted — all under `tools/`, i.e. the same
   in-flight workstream. `src/` is clean. See `tasks/todo.md`
-  Task 51.
+  Task 51. **Fixed** — both gates exit 0; the three
+  non-mechanical findings there (`F821`, `B023`, `F841`) have their
+  own entries below.
+- Task 51's verification of the FY-3 `geotiff_strip` regrid path
+  (which had no coverage) found three further defects in that
+  workstream's code, filed as `tasks/todo.md` Tasks 52–54:
+  `_read_regrid` passes `DatetimeIndex.asi8` as nanoseconds although
+  pandas 3 indexes are `datetime64[us]`, so every FY-3 composite is
+  NaN; its native-read fallback re-enters `read()`'s dispatch and
+  recurses until `RecursionError`; and `pandas` is imported by three
+  vendored readers but is not declared in
+  `tools/convert/pyproject.toml`. The first carries a strict `xfail`
+  in `tools/convert/tests/test_geo_raster_file.py`.
 - `tools/convert` cannot be `uv sync`-ed under the agent sandbox:
   setuptools' editable build removes its own tmp dir and the sandbox
   denies the `chmod`/`rmtree` (`PermissionError: [WinError 5]`).
