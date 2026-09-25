@@ -2746,12 +2746,14 @@ implementation tasks complete).
 > Tracks A and B are independent once Task 20 lands; Phase 6d
 > is independent of both.
 >
-> **Status: Phase 6 is complete.** Tasks 20–35 and 46–54 are all
-> `[DONE]`; the only open items are **Task 55** (wire the per-metric
-> reference package into the build/lock/CI — its 65 tests are currently
-> collected by nothing) and **Task 56** (revisit ADR-0030's premise
-> against the pinned pytesmo), both filed 2026-09-25. The Phase 5 v1
-> shippable checklist above is preserved as historical record.
+> **Status: Phase 6 is complete.** Tasks 20–35 and 46–56 are all
+> `[DONE]`. The two items filed during the 2026-09-25 records
+> reconciliation — **Task 55** (wire the per-metric reference package
+> into the build/lock/CI) and **Task 56** (revisit ADR-0030's pytesmo
+> premise) — were both closed the same day, once the user approved the
+> dependency-graph change for the former and settled the classification
+> for the latter. The Phase 5 v1 shippable checklist above is preserved
+> as historical record.
 >
 > Reconciliation note, 2026-09-25: Tasks 20–33 carried no status tag
 > until this pass — they had been written as *plans* and never reconciled
@@ -4677,7 +4679,7 @@ that Task 52 ran into. `SPEC-convert.md` rev E records the declaration.
 
 ---
 
-### Task 55: Wire `crates/ref-tests/references/` into the build, the lock, and CI  [PENDING]
+### Task 55: Wire `crates/ref-tests/references/` into the build, the lock, and CI  [DONE]
 
 Owner: filed 2026-09-25 by the Phase 6 records reconciliation.
 
@@ -4712,18 +4714,90 @@ reference-generation path it claimed to.
 
 **Acceptance criteria:**
 
-- [ ] `uv sync --extra dev` (or a dedicated dependency group) installs
-      `next_qa4raster_refs` from its local path, and it appears in
-      `uv.lock`.
-- [ ] `crates/ref-tests/references/tests` is collected by the root suite
+- [x] `uv sync --extra dev` installs `next_qa4raster_refs` from its local
+      path, and it appears in `uv.lock` (`source = { directory =
+      "crates/ref-tests/references" }`, lines 610/625/641-643).
+- [x] `crates/ref-tests/references/tests` is collected by the root suite
       (`testpaths`) **and** by an explicit CI step.
-- [ ] On a clean checkout (no stray site-packages copy),
-      `uv run pytest crates/ref-tests/references/tests` → **65 passed**,
-      `scripts/build_references.py` runs, and `generate_expected.py`
-      exits 0 with no golden diff.
-- [ ] The stray `.venv/Lib/site-packages/next_qa4raster_refs/` copy is
-      removed and replaced by a path-source install.
-- [ ] The CI test counts in `docs/STATUS.md` are updated to match.
+- [x] On a clean checkout, `uv run pytest crates/ref-tests/references/tests`
+      → **65 passed**, `scripts/build_references.py` regenerates all 19
+      `.npy` byte-identically, and `generate_expected.py` exits 0 with no
+      golden diff.
+- [x] The stray `.venv/Lib/site-packages/next_qa4raster_refs/` copy is
+      replaced by a managed path-source install: `importlib.metadata` now
+      resolves `next_qa4raster_refs==0.1.0-dev` with a `direct_url.json`
+      pointing at the source directory. (The directory itself still
+      exists under `site-packages` — that is what a correct non-editable
+      path install looks like; the defect was the missing metadata, not
+      the directory.)
+- [x] The CI test counts in `docs/STATUS.md` are updated to match.
+
+**Outcome.** Done 2026-09-25, after the user approved the dependency-graph
+change. The changes:
+
+1. **Root `pyproject.toml`** — `next_qa4raster_refs` added to the `dev`
+   extra with
+   `[tool.uv.sources] next_qa4raster_refs = { path = "crates/ref-tests/references" }`.
+   `dev` (not the runtime dep set) is the right home: only the reference
+   package's own tests and the two ref-generation scripts need it, and
+   `crates/ref-tests/python/` does not import it.
+2. **`testpaths`** — `crates/ref-tests/references/tests` added. The root
+   suite goes from **316** to **381** collected tests (316 + 65).
+3. **`ci.yml`** — a `pytest crates/ref-tests/references/tests/` step
+   added, plus the correction described in the next paragraph.
+4. **A real defect found and fixed while wiring this up** — the package
+   was *not actually installable*, which is why it had only ever existed
+   as a hand-copied tree: `crates/ref-tests/references/pyproject.toml`
+   declared `build-backend = "hatchling"` where PEP 517 requires
+   `hatchling.build` (the frontend calls `build_wheel` on the backend
+   object, and the top-level `hatchling` module has no such attribute).
+   Every `uv sync` / `pip install` of the package died with
+   `AttributeError: module 'hatchling' has no attribute 'build_wheel'`.
+   Fixed, and the comment above it now explains why.
+5. **A second, worse build defect: the wheel was malformed.** With the
+   backend name fixed, `uv build crates/ref-tests/references` revealed
+   that `packages = ["."]` emitted the modules at the *archive root* —
+   the wheel contained `./__init__.py`, `./kendall_tau.py`, `./mad.py`,
+   `./spearman_r.py`, `./tcol.py`, `./theil_sen_per_decade.py`,
+   `./README.md`, `./pyproject.toml`, `./.gitignore` and
+   `./tests/**`. Installing that writes those files **directly into
+   `site-packages/`** (including a top-level `__init__.py`, and a
+   top-level `tests` package). Verified against the live venv before the
+   fix: all of them were present at the top level of `site-packages/`.
+   Fixed by moving the six modules into a
+   `crates/ref-tests/references/next_qa4raster_refs/` directory and
+   declaring `packages = ["next_qa4raster_refs"]`, so the wheel is now
+   exactly `next_qa4raster_refs/<module>.py` + dist-info and ships neither
+   the suite nor the config files. The old install's stray top-level
+   files were removed from the venv as part of the reinstall.
+6. **The collision that (5) was causing, and the marker it forced.** The
+   top-level `site-packages/tests` package from the malformed wheel
+   outranked the root suite's *namespace* package, so `import tests`
+   resolved to the wrong tree and collection died with
+   `ModuleNotFoundError: No module named 'tests.align'` as soon as the
+   refs tests joined `testpaths`. Adding `tests/__init__.py` makes the
+   root suite an explicit regular package, which outranks any namespace
+   portion and pins `tests` to this directory. The refs suite's own
+   `crates/ref-tests/references/tests/__init__.py` ("marker file so
+   pytest treats tests/ as part of the package") then had to go: with
+   `references/` no longer a package it made pytest name those modules
+   `tests.test_tcol` and so on, colliding with this package. They are now
+   collected as plain top-level modules, and collection is unambiguous.
+   Without both halves the criterion would have been met on paper only —
+   the suite would not have collected at all.
+7. **A stale CI comment corrected** — the step's comment claimed
+   `tools/convert/tests/` imported `neo_qa4raster` through a
+   `[tool.uv.sources]` path source to the sibling tree, and that the step
+   therefore failed loudly when the sibling was absent. No such source or
+   dependency exists in `tools/convert/pyproject.toml` (the readers were
+   vendored — ADR-0034); the comment was left over from before that and
+   is now accurate.
+
+Verified end to end: `uv sync --extra dev` → exit 0 and
+`Built next-qa4raster-refs`; the built wheel's contents inspected and
+correct; `import next_qa4raster_refs` resolves to a managed install with
+metadata; no stray top-level files left in `site-packages/`; refs suite
+**65 passed**; root suite **381 passed**; `tools/convert` **88 passed**.
 
 **Ask first.** Declaring the local package is a dependency-graph change,
 which AGENTS.md lists under "Ask first" — confirm the approach before
@@ -4736,7 +4810,7 @@ only `numpy`, already pinned.)
 
 ---
 
-### Task 56: Decide whether tcol stays "per-metric ref + ADR-0030" or becomes a pytesmo target  [PENDING]
+### Task 56: Decide whether tcol stays "per-metric ref + ADR-0030" or becomes a pytesmo target  [DONE]
 
 Owner: filed 2026-09-25 by the Phase 6 records reconciliation.
 
@@ -4766,9 +4840,13 @@ Two consequences:
 Relatedly, the prose in
 `crates/ref-tests/references/tests/test_tcol.py` asserted the wrong
 premise ("pytesmo emits unscaled"); that comment was corrected on
-2026-09-25 to record the verified behaviour, and ADR-0030 gained a
-§ Caveat. Neither changed the classification, which is what this task is
-for.
+2026-09-25 to record the verified behaviour. ADR-0030 was corrected the
+same day: its § Context paragraph claiming pytesmo "exposes `err_std`
+(unscaled) and `err_std_scaled` … as semantically distinct outputs in
+some versions" was **replaced** with the accurate statement (pytesmo
+emits the scaled value; the divergence is the scalar projection and the
+historical column naming), and the former § Caveat became a
+§ Verification note recording the evidence and the resolution below.
 
 **The question for the user:** reclassify `snr` / `err_std` / `beta` in
 `specs/SCHEMA.md` and `docs/audits/per-metric-classification.md` from
@@ -4779,15 +4857,31 @@ naming divergence alone?
 
 **Acceptance criteria:**
 
-- [ ] The classification in `specs/SCHEMA.md` and in the audit's
+- [x] The classification in `specs/SCHEMA.md` and in the audit's
       § Classification table reflects the decision, and the `(N,)`
       `ref_ind = 0` projection contract is preserved either way.
-- [ ] ADR-0030 § Context / § Caveat states the pytesmo-0.18.1 behaviour,
-      or the ADR is superseded by a new one.
-- [ ] `crates/ref-tests/references/tests/test_tcol.py`'s rationale
+- [x] ADR-0030 § Context / § Verification note states the pytesmo-0.18.1
+      behaviour, or the ADR is superseded by a new one.
+- [x] `crates/ref-tests/references/tests/test_tcol.py`'s rationale
       comment matches the final decision.
-- [ ] If reclassified, the ADR-0013 bootstrap note and the audit's
-      metric/module counts are re-checked for knock-on effects.
+- [x] If reclassified, the ADR-0013 bootstrap note and the audit's
+      metric/module counts are re-checked for knock-on effects. (N/A —
+      not reclassified; the counts are unchanged and were verified in the
+      Task 20 reconciliation.)
+
+**Outcome.** Decided 2026-09-25 with the user: **keep the classification,
+narrow ADR-0030's § Context.** Rationale, in ADR-0029's terms: that ADR
+routes a metric to a per-metric reference when there is a *documented
+divergence* from pytesmo, and a real one remains here — pytesmo returns a
+3-vector per metric while the schema and the goldens need one scalar per
+pixel, so the `ref_ind = 0` projection the ref performs cannot be
+supplied by pytesmo's output. The scaling convention is simply not the
+divergence, and the ref does not actually pin it (`beta[ref_ind] == 1.0`
+makes scaled and unscaled identical at the only index it returns). So
+`specs/SCHEMA.md` and the audit keep `snr` / `err_std` / `beta` as
+`per-metric simpler-Python ref + ADR-0030`, and only the ADR's rationale
+was corrected — its *Decision* was never in question.
+
 
 **Not in scope / does not block:** ADR-0030's *Decision* (a single
 `err_std` column carrying the scaled value, matching the historical
@@ -4796,6 +4890,6 @@ the "divergence from pytesmo" framing is affected.
 
 **Dependencies:** None.
 
-**Estimated scope:** S for the decision; M if reclassified end-to-end.
+**Estimated scope:** S (decision taken 2026-09-25 — not reclassified).
 
 ---

@@ -256,13 +256,13 @@ Tasks are recorded in `tasks/todo.md` as Task 36 onward.
 
 ### Phase 6: neo_qa4raster deprecation cleanup (Tasks 20+) — COMPLETE
 
-> **Status (2026-09-25): complete.** Tasks 20–35 and 46–54 are `[DONE]`.
-> Two items were filed by the 2026-09-25 records reconciliation and
-> remain open: **Task 55** (the per-metric reference package is not in the
-> dependency graph, so its 65 tests are collected by nothing) and
-> **Task 56** (ADR-0030's "pytesmo emits unscaled `err_std`" premise does
-> not hold against the pinned pytesmo 0.18.1). Neither blocks the phase
-> close-out; both are recorded in `tasks/todo.md`.
+> **Status (2026-09-25): complete.** Tasks 20–35 and 46–56 are `[DONE]`.
+> Two items were filed by the 2026-09-25 records reconciliation and both
+> were closed the same day: **Task 55** (the per-metric reference package
+> was not in the dependency graph, so its 65 tests were collected by
+> nothing) and **Task 56** (ADR-0030's "pytesmo emits unscaled `err_std`"
+> premise does not hold against the pinned pytesmo 0.18.1). Neither
+> blocked the phase close-out. Details in `tasks/todo.md`.
 
 Post-v1 cleanup workstream. Per
 [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md),
@@ -581,21 +581,28 @@ changing the code").
   confirmed no `neo_qa4raster` import remains in `src/`, `tests/`,
   `crates/`, or `tools/convert/` outside those legacy-config fixtures.
 
-### Phase 6 close-out (open, filed 2026-09-25)
+### Phase 6 close-out (filed and resolved 2026-09-25)
 
-- **Task 55 — the per-metric reference package is not in the build.**
-  `next_qa4raster_refs` is absent from `uv.lock`, from any workspace or
-  path-source declaration, and from CI; `crates/ref-tests/references/tests`
-  is not in `testpaths` nor any CI step. Its 65 tests never run (two were
-  failing until 2026-09-25). Needs a dependency-graph decision, which is
-  AGENTS.md "Ask first".
-- **Task 56 — ADR-0030's pytesmo premise.** ADR-0030 assumes pytesmo
-  emits *unscaled* `err_std`; pytesmo 0.18.1 emits the *scaled* value
-  (`return snr, np.sqrt(err_var) * beta, beta`). The kernel therefore
-  agrees with pytesmo on the value, and the scaling is unobservable at
-  `ref_ind = 0` (where `beta == 1.0`). Whether the tcol rows stay
-  "per-metric ref + ADR-0030" or become `pytesmo` targets is the user's
-  call.
+- **Task 55 — the per-metric reference package is not in the build.
+  RESOLVED.** `next_qa4raster_refs` was absent from `uv.lock`, from any
+  workspace or path-source declaration, and from CI;
+  `crates/ref-tests/references/tests` was in no `testpaths` and no CI
+  step, so its 65 tests never ran (two were failing until 2026-09-25).
+  The user approved the dependency-graph change: the package is now a
+  `dev`-extra dependency with a `[tool.uv.sources]` path source, its
+  suite is in `testpaths` *and* in a CI step, and wiring it up exposed a
+  real blocker — the package's `build-backend` was `"hatchling"` instead
+  of `"hatchling.build"`, so it had never been installable at all. Root
+  suite: **316 → 381** (see `tasks/todo.md` § Task 55).
+- **Task 56 — ADR-0030's pytesmo premise. RESOLVED — classification
+  kept.** ADR-0030 assumed pytesmo emits *unscaled* `err_std`; pytesmo
+  0.18.1 emits the *scaled* value (`return snr, np.sqrt(err_var) * beta,
+  beta`). The kernel therefore agrees with pytesmo on the value, and the
+  scaling is unobservable at `ref_ind = 0` (where `beta == 1.0`). The
+  decision was to **keep** the tcol rows as "per-metric ref + ADR-0030"
+  and narrow the ADR's § Context, because a genuine divergence remains:
+  the ref supplies the scalar `ref_ind = 0` projection that pytesmo's
+  3-vector output cannot. `specs/SCHEMA.md` is unchanged.
 
 ## Multi-agent collaboration
 

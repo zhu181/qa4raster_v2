@@ -45,14 +45,14 @@ next_qa4raster/
 ```
 
 The crate workspace (`crates/rust-core/`, `crates/pyo3-bindings/`,
-`crates/ref-tests/`) **exists and is implemented**. **56** of the 58
-tasks in `tasks/todo.md` are `[DONE]`. The two open ones are **Task 55**
-(wire the per-metric reference package `crates/ref-tests/references/`
-into the build graph and CI — its 65 tests are currently collected by
-nothing, and two of them were silently failing until 2026-09-25) and
-**Task 56** (revisit ADR-0030's premise against the pinned pytesmo).
-v1 is shippable pending the manual PyPI trusted-publisher configuration
-+ first tagged release. See
+`crates/ref-tests/`) **exists and is implemented**. All **58** tasks in
+`tasks/todo.md` are `[DONE]`. The last two were filed by the 2026-09-25
+records reconciliation and closed the same day: **Task 55** wired the
+per-metric reference package `crates/ref-tests/references/` into the
+dependency graph and CI (its 65 tests had been collected by nothing, and
+two were silently failing), and **Task 56** settled ADR-0030's pytesmo
+premise. v1 is shippable pending the manual PyPI trusted-publisher
+configuration + first tagged release. See
 [`docs/STATUS.md`](docs/STATUS.md) for the current state and
 [`CHANGELOG.md`](CHANGELOG.md) for the release notes. Any new code
 under `crates/` should still be checked against
@@ -97,9 +97,12 @@ CI tuple shape). The full per-metric classification audit **has landed**
 of the 19 metrics, 10 are `pytesmo` targets and 9 use a per-metric
 simpler-Python reference (backed by 5 modules under
 `crates/ref-tests/references/`). `specs/SCHEMA.md`'s Reference column has
-no TBD cells. One classification is under review — the tcol family, whose
-ADR-0030 premise ("pytesmo emits unscaled `err_std`") did not survive
-checking against pytesmo 0.18.1; see Task 56.
+no TBD cells. The tcol family's classification was re-examined on
+2026-09-25 (Task 56) after ADR-0030's "pytesmo emits unscaled `err_std`"
+premise turned out not to hold against pytesmo 0.18.1; the outcome was to
+**keep** it as a per-metric ref, because the ref still supplies the
+scalar `ref_ind = 0` projection that pytesmo's 3-vector output cannot.
+ADR-0030's § Context was corrected rather than the classification.
 
 The deprecated sibling `D:/1_Sources/neo_qa4raster/` is **no longer
 ground truth** — it is a frozen reference implementation whose

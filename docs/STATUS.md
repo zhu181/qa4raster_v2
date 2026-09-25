@@ -5,23 +5,27 @@
 > notes, see `CHANGELOG.md`. For design rationale, see
 > `docs/decisions/`.
 
-**Snapshot:** v1 is ready to ship, with two open records items. All
-**56** implementation tasks in `tasks/todo.md` are `[DONE]`; **Tasks 55
-and 56 are `[PENDING]`**, both filed 2026-09-25 by the Phase 6 records
-reconciliation (see § Open records items below). Test suites pass locally
-on Windows; the Linux CI row is owned by the GitHub Actions matrix. The
-release workflow (`.github/workflows/release.yml`) is in place; the only
-manual owner-side step before the first tag is the PyPI
-trusted-publisher configuration.
+**Snapshot:** v1 is ready to ship. All **58** implementation tasks in
+`tasks/todo.md` are `[DONE]` — including the last two (Tasks 55 and 56),
+which were filed by the 2026-09-25 Phase 6 records reconciliation and
+closed the same day. Test suites pass locally on Windows; the Linux CI
+row is owned by the GitHub Actions matrix. The release workflow
+(`.github/workflows/release.yml`) is in place; the only manual owner-side
+step before the first tag is the PyPI trusted-publisher configuration.
 
 **Read this before trusting any test count below:** the per-metric
 reference package `crates/ref-tests/references/` (import name
-`next_qa4raster_refs`) is **not declared in the project's dependency
-graph, and its 65 tests are collected by nothing** — not by
-`[tool.pytest.ini_options] testpaths`, not by any CI step. Two of those
-tests were in fact *failing* until 2026-09-25 (they had been broken since
-they were written). Task 55 tracks the fix. Every count in the table
-below excludes them, and that exclusion is the point.
+`next_qa4raster_refs`) was **not declared in the project's dependency
+graph, and its 65 tests were collected by nothing** — not by
+`[tool.pytest.ini_options] testpaths`, not by any CI step — and two of
+those tests were in fact *failing* until 2026-09-25, having been broken
+since they were written. **That is now fixed** (Task 55): the package is
+a `dev`-extra dependency with a path source, its suite is in `testpaths`
+and in an explicit CI step, and the root `uv run pytest` therefore
+collects **381** tests rather than 316. The package had never actually
+been installable — its `build-backend` named `hatchling` instead of
+`hatchling.build` — which is why it had only ever existed as a
+hand-copied tree.
 
 **Next concrete action** (owner): configure the PyPI trusted
 publisher for this repo + the `release.yml` workflow + the
@@ -83,10 +87,10 @@ Note that `pytest tests/` **includes** `tests/analysis_reader/` and
 | `pytest crates/ref-tests/python/`                    | 24, 0 skips | Matching equivalence + schema compat + sparse e2e + pipeline e2e. **No skips**: the 12 `neo_qa4raster`-gated skips are gone (Tasks 28/29 dropped the gates) — the old "7 + 12 skips" row was stale |
 | `pytest tests/analysis_reader/`                      | 122    | Config + deprecation adapter + ResultReader + CLI + ISMN aggregates (subset of the 249 above; was listed as 29) |
 | `pytest tests/scripts/`                              | 5      | Subset of the 249 above |
-| `pytest tools/convert/tests/`                        | 88     | Runs locally: `uv run --directory tools/convert --no-sync pytest tests/`. No longer "CI-only" — the readers are vendored (ADRs 0034) so no `neo_qa4raster` is needed |
-| `pytest crates/ref-tests/references/tests/`          | 65     | **Collected by nothing** — absent from `testpaths` and from every CI step, and `next_qa4raster_refs` is not in `uv.lock`. See Task 55. Run it explicitly to see them |
+| `pytest tools/convert/tests/`                        | 88     | Runs locally: `uv run --directory tools/convert --no-sync pytest tests/`. No longer "CI-only" — the readers are vendored (ADR-0034) so no `neo_qa4raster` is needed |
+| `pytest crates/ref-tests/references/tests/`          | 65     | The per-metric simpler-Python references. **Wired in by Task 55**: installed from a `[tool.uv.sources]` path source and listed in `testpaths`, so the root `uv run pytest` collects them. They were previously collected by nothing, and two were failing |
 | `scripts/check_env_contract.py`                      | 5 tests | Enforces the env-var contract in `SPEC-dist.md` |
-| **`uv run pytest` (root, `testpaths`)**              | **316** | 249 + 43 + 24. This is what CI's three pytest steps sum to |
+| **`uv run pytest` (root, `testpaths`)**              | **381** | 249 + 43 + 24 + 65. This is what CI's four pytest steps sum to |
 
 Local reproducer commands (Windows):
 
@@ -97,15 +101,15 @@ cargo clippy --workspace --exclude pyo3-bindings -D warnings
 cargo fmt --all --check
 
 # Python
-uv run pytest                                     # 316 tests (CI's set)
+uv run pytest                                     # 381 tests (CI's set)
 uv run pytest tests/                              # 249 tests
 uv run pytest crates/pyo3-bindings/tests/         # 43 tests
 uv run pytest crates/ref-tests/python/            # 24 tests, no skips
+uv run pytest crates/ref-tests/references/tests/  # 65 tests
 uv run pytest tests/analysis_reader/              # 122 tests
 uv run pytest tests/scripts/                      # 5 tests
 
-# Not wired into any of the above (Task 55)
-uv run pytest crates/ref-tests/references/tests/  # 65 tests
+# Separate tool with its own venv
 uv run --directory tools/convert --no-sync pytest tests/   # 88 tests
 
 # Env-var contract
@@ -123,8 +127,8 @@ end-to-end via `maturin-develop` + `python-test`.
 
 ## What's pending (manual, owner-side)
 
-These three items are not in `cargo test` / `pytest`; they
-require a human with credentials:
+Two items are not covered by `cargo test` / `pytest`; both require a
+human with credentials:
 
 1. **PyPI trusted-publisher configuration** — one-time setup
    in the PyPI web UI: configure the `next_qa4raster` project
@@ -142,44 +146,63 @@ require a human with credentials:
    wheel build + TestPyPI upload + install-smoke step all
    pass end-to-end.
 
-3. **`tools/convert` no longer needs the sibling** — its readers
-   are vendored under
-   `tools/convert/src/next_qa4raster_convert/readers/`
-   (`synthetic`, `csv_stations`, plus `geo_raster_file` and
-   `ismn_stm` per [ADR-0034](decisions/0034-vendoring-geo-raster-and-ismn-readers.md)),
-   and `registry.py` raises a friendly error naming
-   `docs/intent/deprecate-neo_qa4raster.md` for any reader that
-   was *not* vendored. The end-to-end convert run succeeds with
-   no `neo_qa4raster` installed, and all 88 tests in that suite
-   pass locally. (The two CWD-relative example-path failures once
-   recorded here were fixed by `tasks/todo.md` Task 50.)
+Everything else in the release path is automated. The `tools/convert`
+reader-vendoring item that used to be listed here as a third "pending"
+entry was no such thing — it was a description of finished work, and
+listing it under "requires a human with credentials" was wrong. It is
+**done**: the readers are vendored under
+`tools/convert/src/next_qa4raster_convert/readers/`
+(`synthetic`, `csv_stations`, plus `geo_raster_file` and
+`ismn_stm` per [ADR-0034](decisions/0034-vendoring-geo-raster-and-ismn-readers.md)),
+`registry.py` raises a friendly error naming
+`docs/intent/deprecate-neo_qa4raster.md` for any reader that
+was *not* vendored, the end-to-end convert run succeeds with
+no `neo_qa4raster` installed, and all 88 tests in that suite
+pass locally. (The two CWD-relative example-path failures once
+recorded here were fixed by `tasks/todo.md` Task 50.)
 
-## Open records items
+## Records items closed 2026-09-25
 
-Two items were filed on 2026-09-25 by the Phase 6 records
-reconciliation. Neither blocks the release; both are recorded in
-`tasks/todo.md`.
+Two items were filed on 2026-09-25 by the Phase 6 records reconciliation.
+Both were resolved the same day; neither blocks the release. The full
+write-ups are in `tasks/todo.md`.
 
 1. **Task 55 — wire `crates/ref-tests/references/` into the build and
-   CI.** The `next_qa4raster_refs` package is a real, installable
-   package, but it is absent from `uv.lock` and from any
-   workspace/path-source declaration, and its 65 tests are in no
-   `testpaths` and no CI step. On a clean machine nothing installs it,
-   so the suite and both reference-generation scripts
-   (`scripts/build_references.py`, `crates/rust-core/tests/generate_expected.py`)
-   can only run where a stray unmanaged copy happens to exist. Fixing it
-   declares a dependency, which is AGENTS.md "Ask first".
-2. **Task 56 — ADR-0030's pytesmo premise.** [ADR-0030](decisions/0030-tcol-err-std-beta-scaling.md)
-   justifies the tcol per-metric reference on the grounds that pytesmo
-   emits *unscaled* `err_std`. Against the pinned pytesmo 0.18.1 that is
-   not true — `pytesmo.metrics.tcol.tcol_metrics` ends in
+   CI. DONE.** The `next_qa4raster_refs` package was absent from
+   `uv.lock` and from any workspace/path-source declaration, and its 65
+   tests were in no `testpaths` and no CI step, so on a clean machine
+   nothing installed it and both reference-generation scripts
+   (`scripts/build_references.py`,
+   `crates/rust-core/tests/generate_expected.py`) could only run where a
+   stray unmanaged copy existed. The dependency-graph change was approved
+   by the user and applied: `dev`-extra dependency + `[tool.uv.sources]`
+   path source, suite added to `testpaths` and to a CI step.
+   Two further defects surfaced while doing it and were fixed — the
+   package's `build-backend` was `"hatchling"` rather than
+   `"hatchling.build"` (it had therefore *never* been installable), and
+   its wheel was malformed: the flat `packages = ["."]` layout put
+   `__init__.py`, the five ref modules and `tests/` at the wheel *root*,
+   so installing it wrote those straight into `site-packages/` — the
+   top-level `tests` package among them then shadowed this repo's own
+   suite and broke collection. The modules now live in a
+   `next_qa4raster_refs/` package directory, the wheel contains only that
+   package, the reinstall removed the venv's stray top-level files, and
+   an explicit `tests/__init__.py` guards the root suite against any
+   future `tests` package. Root suite **316 → 381**.
+2. **Task 56 — ADR-0030's pytesmo premise. DONE — classification kept.**
+   [ADR-0030](decisions/0030-tcol-err-std-beta-scaling.md) justified the
+   tcol per-metric reference on the grounds that pytesmo emits *unscaled*
+   `err_std`. Against the pinned pytesmo 0.18.1 that is not true —
+   `pytesmo.metrics.tcol.tcol_metrics` ends in
    `return snr, np.sqrt(err_var) * beta, beta`, i.e. it emits the
    *scaled* value. Because `beta[ref_ind] == 1.0`, the distinction is
    unobservable at `ref_ind = 0`, which is the only index the ref
-   returns; what the ref really pins is the scalar projection, not the
-   scaling. Whether the tcol rows stay "per-metric ref + ADR-0030" or
-   become plain `pytesmo` targets is an open decision. See the § Caveat
-   now carried in ADR-0030.
+   returns. The decision was to **keep** the tcol rows as "per-metric ref
+   + ADR-0030" and correct the ADR's § Context instead, because a genuine
+   divergence remains: the ref supplies the scalar `ref_ind = 0`
+   projection that pytesmo's 3-vector output cannot. `specs/SCHEMA.md` is
+   unchanged; ADR-0030 now carries a § Verification note rather than a
+   § Caveat.
 
 ## Known limitations
 
