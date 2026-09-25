@@ -86,11 +86,14 @@ pytest tests/scripts/                             # 5 tests
 python scripts/check_env_contract.py
 ```
 
-`pyo3-bindings` is excluded from the local `cargo test
---workspace` because the test binary loads the CPython runtime
-DLL at start-up and fails with `STATUS_DLL_NOT_FOUND` when no
-Python is on PATH. End-to-end coverage of the pyo3 surface
-goes through `maturin-develop` + `python-test` in CI.
+`cargo test --workspace` runs `pyo3-bindings` too. On Windows the
+lib test binary loads the CPython runtime DLL at start-up and
+fails with `STATUS_DLL_NOT_FOUND` unless a directory containing
+`python311.dll` is on `PATH`; put the workspace interpreter's own
+directory there (e.g.
+`<repo>/.uv-python/cpython-3.11.16-windows-x86_64-none`) and the
+whole workspace goes green. CI also covers the pyo3 surface
+end-to-end via `maturin-develop` + `python-test`.
 
 ## What's pending (manual, owner-side)
 
@@ -113,14 +116,15 @@ require a human with credentials:
    wheel build + TestPyPI upload + install-smoke step all
    pass end-to-end.
 
-3. **`tools/convert` tests in CI only** — `tools/convert`
-   depends on `neo_qa4raster` (the documented design intent),
-   so its tests run in CI where `neo_qa4raster` is installed
-   editable from `D:/1_Sources/neo_qa4raster/`. The local
-   sandboxed-agent install path is gated on outbound network
-   for the sibling path install; see AGENTS.md § "Outbound
-   HTTPS for `cargo fetch`" (the same constraint applies to
-   `pip install` of the sibling).
+3. **`tools/convert` no longer needs the sibling** — its readers
+   are vendored under
+   `tools/convert/src/next_qa4raster_convert/readers/`, and
+   `registry.py` raises a friendly error naming
+   `docs/intent/deprecate-neo_qa4raster.md` for any reader that
+   was *not* vendored. The end-to-end convert run succeeds with
+   no `neo_qa4raster` installed. Two tests in that suite still
+   fail on CWD-relative example paths (see
+   `tasks/todo.md` Task 50).
 
 ## Known limitations
 
@@ -139,9 +143,11 @@ are *not* bugs but design decisions worth being aware of:
 - **Stability CIs are not emitted in v1** — see
   [ADR-0013](decisions/0013-bootstrap-ci-tuple-shape.md) and
   `SPEC-rust-core.md` § "Resolved Decisions #6".
-- **`pyo3-bindings` `cargo test --lib` is broken on Windows
-  without Python on PATH** — handled by `maturin-develop` +
-  `python-test` in CI. See `tasks/todo.md` Task 15 notes.
+- **`pyo3-bindings` `cargo test --lib` needs the Python runtime
+  DLL on `PATH` on Windows** — resolved by adding the workspace
+  interpreter's directory to `PATH`; CI also covers the surface
+  via `maturin-develop` + `python-test`. See `tasks/todo.md`
+  Task 15 notes.
 - **Real-data SMAP×ISMN fixtures are deferred** — the
   committed ref-tests fixture is a synthetic stand-in
   (`tiny_synthetic.zarr`, `convert_synthetic.zarr`). See

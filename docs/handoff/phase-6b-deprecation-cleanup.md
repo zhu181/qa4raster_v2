@@ -167,7 +167,8 @@
    - The 13 pairwise `.npy` files (13 metrics × 1 scalar) keep
      shape `(N,)`.
    - `mse_decomposition.npy` keeps shape `(N, 4)` (the 4-tuple
-     `(mse, mse_bias, mse_var, mse_corr)` per pixel).
+     `(mse, mse_corr, mse_bias, mse_var)` per pixel — pytesmo's
+     component order, per ADR-0033, which was discovered exactly here).
    - 3 stability `.npy` files keep shape `(N,)`.
 
    For the **`.json` files** in
@@ -250,13 +251,23 @@ the tcol refactor in `ref_smoke.rs` mismatches).
    cargo test --workspace
    pytest
    ```
-   **Expected carve-out:** `cargo test -p pyo3-bindings` fails
-   on Windows with `STATUS_DLL_NOT_FOUND` (exit code `0xc0000135`)
-   because the lib test binary loads the Python runtime DLL at
-   start-up and fails when no Python is on `PATH`. This is a
-   pre-existing Task 15 observation, not a Phase 6b regression;
-   use `cargo test --workspace --exclude pyo3-bindings` on
-   Windows. On Linux this does not apply.
+   **Known Windows carve-out — and its fix.** `cargo test
+   --workspace` includes `pyo3-bindings`' lib tests, whose binary
+   loads the Python runtime DLL at start-up. If no directory
+   containing `python311.dll` is on `PATH` the loader fails with
+   `STATUS_DLL_NOT_FOUND` (exit code `0xc0000135`), which is a
+   pre-existing Task 15 observation, not a Phase 6b regression. The
+   old workaround was `cargo test --workspace --exclude
+   pyo3-bindings`; the better fix is to put the interpreter's own
+   directory on `PATH`, which makes the whole workspace green:
+
+   ```powershell
+   $env:PATH = "<repo>/.uv-python/cpython-3.11.16-windows-x86_64-none;$env:PATH"
+   cargo test --workspace
+   ```
+
+   On Linux this does not apply (the loader finds `libpython` via
+   the `pyo3-build-config`-recorded rpath).
 
 2. If any step fails, the documented failure modes are:
    - `uv sync` failure: a dep is missing from
@@ -338,6 +349,81 @@ the tcol refactor in `ref_smoke.rs` mismatches).
    matches — verified locally (2026-Q4) — confirming
    `docs/intent/deprecate-neo_qa4raster.md` § Success criteria
    2 holds for the import-surface criterion.
+
+## Gauntlet results (2026-09-25)
+
+Run on the Windows dev box, workspace-local toolchain
+(`RUSTUP_HOME`/`CARGO_HOME` under the repo), `PYO3_PYTHON` pointed at
+`.venv`, and `.uv-python/cpython-3.11.16-windows-x86_64-none` on
+`PATH` (see the DLL carve-out note above).
+
+| Step | Result |
+|---|---|
+| `uv run maturin develop` | exit 0 — `_native` rebuilt |
+| `cargo build --workspace` | exit 0 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0, no warnings |
+| `cargo test --workspace` | **all suites green**, 0 failed |
+| `rustfmt --check --edition 2021` (changed files) | exit 0 |
+| `uv run --no-sync pytest` (configured `testpaths`) | **316 passed** |
+| `uv run pytest tests/` (CI step 1) | 249 passed |
+| `uv run pytest crates/pyo3-bindings/tests/` (CI step 2) | 43 passed |
+| `uv run pytest crates/ref-tests/python/` (CI step 3) | 24 passed |
+| `tools/convert` e2e (`convert --config examples/synthetic.json`) | exit 0; content-idempotent |
+| `git grep -nE "^import neo_qa4raster \| ^from neo_qa4raster"` | **no matches** ✅ |
+
+Rust totals: `pyo3-bindings` 42 lib; `ref-tests` 9 lib + 1 + 19 + 3;
+`rust-core` 55 lib + 6 + 3 + 7 + 1 + 6 + 4 + 14 + 3 + 6 test binaries.
+
+`tools/convert` e2e detail: the run writes
+`target/convert-smoke/syn.zarr` (10 timesteps × 5 pixels, sparse
+form, `.q4r/` sidecars) on both invocations. Re-running produces a
+byte-identical tree for 15 of 16 files; the one difference is
+`.q4r/source.json`, which carries a `converted_at` provenance
+timestamp by design. `tools/convert/tests/idempotency.py` covers the
+mtime-gated no-rewrite path with a real CSV source and passes.
+
+### Defects fixed to get here
+
+1. `crates/rust-core/tests/schema_smoke.rs` did not compile at all
+   (E0284 + E0308), which blocked `cargo test -p rust-core`
+   wholesale. Task 35.
+2. The tcol golden consumers still asserted the pre-Task-27 `(N, 3)`
+   golden shape in three places (`ref_smoke.rs`,
+   `metric_equivalence.rs`, `crates/ref-tests/python/test_pipeline_e2e.py`).
+   Task 46.
+3. `mse_decomposition`'s component order did not match pytesmo's
+   documented `(mse, mse_corr, mse_bias, mse_var)`. Task 47 →
+   ADR-0033.
+4. `[tool.pytest.ini_options] pythonpath` read `["src", "tests"]`,
+   which put `<root>/tests` on the path rather than `<root>`, so
+   `from tests.<subpkg> import ...` failed at collection unless the
+   suite was invoked as `python -m pytest`. CI's own `uv run pytest
+   tests/` was therefore red. Now `["src", "."]`. Task 49.
+5. `NEXT_Q4R_TEST_REF_INSTALL_PATH` was asserted by
+   `tests/scripts/test_check_env_contract.py` but missing from the
+   SPEC-dist table. Task 49.
+
+### Known failures not fixed here
+
+- `tools/convert/tests/{test_fy3_compositing.py,
+  test_nsmc_regrid.py}` fail under CI's invocation
+  (`uv run --directory tools/convert pytest tests/`) because they
+  build the example path as `Path("tools/convert/examples/<x>.json")`,
+  which only resolves when the CWD is the repo root. The files do
+  exist. Owned by the in-flight convert/regrid workstream; see
+  `tasks/todo.md` Task 50.
+- `ruff check src tools` reports 30 errors and `ruff format --check`
+  wants 19 files reformatted — all under `tools/`, i.e. the same
+  in-flight workstream. `src/` is clean. See `tasks/todo.md`
+  Task 51.
+- `tools/convert` cannot be `uv sync`-ed under the agent sandbox:
+  setuptools' editable build removes its own tmp dir and the sandbox
+  denies the `chmod`/`rmtree` (`PermissionError: [WinError 5]`).
+  Worked around by installing the one missing runtime dep
+  (`scipy`) with `uv pip install --python tools/convert/.venv`, which
+  needs no local build; the tests import the package from `src/` via
+  their own `pythonpath` setting. On an unsandboxed runner the plain
+  `uv sync` works.
 
 ## Rollback plan
 

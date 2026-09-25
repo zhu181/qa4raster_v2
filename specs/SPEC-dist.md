@@ -190,6 +190,7 @@ an env var, it must appear here.
 | `NEXT_Q4R_LOG_FORMAT` | pyo3-bindings | text | `text` or `json`. JSON is intended for production log aggregators. |
 | `NEXT_Q4R_DATASET_CACHE` | analysis-reader | `<output>/datasets` | Where per-dataset zarr live (from `convert`). Defaults to a sibling directory of the run output. |
 | `NEXT_Q4R_NO_RESUME` | rust-core | unset | If set, the streaming runner does not skip already-computed chunks. Currently a placeholder; full crash-resume is v2. |
+| `NEXT_Q4R_TEST_REF_INSTALL_PATH` | test harness | unset | Opt-in gate for tests that compare against a *separately installed* copy of the deprecated `neo_qa4raster` (or of its reference-value package). The clean-machine gauntlet runs with it unset, per `docs/intent/deprecate-neo_qa4raster.md` § Success criteria 1; it exists so a developer who still has the sibling on disk has an explicit way to enable the sibling-comparison path. **No code reads it today** — the Phase 6 deprecation removed every such consumer, so the variable is documented-for-contract and is a candidate for removal in the next minor release. |
 
 Each entry in the table must be cited from at least one spec
 that uses the variable. Variables that are unused are removed in

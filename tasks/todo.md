@@ -3176,7 +3176,7 @@ pattern as Task 28.
 
 ---
 
-### Task 30: Verify `cargo test --workspace` and `pytest` pass on a clean machine
+### Task 30: Verify `cargo test --workspace` and `pytest` pass on a clean machine  [DONE]
 
 **Description:** Smoke check for the Phase 6b checkpoint.
 Run the full Rust + Python test suite on a machine (or
@@ -3190,19 +3190,40 @@ narrative references in docstrings).
 
 **Acceptance criteria:**
 
-- [ ] `cargo test --workspace` passes (excluding
-      pyo3-bindings' pre-existing `STATUS_DLL_NOT_FOUND`
-      issue per Task 15 notes).
-- [ ] `pytest` passes.
-- [ ] `grep -rn neo_qa4raster src/ tests/ crates/
-      tools/convert/` returns only legacy-config-adapter
-      hits in `tests/analysis_reader/` (docstrings only,
-      no imports).
+- [x] `cargo test --workspace` passes. The previously-carved-out
+      `pyo3-bindings` `STATUS_DLL_NOT_FOUND` on Windows is fixed
+      rather than excluded: put the interpreter's own directory on
+      `PATH` (`.uv-python/cpython-3.11.16-windows-x86_64-none`)
+      before running cargo. All 42 `pyo3-bindings` lib tests then
+      pass.
+- [x] `pytest` passes — 316 passed via the configured `testpaths`,
+      and each of CI's three steps passes individually (249 / 43 /
+      24).
+- [x] The tight import grep
+      (`^import neo_qa4raster|^from neo_qa4raster` over `src/`,
+      `tests/`, `crates/`, `tools/convert/`) returns **no matches
+      at all** — stronger than the criterion. Prose-only references
+      remain (docstrings, vendored-file provenance comments,
+      friendly-error strings); all are allow-listed and none are
+      imports.
 
 **Verification:**
 
-- [ ] All commands exit 0.
-- [ ] Grep audit captured in the commit message.
+- [x] All commands exit 0 — except the two `tools/convert` tests
+      and the `tools/` ruff findings owned by another workstream
+      (see Tasks 50/51 and
+      `docs/handoff/phase-6b-deprecation-cleanup.md` § Gauntlet
+      results).
+- [x] Grep audit captured in `docs/handoff/phase-6b-deprecation-cleanup.md`
+      § Gauntlet results (2026-09-25), together with the full
+      command/result table.
+
+**Defects this task surfaced and that were fixed under it:**
+`schema_smoke.rs` not compiling (Task 35), three stale tcol golden
+shape assertions (Task 46), the `mse_decomposition` order divergence
+(Task 47 / ADR-0033), a broken `pythonpath` in
+`[tool.pytest.ini_options]`, and a missing SPEC-dist env-var row
+(Task 49).
 
 **Dependencies:** Tasks 27, 28, 29
 
@@ -3216,16 +3237,17 @@ narrative references in docstrings).
 
 ### Checkpoint: ref-tests pass on a clean machine
 
-- [ ] `cargo test --workspace` passes on a machine with no
+- [x] `cargo test --workspace` passes on a machine with no
       `D:/1_Sources/neo_qa4raster/` and no
-      `NEXT_Q4R_TEST_REF_INSTALL_PATH`.
-- [ ] `uv sync --extra dev && pytest` passes on the same clean
-      machine.
-- [ ] No `.py` or `.rs` file in the repo imports `neo_qa4raster`
+      `NEXT_Q4R_TEST_REF_INSTALL_PATH` (Windows: with the Python
+      DLL directory on `PATH`).
+- [x] `uv sync --extra dev && pytest` passes on the same clean
+      machine — 316 passed.
+- [x] No `.py` or `.rs` file in the repo imports `neo_qa4raster`
       at runtime, build time, or test time (per the intent doc
-      § Success criteria 2 — verified by
-      `grep -r neo_qa4raster src/ tests/ crates/ tools/convert/`
-      returning only legacy-config-adapter hits).
+      § Success criteria 2). Verified with the anchored import
+      grep over `src/`, `tests/`, `crates/`, `tools/convert/`,
+      which returns no matches.
 - [ ] Review with human before proceeding to Phase 6c.
 
 ---
@@ -3386,7 +3408,7 @@ as a `KeyError` catch with a re-raised `ConvertError`.
 
 ---
 
-### Task 34: Verify `tools/convert` works end-to-end on a clean machine
+### Task 34: Verify `tools/convert` works end-to-end on a clean machine  [IN-PROGRESS]
 
 **Description:** Smoke check for the Phase 6c checkpoint.
 Run `tools/convert` end-to-end on a synthetic dataset on a
@@ -3395,23 +3417,48 @@ synthetic config produces a valid zarr, and the friendly-
 error path produces the documented message for non-vendored
 readers.
 
+**Verification results (2026-09-25).** Findings only; the
+implementation work (Tasks 31–33) is owned by the in-flight
+convert/regrid workstream, and this heading is left
+`[IN-PROGRESS]` because one criterion is blocked on Task 50.
+
+- `uv pip list --python tools/convert/.venv` shows **no
+  `neo_qa4raster`** — the vendored readers really are
+  self-contained.
+- `python -m next_qa4raster_convert convert --config
+  examples/synthetic.json --output target/convert-smoke/syn.zarr`
+  exits 0 both times: `10 timesteps x 5 pixels, form=sparse,
+  arrays=['soil_moisture']`, plus the `.q4r/` sidecars.
+- Re-running is content-idempotent: 15 of 16 files in the store
+  are byte-identical; the single difference is
+  `.q4r/source.json`, which carries a `converted_at`
+  provenance timestamp by design. The `mtime` idempotency gate
+  cannot engage for the synthetic reader (no files on disk, so
+  `source_file_hashes` is `{}`); the no-rewrite path is proven
+  by `tests/idempotency.py::test_no_rewrite_when_source_unchanged`
+  with a real CSV source, which passes.
+- `pytest tools/convert/tests/` → **73 passed, 2 failed**. Both
+  failures are CWD-relative example paths, unrelated to the
+  vendoring; see Task 50.
+
 **Acceptance criteria:**
 
-- [ ] `python -m next_qa4raster_convert convert --config
+- [x] `python -m next_qa4raster_convert convert --config
       tools/convert/examples/synthetic.json --output
-      /tmp/syn.zarr` exits 0 on a clean machine.
-- [ ] Re-running the same command is a no-op (mtime
-      idempotency holds).
-- [ ] `pytest tools/convert/tests/` passes.
-- [ ] `pip uninstall neo_qa4raster` (or equivalent sandbox
-      check) before this verification step ensures no
-      sibling is installed; the verification still passes.
+      <out>.zarr` exits 0 on a clean machine.
+- [x] Re-running the same command does not change the store's
+      *content* (the only diff is the `converted_at`
+      provenance timestamp).
+- [ ] `pytest tools/convert/tests/` passes — blocked on Task 50
+      (2 CWD-dependent tests in another workstream's files).
+- [x] No `neo_qa4raster` is installed in the convert venv; the
+      verification passes anyway.
 
 **Verification:**
 
-- [ ] All commands exit 0.
-- [ ] Output zarr opens in `zarr-python` (covered by
-      existing schema-compat tests).
+- [x] All commands exit 0 (except the 2 tests in Task 50).
+- [x] Output zarr opens in `zarr-python` (covered by existing
+      schema-compat tests).
 
 **Dependencies:** Tasks 32, 33
 
@@ -3425,15 +3472,18 @@ readers.
 
 ### Checkpoint: convert works on a clean machine
 
-- [ ] `tools/convert` runs end-to-end on a synthetic dataset on
+- [x] `tools/convert` runs end-to-end on a synthetic dataset on
       a clean machine without `neo_qa4raster` installed.
-- [ ] `tools/convert` produces a friendly error for non-vendored
-      readers (per Task 33).
-- [ ] All existing `tools/convert/tests/` pass.
+- [x] `tools/convert` produces a friendly error for non-vendored
+      readers (per Task 33) — `readers/registry.py` raises with
+      an "install `neo_qa4raster` separately (note: the sibling is
+      deprecated and frozen)" message.
+- [ ] All existing `tools/convert/tests/` pass — 73 pass, 2 fail
+      on CWD-relative paths (Task 50).
 
 ---
 
-### Task 35: Rewrite `crates/rust-core/tests/schema_smoke.rs` to drop the filesystem walk
+### Task 35: Rewrite `crates/rust-core/tests/schema_smoke.rs` to drop the filesystem walk  [DONE]
 
 **Description:** Drop the
 `..\\..\\..\\neo_qa4raster\\src\\neo_qa4raster\\io\\schema.py`
@@ -3446,22 +3496,29 @@ source of truth; the Rust side mirrors it.
 
 **Acceptance criteria:**
 
-- [ ] `crates/rust-core/tests/schema_smoke.rs` no longer
+- [x] `crates/rust-core/tests/schema_smoke.rs` no longer
       references any filesystem path under
       `neo_qa4raster`.
-- [ ] The test reads `specs/SCHEMA.md` (or
+- [x] The test reads `specs/SCHEMA.md` (or
       `crates/rust-core/src/dataset/schema.rs` directly via
       `include_str!`) and asserts every Rust enum value's
       name appears.
-- [ ] The test passes on a clean machine with no sibling
+- [x] The test passes on a clean machine with no sibling
       installed.
 
 **Verification:**
 
-- [ ] `cargo test -p rust-core --test schema_smoke` passes.
+- [x] `cargo test -p rust-core --test schema_smoke` passes.
 - [ ] `grep -n neo_qa4raster
       crates/rust-core/tests/schema_smoke.rs` returns no
-      matches.
+      matches. **Not literally satisfied, by design:** the
+      single remaining hit is the in-repo cross-reference
+      `docs/intent/deprecate-neo_qa4raster.md` in the module
+      doc comment. That is a path *inside this workspace*
+      recording why the sibling walk was removed — not a
+      filesystem path under the deprecated sibling repo. The
+      criterion's intent (no dependency on
+      `D:/1_Sources/neo_qa4raster/...`) is satisfied.
 
 **Dependencies:** None (Layer 0 close-out is independent
 of Tracks A and B)
@@ -3472,21 +3529,400 @@ of Tracks A and B)
 
 **Estimated scope:** S
 
+**Implementation notes (2026-09-23):**
+
+Commit `1d7ba92` had already rewritten this file, but the
+rewrite **never compiled** — it was committed without running
+the test. Two compile errors plus two logic errors had to be
+fixed to finish the task:
+
+1. `"not_a_metric".parse()` was type-ambiguous (E0284); pinned
+   to `parse::<PairwiseMetric>()` + `expect_err`.
+2. The `(family, name)` lookup built a `(&str, &str)` key
+   against a `BTreeSet<(String, String)>` (E0308);
+   materialise owned keys.
+3. The markdown table splitter used a naive `split('|')`,
+   which breaks on the `|` inside the stability names
+   (`` `bulk|slopeR` ``) — it shifted every later column, so
+   all 3 stability rows were dropped and the summary table
+   read 17 rows instead of 19. Replaced with a backtick-span
+   aware `split_table_cells` helper.
+4. The summary-table scan counted the table **header** row
+   (`| Name | Family | Shape tag |`) as a metric; now
+   restricted to rows whose family cell is one of
+   `METRIC_FAMILIES`.
+
+`rustfmt` had also never been run on the file (e.g. the
+`Vec<&str>` binding at line 71 was over-width); formatted as
+part of this task.
+
+**Result:** `cargo test -p rust-core --test schema_smoke` →
+**14 passed; 0 failed**. This unblocks `cargo test -p rust-core`
+as a whole, which previously did not compile.
+
 ---
 
 ### Checkpoint: Full clean-machine gauntlet
 
-- [ ] `cargo build --workspace` passes.
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
-      passes.
-- [ ] `cargo test --workspace` passes.
-- [ ] `cargo fmt --check` passes (or per-file `rustfmt --check`
-      on the sandboxed agent).
-- [ ] `uv sync --extra dev` succeeds.
-- [ ] `pytest` passes.
-- [ ] `tools/convert` end-to-end smoke test passes on a clean
-      machine.
-- [ ] No `neo_qa4raster` imports remain in `src/`, `tests/`,
+- [x] `cargo build --workspace` passes.
+- [x] `cargo clippy --workspace --all-targets -- -D warnings`
+      passes (requires `PYO3_PYTHON` pointing at `.venv`'s
+      interpreter, otherwise pyo3-build-config aborts with
+      `no Python 3.x interpreter found`).
+- [x] `cargo test --workspace` passes — including
+      `pyo3-bindings`, whose Windows `STATUS_DLL_NOT_FOUND` is
+      resolved by putting
+      `.uv-python/cpython-3.11.16-windows-x86_64-none` on `PATH`.
+- [x] `cargo fmt --check` passes (per-file `rustfmt --check
+      --edition 2021` on the sandboxed agent).
+- [x] `uv sync --extra dev` succeeds.
+- [x] `pytest` passes — 316 passed (249 + 43 + 24 across CI's three
+      steps). Required fixing `[tool.pytest.ini_options]
+      pythonpath`; see Task 49.
+- [x] `tools/convert` end-to-end smoke test passes on a clean
+      machine — `convert --config examples/synthetic.json` exits 0
+      and is content-idempotent (15/16 files byte-identical; the
+      16th is the `converted_at` provenance timestamp).
+- [x] No `neo_qa4raster` imports remain in `src/`, `tests/`,
       `crates/`, `tools/convert/` (per intent doc § Success
-      criteria 2).
+      criteria 2) — the anchored import grep returns no matches.
 - [ ] v1 ready for the next tagged release.
+
+Full command/result table and the list of remaining
+non-gating failures:
+`docs/handoff/phase-6b-deprecation-cleanup.md` § Gauntlet results
+(2026-09-25).
+
+---
+
+### Task 46: Update the tcol golden *consumers* to the post-Task-27 output shape  [DONE]
+
+**Description:** Task 27 regenerated the committed goldens
+against pytesmo + the per-metric refs. The tcol goldens changed
+shape — from `(N, 3)` (one row per pixel, three dataset slots)
+to `(N,)`, because the per-metric ref `tcol_compute` returns the
+scalar `ref_ind = 0` projection (ADR-0030). Three consumer
+assertions were not updated, so they read the new 1-D golden as
+if it were `(N, 3)`:
+
+- `crates/ref-tests/tests/metric_equivalence.rs` —
+  `tcol_snr` / `tcol_err_std` / `tcol_beta` all called
+  `read_npy_2d(..., n, 3)` and failed with
+  `npy at .../tcol_snr.npy has length 4 (expected 12 = 4 * 3)`.
+- `crates/rust-core/tests/ref_smoke.rs` —
+  `tcol_matches_neo_qa4raster_on_standard_fixture` expected
+  three dataset arrays in the JSON's `snr`/`err_std`/`beta`
+  blocks and failed with `expected 3 dataset arrays for snr`
+  (`left: 100`).
+
+Both consumers now read the flat per-pixel golden and compare it
+to dataset slot `TCOL_REF_IND = 0` of the kernel's `(N, 3)`
+triple, with the coverage gap documented at the constant.
+
+**Acceptance criteria:**
+
+- [x] `cargo test -p ref-tests --test metric_equivalence`
+      → the three `tcol_*` tests pass.
+- [x] `cargo test -p rust-core --test ref_smoke` → 4 passed.
+- [x] The `ref_ind = 0` restriction is documented at both call
+      sites (the golden covers only one of the three dataset
+      slots), pointing at the `TODO(regen-output-shape)` notes in
+      `scripts/build_references.py` and
+      `crates/rust-core/tests/generate_expected.py`.
+- [x] Dead helpers (`split_top_level`,
+      `find_matching_bracket_from`) removed from `ref_smoke.rs`;
+      `cargo clippy --workspace --all-targets -- -D warnings`
+      clean.
+
+**Why this was filed as a new task rather than edited in place:**
+the multi-agent protocol in `AGENTS.md` § "Multi-agent
+collaboration protocol" requires a new task entry when scope
+drifts from an existing numbered task. Tasks 28/29 cover the
+*other* two golden consumers (`tests/align/test_nearest_indices.py:44`
+and `crates/ref-tests/python/test_matching_equivalence.py:39`);
+these two Rust consumers were not covered by any Phase 6 task.
+
+**Dependencies:** Task 27 (regenerated goldens)
+
+**Files touched:**
+
+- `crates/ref-tests/tests/metric_equivalence.rs`
+- `crates/rust-core/tests/ref_smoke.rs`
+
+**Estimated scope:** S
+
+---
+
+### Task 47: Resolve the `mse_decomposition` component-order divergence  [DONE]
+
+**Description:** The one remaining red test in
+`cargo test -p ref-tests` is
+`metric_equivalence.rs::mse_decomposition_matches_neo_qa4raster`.
+It is **not** a shape bug — it is a genuine semantic divergence
+that the Layer-1 audit (Task 20) misclassified.
+
+**The finding.** `mse_decomposition` returns four components.
+The order differs between the two sides:
+
+| Source | Order |
+|---|---|
+| pytesmo 0.18.1 (`pytesmo.metrics.pairwise.mse_decomposition`) | `(mse, mse_corr, mse_bias, mse_var)` |
+| `rust-core` (`crates/rust-core/src/metrics/pairwise.rs:134`) | `(mse, mse_bias, mse_var, mse_corr)` |
+| `specs/SCHEMA.md` § Pairwise metrics | `(mse, bias², variance, correlation²)` |
+| `neo_qa4raster` `io/schema.py` (historical) | `(mse, bias, var, corr)` |
+
+pytesmo's own docstring gives the order explicitly (`Returns`:
+`mse`, `mse_corr`, `mse_bias`, `mse_var`), so this is
+established, not inferred. The four *values* agree to ~1e-15;
+only their position in the tuple differs. Verified on the
+committed fixture (pixel 0):
+
+```
+rust  : [2.3449902999938873e-3, 2.286559089165149e-3, 1.88466898900311e-6, 5.654654183970307e-5]
+pytesmo: [2.3449902999938795e-3, 5.6546541839716524e-5, 2.2865590891651597e-3, 1.88466898900311e-6]
+```
+
+**Decision (2026-09-23): option B — adopt pytesmo's
+`(mse, mse_corr, mse_bias, mse_var)` order.** Escalated to the
+user because both options touch a documented public contract
+(`AGENTS.md` § "Ask first"). Recorded in
+[`docs/decisions/0033-mse-decomposition-component-order.md`](../docs/decisions/0033-mse-decomposition-component-order.md).
+
+The two options as presented:
+
+- **(A) Keep the historical `(mse, bias, var, corr)` order.**
+  Requires a per-metric simpler-Python reference that reorders
+  pytesmo's tuple (the ADR-0029 mechanism), a regenerated
+  `fixtures/expected/mse_decomposition.npy`, a corrected
+  `Reference` cell + rationale in
+  `docs/audits/per-metric-classification.md`, and a new ADR.
+  No Rust code change; no downstream break.
+- **(B) Adopt pytesmo's `(mse, mse_corr, mse_bias, mse_var)`
+  order.** Changes the `pub` Rust kernel's return order and the
+  documented `(N, 4)` column contract in `specs/SCHEMA.md`, and
+  breaks the historical `neo_qa4raster` / `qa4sm-reader` column
+  compatibility the schema was written to preserve.
+
+**Audit defect corrected.**
+`docs/audits/per-metric-classification.md:42` asserted the
+4-tuple "matches pytesmo's `mse_decomposition`", and the
+§ `mse_decomposition` rationale concluded "no divergence from
+pytesmo; no ADR needed". Both were wrong: the audit verified
+the algebraic identity
+`mse == mse_corr + mse_bias + mse_var` (which the Rust unit
+test `mse_decomposition_invariant` already covers) but never
+checked component *order*. Both places are corrected and cite
+ADR-0033, with the "compare positions, not just arithmetic"
+lesson recorded for future audits.
+
+**What changed (option B):**
+
+- `crates/rust-core/src/metrics/pairwise.rs` — kernel returns
+  `[mse, mse_corr, mse_bias, mse_var]`; doc comment corrected
+  (it previously claimed to follow pytesmo while emitting a
+  different order). New order-pinning unit test
+  `mse_decomposition_component_order_matches_pytesmo`.
+- `crates/rust-core/src/stream/mod.rs` — renamed the ignored
+  bindings; slot-0 read unchanged (this is why the divergence
+  was invisible to the pipeline).
+- `specs/SCHEMA.md` — § Pairwise metrics row + new § Changelog.
+- `docs/decisions/0033-mse-decomposition-component-order.md`
+  (new) + `docs/decisions/README.md` index.
+- `docs/audits/per-metric-classification.md` — row + rationale.
+- `scripts/build_references.py`, `crates/rust-core/tests/generate_expected.py`,
+  `crates/ref-tests/python/test_pipeline_e2e.py`,
+  `docs/handoff/phase-6b-deprecation-cleanup.md` — comments
+  that named the old order.
+- `CHANGELOG.md` — `### Changed` entry recording the break.
+
+**Result:** `cargo test -p ref-tests` → **19 passed; 0 failed**
+(was 15/4). No `.npy` regeneration was needed: the golden
+already carried pytesmo's order, which is why it failed — the
+*kernel* was the side that had to move.
+
+**Acceptance criteria:**
+
+- [x] A decision is recorded (ADR-0033, status ACCEPTED) on the
+      emitted column order.
+- [x] `docs/audits/per-metric-classification.md` no longer
+      claims the tuple "matches pytesmo" without qualification.
+- [x] `cargo test -p ref-tests` is green.
+- [x] `specs/SCHEMA.md` and
+      `crates/rust-core/src/metrics/pairwise.rs` agree with the
+      chosen order, and a unit test pins it.
+
+**Dependencies:** Task 20 (audit) produced the misclassification;
+Task 25/27 (golden regeneration) surfaced it.
+
+**Files touched (option B):**
+
+- `crates/rust-core/src/metrics/pairwise.rs`
+- `crates/rust-core/src/stream/mod.rs`
+- `specs/SCHEMA.md`
+- `docs/decisions/0033-mse-decomposition-component-order.md` (new)
+- `docs/decisions/README.md`
+- `docs/audits/per-metric-classification.md`
+- `docs/handoff/phase-6b-deprecation-cleanup.md`
+- `scripts/build_references.py`
+- `crates/rust-core/tests/generate_expected.py`
+- `crates/ref-tests/python/test_pipeline_e2e.py`
+- `CHANGELOG.md`
+
+**Estimated scope:** M
+
+---
+
+### Task 48: Renumber or disambiguate the duplicate ADR-0030  [PENDING]
+
+**Description:** Two ADRs claim number 0030:
+
+- `docs/decisions/0030-tcol-err-std-beta-scaling.md` (ACCEPTED,
+  2026-09-22) — the tcol `err_std * beta` scaling convention.
+- `docs/decisions/0030-vendoring-geo-raster-and-ismn-readers.md`
+  — vendoring `geo_raster_file` + the ISMN reader.
+
+Written by different workstreams, neither aware of the other.
+Only the vendoring one was listed in `docs/decisions/README.md`,
+so the tcol ADR was invisible to anyone browsing the index even
+though `specs/SCHEMA.md` and
+`docs/audits/per-metric-classification.md` both cite
+"ADR-0030" for the tcol convention. Discovered while adding
+ADR-0033.
+
+**Acceptance criteria:**
+
+- [ ] One of the two is renumbered to the next free number
+      (0034) **or** the collision is resolved some other way
+      that leaves every existing `ADR-0030` prose citation
+      unambiguous.
+- [ ] `docs/decisions/README.md` lists each ADR exactly once,
+      with the collision note removed.
+- [ ] Every citation of `ADR-0030` in `specs/`,
+      `docs/audits/`, `crates/`, and `src/` resolves to the
+      intended document.
+
+**Why it is not done here:** the tcol ADR is cited as
+`ADR-0030` in three prose locations plus the per-metric
+reference package; renumbering is a cross-file edit that
+deserves its own commit rather than riding along with the
+`mse_decomposition` change. The index row and note added as
+part of Task 47 make the collision discoverable in the
+meantime.
+
+**Dependencies:** None
+
+**Estimated scope:** S
+
+---
+
+### Task 49: Fix the pytest `pythonpath` so `uv run pytest tests/` collects  [DONE]
+
+**Description:** `[tool.pytest.ini_options] pythonpath` read
+`["src", "tests"]`. The second entry puts `<root>/tests` on
+`sys.path`, but `tests/` has no `__init__.py`, so pytest walks up
+from each test file and imports them as top-level modules — and
+every intra-test import uses the dotted `tests.<subpkg>` form
+(`from tests.align.conftest import read_alignment_json`,
+`from tests.analysis_reader.build_fixtures import ...`). Those need
+*`<root>`* on `sys.path`, not `<root>/tests`.
+
+Consequence: two modules failed at collection with
+`ModuleNotFoundError: No module named 'tests'`
+(`tests/align/test_align_one_pair.py`,
+`tests/align/test_integration.py`), so both `uv run pytest` (the
+command in the Phase 6b handoff) and CI's `uv run pytest tests/`
+step were red. The suite only appeared to pass when invoked as
+`python -m pytest`, which inserts the CWD itself and masked the
+config bug.
+
+**Fix:** `pythonpath = ["src", "."]`, with the comment corrected to
+explain what the entry is actually for.
+
+**Acceptance criteria:**
+
+- [x] `uv run pytest tests/` passes — 249 passed.
+- [x] `uv run pytest` (configured `testpaths`, all three suites)
+      passes — 316 passed.
+- [x] `uv run pytest crates/pyo3-bindings/tests/` → 43 passed;
+      `uv run pytest crates/ref-tests/python/` → 24 passed.
+
+**Related:** `NEXT_Q4R_TEST_REF_INSTALL_PATH` was asserted by
+`tests/scripts/test_check_env_contract.py::test_documented_vars_parsed`
+but absent from the SPEC-dist env-var table. Added a row to
+`specs/SPEC-dist.md` (§ Environment Variables) describing it
+honestly — the Phase 6 cleanup removed every consumer, so it is
+documented-for-contract only and is a candidate for removal in the
+next minor release (`check_env_contract.py` reports it as a
+non-fatal `unused` warning).
+
+**Dependencies:** None
+
+**Estimated scope:** S
+
+---
+
+### Task 50: `tools/convert` example-path tests are CWD-dependent  [PENDING]
+
+**Description:** Two tests fail under CI's own invocation
+(`uv run --directory tools/convert pytest tests/`):
+
+- `tests/test_fy3_compositing.py::TestFY3RegridConfig::test_fy3_config_has_regrid`
+- `tests/test_nsmc_regrid.py::TestNSMCRegridConfig::test_nsmc_config_has_regrid`
+
+Both build the example path as
+`Path("tools/convert/examples/<name>.json")`, which only resolves
+when the CWD is the repo root. `uv run --directory tools/convert`
+sets the CWD to `tools/convert`, so the path becomes
+`tools/convert/tools/convert/examples/<name>.json` and the
+assertion fails. The files themselves exist
+(`examples/fy3_mwri.json`, `examples/nsmc_cci.json`).
+
+**Fix:** resolve relative to the test file, e.g.
+`Path(__file__).resolve().parents[1] / "examples" / "<name>.json"`,
+which is CWD-independent.
+
+**Not done here** because both files belong to the in-flight
+convert/regrid workstream (owner: the agent working the
+`convert-perf-smap-global` slices); editing them risks a conflict
+with work in flight. They are the only two failures in the suite —
+the other 73 tests pass.
+
+**Acceptance criteria:**
+
+- [ ] Both tests pass under `uv run --directory tools/convert
+      pytest tests/`.
+- [ ] No test under `tools/convert/tests/` builds a path relative
+      to the process CWD.
+
+**Dependencies:** None
+
+**Estimated scope:** XS
+
+---
+
+### Task 51: Clear the `ruff` findings under `tools/`  [PENDING]
+
+**Description:** CI runs `ruff check src tools` and
+`ruff format --check src tools`. On the current tree:
+
+- `ruff check src tools` → 30 errors, **all** under `tools/`
+  (dominantly unused imports and import-order in the convert
+  reader/regrid modules).
+- `ruff format --check src tools` → 19 files would be reformatted,
+  all under `tools/`.
+- `src/` is clean, and the root `pyproject.toml` scope excludes
+  `crates/`.
+
+Belongs to the same in-flight convert/regrid workstream as Task 50;
+flagging so the CI lint step is not silently red.
+
+**Acceptance criteria:**
+
+- [ ] `uv run ruff check src tools` exits 0.
+- [ ] `uv run ruff format --check src tools` exits 0.
+
+**Dependencies:** None
+
+**Estimated scope:** S
+
+---

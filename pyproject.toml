@@ -118,11 +118,17 @@ package = true
 # Test discovery: pytest collects from `tests/` and from each
 # member crate's `tests/` directory (mapped via rootdir).
 testpaths = ["tests", "crates/ref-tests/python", "crates/pyo3-bindings/tests"]
-# ``tests`` is on the path so align's property tests can import
-# the shared ``conftest.py`` helper (``from tests.align.conftest
-# import read_alignment_json``) without path-tweaking each call.
-# ``src`` is the main package root.
-pythonpath = ["src", "tests"]
+# The repo root is on the path so the `tests` package is importable
+# as `tests.<subpackage>` — align's property tests and the
+# analysis-reader fixtures use that form (e.g. `from
+# tests.align.conftest import read_alignment_json`, `from
+# tests.analysis_reader.build_fixtures import ...`) without
+# path-tweaking each call. Earlier this read `"tests"`, which put
+# `<root>/tests` on the path instead of `<root>` and therefore did
+# not enable that import at all: the suite only passed when invoked
+# as `python -m pytest`, which inserts the CWD itself. `src` is the
+# main package root.
+pythonpath = ["src", "."]
 
 [tool.ruff]
 line-length = 100

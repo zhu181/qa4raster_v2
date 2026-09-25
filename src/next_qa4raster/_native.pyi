@@ -43,8 +43,9 @@ __all__ = [
 ]
 
 class PairwiseMetric:
-    """One pairwise metric, named to match ``PAIRWISE_METRICS`` in
-    ``neo_qa4raster/src/neo_qa4raster/io/schema.py``.
+    """One pairwise metric, named to match the authoritative inventory
+    in ``specs/SCHEMA.md`` § Pairwise metrics (mirrored by
+    ``crates/rust-core/src/dataset/schema.rs``).
     """
 
     PEARSON_R: PairwiseMetric
