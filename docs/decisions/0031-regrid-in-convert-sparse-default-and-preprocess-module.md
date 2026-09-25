@@ -26,7 +26,7 @@ with:
 Each of these lives on a different native grid. The grid-equality
 check in `align` fails on the first attempt, so the entire
 cross-validation pipeline halts before any temporal matching or
-metric computation runs. ADR-0030 closed the *reader* gap (the
+metric computation runs. ADR-0034 closed the *reader* gap (the
 vendored `geo_raster_file` + `ismn_stm` readers), but the
 *spatial* gap remains: convert produces per-dataset native-grid
 zarr, and nothing in the pipeline can reconcile them.
@@ -302,11 +302,11 @@ iterates over land pixels only.
   v1 commitment; any future "validate ISMN-as-reference"
   scenario would need a v2 re-spec. Out of scope for now.
 - **Negative:** Vendored readers in `geo_raster_file` and
-  `ismn_stm` (per ADR-0030) need to be taught the
+  `ismn_stm` (per ADR-0034) need to be taught the
   regrid-to-SMAP-grid step. This is a meaningful change to
   the vendored code — the existing readers produce
   native-grid outputs. The vendoring provenance
-  (ADR-0030 cross-references) must be updated to reflect
+  (ADR-0034 cross-references) must be updated to reflect
   the additional transform.
 
 ## Cross-references
@@ -338,7 +338,7 @@ iterates over land pixels only.
   — superseded in part by this ADR for the spatial
   responsibility (which now lives in `convert`); the
   temporal-matching responsibility remains in `align`.
-- [`docs/decisions/0030-vendoring-geo-raster-and-ismn-readers.md`](0030-vendoring-geo-raster-and-ismn-readers.md)
+- [`docs/decisions/0034-vendoring-geo-raster-and-ismn-readers.md`](0034-vendoring-geo-raster-and-ismn-readers.md)
   — the reader-side precedent this ADR builds on; the
   vendored `geo_raster_file` and `ismn_stm` need to learn
   the regrid-to-SMAP-grid step.

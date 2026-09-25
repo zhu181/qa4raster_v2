@@ -33,7 +33,7 @@ READER_REGISTRY: dict[str, type[BaseReader]] = {
     "synthetic": SyntheticReader,
     "csv_stations": CsvStations,
     "geo_raster_file": GeoRasterFileReader,
-    "ismn_stm": IsmnStmReader,  # ADR-0030: ISMN data_separate_files_header (STM-direct, no pyarrow)
+    "ismn_stm": IsmnStmReader,  # ADR-0034: ISMN data_separate_files_header (STM-direct, no pyarrow)
 }
 
 

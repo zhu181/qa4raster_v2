@@ -43,11 +43,11 @@ dependencies = [
     "pandas>=2.2",
     "pyyaml",
     # h5py>=3.10 enables the vendored geo_raster_file reader's
-    # hdf5_smap format branch (per ADR-0030 / commit 96f9b72,
+    # hdf5_smap format branch (per ADR-0034 / commit 96f9b72,
     # used to ingest F:\DATA\smap\ SMAP L3 SPL3SMP_E files).
     # New runtime dep, gated on AGENTS.md "Ask first" -- user
     # confirmed. Does NOT pull in pyarrow; the ISMN reader goes
-    # STM-direct per ADR-0030.
+    # STM-direct per ADR-0034.
     "h5py>=3.10",
     # scipy>=1.13 provides ndimage.map_coordinates for bilinear
     # regridding of NSMC / ESA CCI data onto the SMAP 9 km

@@ -4,7 +4,7 @@ date: 2026-09-22
 source-of-truth: docs/intent/deprecate-neo_qa4raster.md
 ---
 
-# ADR-0030: Vendoring `geo_raster_file` and adding an ISMN STM-direct reader close the SMAP / FY-3 / NSMC / ISMN gaps in `convert` v1
+# ADR-0034: Vendoring `geo_raster_file` and adding an ISMN STM-direct reader close the SMAP / FY-3 / NSMC / ISMN gaps in `convert` v1
 
 ## Context
 
@@ -180,7 +180,7 @@ is missing.
   are not reimplementing, we are vendoring, but the gap closure
   is real. A follow-up doc-refresh should rephrase the item to
   "the documented subset is now vendored; future reader additions
-  are scoped per audit" so the intent doc reflects the post-0030
+  are scoped per audit" so the intent doc reflects the post-0034
   state without contradicting it.
 
 ## Cross-references

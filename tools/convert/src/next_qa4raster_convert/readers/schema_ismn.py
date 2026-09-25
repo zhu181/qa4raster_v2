@@ -7,7 +7,7 @@ no sibling-package imports, no new runtime deps. The on-disk filename
 convention is documented inline.
 
 Used by :mod:`.parser_ismn` (vendored) and :class:`.ismn_stm.IsmnStmReader`
-(this repo's STM-direct reader, per ADR-0030).
+(this repo's STM-direct reader, per ADR-0034).
 """
 
 from __future__ import annotations

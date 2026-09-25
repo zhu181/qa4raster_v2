@@ -1,4 +1,4 @@
-"""Smoke tests for the vendored ``ismn_stm`` reader (ADR-0030).
+"""Smoke tests for the vendored ``ismn_stm`` reader (ADR-0034).
 
 Exercises the STM-direct path end-to-end with synthetic on-disk
 fixtures: builds a fake ``<root>/<Network>/<Station>/*.stm`` tree

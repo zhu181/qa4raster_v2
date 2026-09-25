@@ -1,4 +1,4 @@
-"""ISMN STM-direct reader per ADR-0030.
+"""ISMN STM-direct reader per ADR-0034.
 
 Reads ISMN ``data_separate_files_header`` exports directly from disk — no
 parquet intermediate, no pyarrow dependency.

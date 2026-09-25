@@ -119,10 +119,10 @@ phase:
    exercises both modes.
 
 2. **Vendored-reader regrid-to-SMAP integration.**
-   `SPEC-convert.md` rev D specifies the contract; ADR-0030's
+   `SPEC-convert.md` rev D specifies the contract; ADR-0034's
    vendored `geo_raster_file` and `ismn_stm` readers need to
    learn the regrid step. The cross-vendoring-provenance
-   paperwork (per ADR-0030 § Consequences) needs a follow-up
+   paperwork (per ADR-0034 § Consequences) needs a follow-up
    update — flag it in the implementation task.
 
 3. **Sparse dense-form legacy fixtures.**

@@ -562,7 +562,7 @@ Decisions resolved by user confirmation during draft review:
    keeps the whole pipeline on one format. Required dependencies:
    `zarr-python>=3`.
 
-5. **Vendored readers cover SMAP, FY-3, NSMC, ISMN (per ADR-0030).**
+5. **Vendored readers cover SMAP, FY-3, NSMC, ISMN (per ADR-0034).**
    The convert package ships with four vendored readers:
    - `synthetic` (deterministic sinusoid, no I/O; smoke tests).
    - `csv_stations` (long-format CSV per station).
@@ -588,7 +588,7 @@ Decisions resolved by user confirmation during draft review:
    ("reimplementing the full reader registry") is satisfied by
    vendoring rather than reimplementing.
 
-   Cross-references: ADR-0030,
+   Cross-references: ADR-0034,
    [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md).
 
 6. **Regrid-to-SMAP-grid lives in `convert` (per ADR-0031).** Every
@@ -665,7 +665,7 @@ Decisions resolved by user confirmation during draft review:
   contract changed.
 - Resolved Decision #5: Vendored readers cover SMAP, FY-3, NSMC,
   ISMN. Per
-  [`docs/decisions/0030-vendoring-geo-raster-and-ismn-readers.md`](../docs/decisions/0030-vendoring-geo-raster-and-ismn-readers.md).
+  [`docs/decisions/0034-vendoring-geo-raster-and-ismn-readers.md`](../docs/decisions/0034-vendoring-geo-raster-and-ismn-readers.md).
   Adds `geo_raster_file` (vendored from deprecated sibling, covers
   `hdf5_smap` + `geotiff_strip` + `envi_bsq` formats) and `ismn_stm`
   (new STM-direct reader, no pyarrow). `DatasetConfig` grows a

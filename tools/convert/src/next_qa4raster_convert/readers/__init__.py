@@ -12,11 +12,11 @@ from the deprecated sibling
 replaced by plain `np.asarray(...)`. See module docstrings for
 provenance per file.
 
-Per ADR-0030, the ISMN reader is vendored as
+Per ADR-0034, the ISMN reader is vendored as
 :mod:`.ismn_stm` with the sibling's :mod:`.parser_ismn` + :mod:`.schema_ismn`
 vendored alongside; the sibling's pyarrow + parquet-cache path is
 deliberately not vendored. See
-[`docs/decisions/0030-vendoring-geo-raster-and-ismn-readers.md`](../../../../../docs/decisions/0030-vendoring-geo-raster-and-ismn-readers.md).
+[`docs/decisions/0034-vendoring-geo-raster-and-ismn-readers.md`](../../../../../docs/decisions/0034-vendoring-geo-raster-and-ismn-readers.md).
 
 Public surface re-exported for callers:
 
