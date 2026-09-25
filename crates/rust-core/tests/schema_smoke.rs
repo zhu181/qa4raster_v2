@@ -40,6 +40,10 @@ use rust_core::dataset::schema::{
 /// so the test stays self-contained (no runtime filesystem walk).
 const SCHEMA_SPEC: &str = include_str!("../../../specs/SCHEMA.md");
 
+/// The three metric families the spec's inventory tables use, in
+/// `(family, name, shape_tag)` row order.
+const METRIC_FAMILIES: [&str; 3] = ["pairwise", "tcol", "stability"];
+
 /// Every metric name produced by the Rust schema (in schema-stable
 /// order, for nicer failure messages).
 fn rust_metric_names() -> Vec<&'static str> {
@@ -67,12 +71,18 @@ fn rust_inventory() -> Vec<(&'static str, &'static str)> {
 
 #[test]
 fn pairwise_metric_names_are_unique_and_non_empty() {
-    let names: Vec<&str> = PairwiseMetric::all().iter().map(|m| m.metric_name()).collect();
+    let names: Vec<&str> = PairwiseMetric::all()
+        .iter()
+        .map(|m| m.metric_name())
+        .collect();
     // None of the existing names is the empty string, but we want the
     // build to fail loudly if a future variant accidentally returns
     // one rather than silently passing `BTreeSet` deduplication.
     for n in &names {
-        assert!(!n.is_empty(), "PairwiseMetric::metric_name() returned an empty string");
+        assert!(
+            !n.is_empty(),
+            "PairwiseMetric::metric_name() returned an empty string"
+        );
     }
     let unique: BTreeSet<&str> = names.iter().copied().collect();
     assert_eq!(
@@ -86,7 +96,10 @@ fn pairwise_metric_names_are_unique_and_non_empty() {
 fn tcol_metric_names_are_unique_and_non_empty() {
     let names: Vec<&str> = TcolMetric::all().iter().map(|m| m.metric_name()).collect();
     for n in &names {
-        assert!(!n.is_empty(), "TcolMetric::metric_name() returned an empty string");
+        assert!(
+            !n.is_empty(),
+            "TcolMetric::metric_name() returned an empty string"
+        );
     }
     let unique: BTreeSet<&str> = names.iter().copied().collect();
     assert_eq!(
@@ -98,9 +111,15 @@ fn tcol_metric_names_are_unique_and_non_empty() {
 
 #[test]
 fn stability_metric_names_are_unique_and_non_empty() {
-    let names: Vec<&str> = StabilityMetric::all().iter().map(|m| m.metric_name()).collect();
+    let names: Vec<&str> = StabilityMetric::all()
+        .iter()
+        .map(|m| m.metric_name())
+        .collect();
     for n in &names {
-        assert!(!n.is_empty(), "StabilityMetric::metric_name() returned an empty string");
+        assert!(
+            !n.is_empty(),
+            "StabilityMetric::metric_name() returned an empty string"
+        );
     }
     let unique: BTreeSet<&str> = names.iter().copied().collect();
     assert_eq!(
@@ -116,12 +135,15 @@ fn no_metric_name_collides_across_families() {
     // Pairwise, then Tcol. A name that exists in two families would
     // resolve to the wrong `SchemaKind` for one of them. Catching
     // this at test time keeps the dispatch order honest.
-    let pairwise: BTreeSet<&str> =
-        PairwiseMetric::all().iter().map(|m| m.metric_name()).collect();
-    let tcol: BTreeSet<&str> =
-        TcolMetric::all().iter().map(|m| m.metric_name()).collect();
-    let stability: BTreeSet<&str> =
-        StabilityMetric::all().iter().map(|m| m.metric_name()).collect();
+    let pairwise: BTreeSet<&str> = PairwiseMetric::all()
+        .iter()
+        .map(|m| m.metric_name())
+        .collect();
+    let tcol: BTreeSet<&str> = TcolMetric::all().iter().map(|m| m.metric_name()).collect();
+    let stability: BTreeSet<&str> = StabilityMetric::all()
+        .iter()
+        .map(|m| m.metric_name())
+        .collect();
 
     for name in &pairwise {
         assert!(
@@ -251,7 +273,9 @@ fn metric_kind_dispatcher_returns_none_for_unknown_names() {
     // `FromStr` on the bad input should produce the same
     // `UnknownMetric { family: "pairwise", .. }` error so callers
     // can render a useful message.
-    let err: UnknownMetric = "not_a_metric".parse().unwrap_err();
+    let err: UnknownMetric = "not_a_metric"
+        .parse::<PairwiseMetric>()
+        .expect_err("`not_a_metric` must not parse as a PairwiseMetric variant");
     assert_eq!(err.family, "pairwise");
 }
 
@@ -397,6 +421,44 @@ fn total_metric_count_matches_spec_inventory_table() {
     );
 }
 
+/// Split a markdown table row into its trimmed cell values.
+///
+/// A plain `split('|')` is wrong for this spec: the stability metric
+/// names contain a literal `|` inside a code span
+/// (`` `bulk|slopeR` ``), which would otherwise be read as a cell
+/// boundary and shift every later column. Track backtick spans and
+/// only treat a `|` outside a span as a separator.
+///
+/// The empty leading / trailing cells produced by the row's outer
+/// `|` characters are dropped; interior empty cells are preserved.
+fn split_table_cells(line: &str) -> Vec<String> {
+    let mut cells: Vec<String> = Vec::new();
+    let mut buf = String::new();
+    let mut in_code = false;
+    for c in line.trim().chars() {
+        match c {
+            '`' => {
+                in_code = !in_code;
+                buf.push(c);
+            }
+            '|' if !in_code => {
+                cells.push(buf.trim().to_string());
+                buf.clear();
+            }
+            _ => buf.push(c),
+        }
+    }
+    cells.push(buf.trim().to_string());
+
+    while cells.first().is_some_and(|c| c.is_empty()) {
+        cells.remove(0);
+    }
+    while cells.last().is_some_and(|c| c.is_empty()) {
+        cells.pop();
+    }
+    cells
+}
+
 /// Count markdown table rows whose second column equals `family`.
 /// The spec's pairwise / tcol / stability tables all use a
 /// "Name | Family | Shape tag" layout, but they each appear in two
@@ -414,15 +476,8 @@ fn count_table_rows_for_family(family: &str) -> usize {
             if !trimmed.starts_with('|') || !trimmed.ends_with('|') {
                 return false;
             }
-            let cells: Vec<&str> = trimmed
-                .split('|')
-                // The leading/trailing empty cells come from the
-                // outer `|`s; drop them so the metric name is at
-                // index 0 and the family is at index 1.
-                .filter(|s| !s.is_empty())
-                .map(|s| s.trim())
-                .collect();
-            cells.get(1).copied() == Some(family)
+            let cells = split_table_cells(trimmed);
+            cells.get(1).map(String::as_str) == Some(family)
         })
         .count()
 }
@@ -454,13 +509,16 @@ fn inventory_table_rows_match_rust_metric_names_one_for_one() {
         if !trimmed.ends_with('|') {
             continue;
         }
-        let cells: Vec<String> = trimmed
-            .split('|')
-            .filter(|s| !s.is_empty())
-            .map(|s| s.trim().trim_matches('`').to_string())
+        let cells: Vec<String> = split_table_cells(trimmed)
+            .into_iter()
+            .map(|s| s.trim_matches('`').to_string())
             .collect();
-        // Expected layout: `| `name` | family | `shape` |`
-        if cells.len() == 3 {
+        // Expected layout: `| `name` | family | `shape` |`. Restrict
+        // to rows whose family cell is one of the three metric
+        // families so the table header (`| Name | Family | Shape tag |`)
+        // and any unrelated 3-column table further down the spec
+        // cannot inflate the inventory count.
+        if cells.len() == 3 && METRIC_FAMILIES.contains(&cells[1].as_str()) {
             spec_rows.push((cells[1].clone(), cells[0].clone()));
         }
     }
@@ -481,8 +539,10 @@ fn inventory_table_rows_match_rust_metric_names_one_for_one() {
 
     for entry in &rust {
         let (family, name) = entry;
+        // `spec_set` holds owned `String`s (the spec is only available
+        // as `&str` at compile time), so materialise the lookup key.
         assert!(
-            spec_set.contains(&(*family, *name)),
+            spec_set.contains(&((*family).to_string(), (*name).to_string())),
             "rust-core metric ({family}, {name}) is missing from the \
              `Inventory shape summary` table in specs/SCHEMA.md",
         );
