@@ -3975,8 +3975,8 @@ branch only engages when the caller passes exactly the SMAP
 land-pixel grid. `test_geo_raster_file.py` now patches
 `land_pixel_ids` down to a two-pixel grid, stubs the GeoTIFF decoder,
 and drives the path end to end, plus unit-covers `_read_swath_var`.
-That excursion found three defects, filed as Tasks 52–54; the one not
-yet fixed carries a strict `xfail`.
+That excursion found three defects, filed as Tasks 52–54 and all fixed
+in the follow-up session that same day.
 
 **Acceptance criteria:**
 
@@ -3990,7 +3990,9 @@ counted)
 
 ---
 
-### Task 52: FY-3 regrid composites to all-NaN (`asi8` unit mismatch)  [PENDING]
+### Task 52: FY-3 regrid composites to all-NaN (`asi8` unit mismatch)  [DONE]
+
+Owner: user-approved follow-up to the Phase 6 gauntlet (this session).
 
 **Description:** `_read_regrid` computes
 
@@ -4033,18 +4035,43 @@ relevant contract and should record the convention before the code
 changes.
 
 **Evidence:**
-`tools/convert/tests/test_geo_raster_file.py::test_fy3_regrid_read_composites_swath_files`,
-currently `@pytest.mark.xfail(strict=True)`. It asserts the correct
-behaviour (finite values, mean 0.40), so a fix flips it to XPASS and
-forces the marker off.
+`tools/convert/tests/test_geo_raster_file.py::test_fy3_regrid_read_composites_swath_files`
+asserted the correct behaviour (finite values, mean 0.40) behind
+`@pytest.mark.xfail(strict=True)` while the bug was live; the fix
+removed the marker.
+
+**Fixed (2026-09-25).** Both defects were in one expression, and the fix
+settles both by routing *every* epoch-ns conversion through one helper.
+
+- Moved the conversion into a new leaf module,
+  `next_qa4raster_convert/timeaxis.py::to_time_ns`, which is now the
+  single place the convention lives. `converter.py`'s private
+  `_to_time_ns` was the same function, so it moved rather than being
+  duplicated — duplicating the convention is exactly how the two sides
+  drifted apart.
+- **Convention chosen:** int64 nanoseconds since the Unix epoch, with
+  **naive timestamps read as UTC**. That is what `convert` already
+  documents for the output `time` array (OQ1 = A), what
+  `align`/`preprocess` assume when they read ns back
+  (`datetime.fromtimestamp(ns / 1e9, tz=UTC)`), and what the helper
+  already did. FY-3 now uses it instead of `datetime.timestamp()`,
+  which reads naive datetimes as *local* time.
+- `target_times_ns = to_time_ns(times)`, and the swath entries are built
+  from that same array, so the two sides cannot diverge again.
+- `specs/SPEC-convert.md` rev E records the convention under Resolved
+  Decisions #6 (including the "never use `.asi8` directly" rule) and in
+  the Changelog.
+- The test now passes with the 12 h spec-default window; the temporary
+  24 h width it needed while the bug was live is gone.
 
 **Acceptance criteria:**
 
-- [ ] The FY-3 `geotiff_strip` regrid path returns non-NaN composites
-      for in-window swaths.
-- [ ] Swath and target timestamps use one documented convention.
-- [ ] `specs/SPEC-convert.md` records that convention.
-- [ ] The `xfail` marker and its reason are removed.
+- [x] The FY-3 `geotiff_strip` regrid path returns non-NaN composites
+      for in-window swaths — the test asserts a finite mean of 0.40.
+- [x] Swath and target timestamps use one documented convention —
+      `timeaxis.to_time_ns`, naive-read-as-UTC, ns since epoch.
+- [x] `specs/SPEC-convert.md` records that convention — rev E, #6.
+- [x] The `xfail` marker and its reason are removed.
 
 **Dependencies:** None
 
@@ -4052,7 +4079,9 @@ forces the marker off.
 
 ---
 
-### Task 53: `_read_regrid` native-read fallback recurses forever  [PENDING]
+### Task 53: `_read_regrid` native-read fallback recurses forever  [DONE]
+
+Owner: user-approved follow-up to the Phase 6 gauntlet (this session).
 
 **Description:** When the caller's grid length does not match
 `len(land_pixel_ids)`, `_read_regrid` logs a warning and degrades:
@@ -4077,10 +4106,25 @@ Reproduction: build a `geotiff_strip` dataset with
 the dispatch and the fallback call it, so the fallback cannot
 re-enter the dispatch.
 
+**Fixed (2026-09-25).** Exactly that split: `read()` is now a thin
+dispatcher and `_read_native()` holds the former body. Both fallbacks in
+`_read_regrid` (grid mismatch, and a format with no regrid path) call
+`_read_native`; only the dispatcher calls `_read_regrid`.
+`_read_native`'s docstring states the invariant, so the next person
+adding a fallback cannot reintroduce the recursion.
+
+New test
+`test_regrid_read_falls_back_to_native_once_on_grid_mismatch` drives an
+`envi_bsq` dataset that *also* sets `regrid_target_grid`, so the
+fallback runs the real native reader and the returned data can be
+asserted rather than merely "it did not crash". Verified load-bearing:
+flipping the fallback back to `self.read(...)` makes it fail with
+`RecursionError`. The warning is asserted to appear exactly once.
+
 **Acceptance criteria:**
 
-- [ ] A mismatched grid falls back to a native read exactly once.
-- [ ] A test covers the mismatch path and asserts it terminates.
+- [x] A mismatched grid falls back to a native read exactly once.
+- [x] A test covers the mismatch path and asserts it terminates.
 
 **Dependencies:** None
 
@@ -4088,7 +4132,10 @@ re-enter the dispatch.
 
 ---
 
-### Task 54: `pandas` is an undeclared `tools/convert` dependency  [PENDING]
+### Task 54: `pandas` is an undeclared `tools/convert` dependency  [DONE]
+
+Owner: user-approved follow-up to the Phase 6 gauntlet (this session).
+Applied after explicit user approval, per AGENTS.md "Ask first".
 
 **Description:** Three vendored modules import pandas at module import
 time (`readers/geo_raster_file.py`, `readers/ismn_stm.py`,
@@ -4106,19 +4153,34 @@ That would falsify Task 34's clean-machine claim, so it is worth
 closing before the next tagged release.
 
 This is an AGENTS.md **"Ask first"** item (adding a dependency), so it
-is filed rather than applied. `pandas>=2.2` is already a direct
+was filed rather than applied. `pandas>=2.2` is already a direct
 dependency of the root project with a spec-approved rationale
-(SPEC-preprocess.md § Tech Stack), so the same floor is the natural
-choice here.
+(SPEC-preprocess.md § Tech Stack), so the same floor was used here.
+
+**Fixed (2026-09-25).** `pandas>=2.2` added to
+`tools/convert/pyproject.toml` with a comment recording why it is
+required, why it was missing, and the pandas-3 `datetime64[us]` gotcha
+that Task 52 ran into. `SPEC-convert.md` rev E records the declaration.
 
 **Acceptance criteria:**
 
-- [ ] `tools/convert/pyproject.toml` declares pandas with a
+- [x] `tools/convert/pyproject.toml` declares pandas with a
       rationale comment.
-- [ ] A fresh `uv sync` in `tools/convert/` produces a venv in which
-      `import next_qa4raster_convert` succeeds.
+- [x] A fresh venv built from **exactly** the declared dependency list
+      imports the package. Verified with a new Python 3.11 venv
+      (`uv venv` + `uv pip install "zarr>=3.0" "numpy>=2.0"
+      "pandas>=2.2" pyyaml "h5py>=3.10" "scipy>=1.13"`), which resolved
+      `pandas 3.0.6` *as a declared dependency*, then
+      `PYTHONPATH=tools/convert/src python -c "import
+      next_qa4raster_convert"` → `import OK 0.1.0-dev`.
+      **Caveat:** a literal `uv sync` inside `tools/convert/` still
+      cannot run under the agent sandbox — setuptools' editable build
+      removes its own tmp dir and the sandbox denies the
+      `chmod`/`rmtree` (`PermissionError: [WinError 5]`). This is the
+      packaging-level equivalent, not the exact command; a human or CI
+      run should still confirm the plain `uv sync`.
 
-**Dependencies:** None (user approval required)
+**Dependencies:** None (user approval granted)
 
 **Estimated scope:** XS
 

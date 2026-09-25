@@ -157,6 +157,7 @@ from next_qa4raster_convert.grids.regrid import bilinear_regrid, temporal_compos
 from next_qa4raster_convert.grids.smap_grid import SMAP_GRID_NAME
 from next_qa4raster_convert.readers.base import BaseReader, ReaderError, ReadResult
 from next_qa4raster_convert.readers.models import Dataset, GridInfo
+from next_qa4raster_convert.timeaxis import to_time_ns
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1092,11 +1093,34 @@ class GeoRasterFileReader(BaseReader):
         appropriate transform (bilinear for NSMC, temporal composite
         for FY-3). The returned ReadResult has data on the SMAP
         land-pixel grid.
+
+        Whether that regridding is possible is the caller's
+        responsibility: ``_read_regrid`` falls back to a native read when
+        the requested grid does not match the SMAP land-pixel grid.
         """
-        # Dispatch to regrid path if requested
+        # Dispatch to the regrid path if requested.
         if self._opts.regrid_target_grid == SMAP_GRID_NAME:
             return self._read_regrid(gpis, lons, lats, period)
+        return self._read_native(gpis, lons, lats, period)
 
+    def _read_native(
+        self,
+        gpis,
+        lons,
+        lats,
+        period,
+    ) -> ReadResult:
+        """Read the requested pixels on the dataset's native grid.
+
+        This is the no-regrid path. ``read`` reaches it directly when
+        ``reader_options.regrid_target_grid`` is unset, and
+        ``_read_regrid`` reaches it when the caller's grid does not match
+        the SMAP land-pixel grid.
+
+        It must never call ``read``: that would re-enter the regrid
+        dispatch, which is still armed, and recurse until
+        ``RecursionError``.
+        """
         start, end = sorted(period)
         gpi_list = [int(g) for g in gpis]
         if not gpi_list:
@@ -1272,14 +1296,16 @@ class GeoRasterFileReader(BaseReader):
         # For regrid, the caller should pass the SMAP land pixel gpis/lons/lats.
         # We validate that the requested grid matches the SMAP land grid.
         if len(dst_gpi) != len(smap_land_ids):
-            # Caller passed wrong grid - fall back to native read
+            # Caller passed the wrong grid: degrade to a native read.
+            # `_read_native`, not `read` — the regrid dispatch is still
+            # armed, so going through `read` would recurse forever.
             _LOGGER.warning(
                 "geo_raster_file: regrid requested but gpis (%d) != SMAP land pixels (%d); "
                 "falling back to native read",
                 len(dst_gpi),
                 len(smap_land_ids),
             )
-            return self.read(gpis, lons, lats, period)
+            return self._read_native(gpis, lons, lats, period)
 
         # Load full source grids for all timesteps
         loaded: list[tuple[datetime, dict[str, np.ndarray]]] = []
@@ -1371,8 +1397,18 @@ class GeoRasterFileReader(BaseReader):
             # lon_2d, data_2d)``. The FY-3 grid is a regular WGS-84
             # grid, so lat/lon are constructed from the grid spec.
             window_ns = int(self._opts.composite_window_hours * 3_600_000_000_000)
-            swath_entries = [(int(d.timestamp() * 1e9), path) for d, path in loaded]
-            target_times_ns = times.asi8  # int64 ns
+            # Both sides of the window comparison must be epoch
+            # nanoseconds with naive timestamps read as UTC, which is
+            # convert's time-axis contract (SPEC-convert.md § Resolved
+            # Decisions OQ1 = A and rev E #6). They go through the shared
+            # helper rather than `.asi8`, which reports in the index's own
+            # resolution — `datetime64[us]` under pandas 3 — and made the
+            # two sides a factor of 1000 apart.
+            target_times_ns = to_time_ns(times)
+            swath_entries = [
+                (int(obs_ns), path)
+                for obs_ns, (_, path) in zip(target_times_ns, loaded, strict=True)
+            ]
 
             for var_name in var_names:
                 regridded = temporal_composite(
@@ -1386,12 +1422,13 @@ class GeoRasterFileReader(BaseReader):
                 var_arrays[var_name] = regridded.astype(np.float64)
 
         else:
-            # hdf5_smap or unknown: fall back to native read (identity)
+            # hdf5_smap or unknown: fall back to native read (identity).
+            # `_read_native`, not `read` — see the grid-mismatch branch.
             _LOGGER.info(
                 "geo_raster_file: format %s does not have a regrid path; using native read",
                 self._opts.format,
             )
-            return self.read(gpis, lons, lats, period)
+            return self._read_native(gpis, lons, lats, period)
 
         # Build meta for SMAP land pixels
         meta = {

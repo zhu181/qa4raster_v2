@@ -32,6 +32,7 @@ from next_qa4raster_convert.errors import ConvertError
 from next_qa4raster_convert.readers.base import ReaderError
 from next_qa4raster_convert.readers.models import Dataset, DatasetVariable
 from next_qa4raster_convert.readers.registry import READER_REGISTRY, get_reader
+from next_qa4raster_convert.timeaxis import to_time_ns
 
 _LOGGER = logging.getLogger("next_qa4raster_convert")
 
@@ -109,18 +110,6 @@ def select_gpis(reader: Any, bbox: list[float]) -> tuple[list[int], list[float],
 def _to_numpy(value: Any) -> np.ndarray:
     """Detach a torch tensor to a numpy array, else pass through."""
     return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
-
-
-def _to_time_ns(times: Any) -> np.ndarray:
-    """Convert a pandas DatetimeIndex into (T,) int64 ns since epoch.
-
-    tz-aware timestamps are normalised to UTC; naive ones are treated
-    as UTC (convert's contract, SPEC-convert.md OQ1 = A). Matches the
-    `1970-01-01T00:00:00` epoch used across the pipeline.
-    """
-    if hasattr(times, "tz") and times.tz is not None:
-        times = times.tz_convert("UTC").tz_localize(None)
-    return np.asarray(times.to_numpy(dtype="datetime64[ns]")).astype(np.int64)
 
 
 def _count_candidate_files(
@@ -274,7 +263,7 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
         list(result.data),
     )
 
-    time_ns = _to_time_ns(result.times)
+    time_ns = to_time_ns(result.times)
     var_names = list(result.data)
     if not var_names:
         raise ConvertError("reader returned no data variables")

@@ -28,6 +28,19 @@ dependencies = [
     # either way (SPEC-convert.md Resolved Decisions OQ4 = B).
     "zarr>=3.0",
     "numpy>=2.0",
+    # pandas is imported unconditionally by three vendored readers
+    # (geo_raster_file's DatetimeIndex time axis, ismn_stm, and the
+    # synthetic / csv_stations readers). It was previously satisfied
+    # only by accident: nothing else in this project's dependency graph
+    # requires it, so a clean `uv sync` would produce a venv in which
+    # `import next_qa4raster_convert` raises ModuleNotFoundError. The
+    # floor matches the root project's, which declared it for the same
+    # pandas.Series stack (SPEC-preprocess.md § Tech Stack).
+    #
+    # Worth knowing: pandas 3 builds a DatetimeIndex from naive
+    # datetimes as `datetime64[us]`, so `.asi8` is microseconds — see
+    # `timeaxis.to_time_ns` and SPEC-convert.md rev E #6.
+    "pandas>=2.2",
     "pyyaml",
     # h5py>=3.10 enables the vendored geo_raster_file reader's
     # hdf5_smap format branch (per ADR-0030 / commit 96f9b72,

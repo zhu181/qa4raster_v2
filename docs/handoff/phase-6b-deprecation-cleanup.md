@@ -370,7 +370,7 @@ Run on the Windows dev box, workspace-local toolchain
 | `uv run pytest crates/ref-tests/python/` (CI step 3) | 24 passed |
 | `tools/convert` e2e (`convert --config examples/synthetic.json`) | exit 0; content-idempotent |
 | `git grep -nE "^import neo_qa4raster \| ^from neo_qa4raster"` | **no matches** ✅ |
-| `uv run --directory tools/convert pytest tests/` | **77 passed, 1 xfailed** (after Tasks 50–51) |
+| `uv run --directory tools/convert pytest tests/` | **79 passed, 0 xfailed** (after Tasks 50–54) |
 | `uv run ruff check src tools` / `ruff format --check src tools` | **exit 0** (after Task 51) |
 
 The last two rows were not green in the gauntlet's first pass: the
@@ -436,14 +436,17 @@ the gauntlet run found.
   own entries below.
 - Task 51's verification of the FY-3 `geotiff_strip` regrid path
   (which had no coverage) found three further defects in that
-  workstream's code, filed as `tasks/todo.md` Tasks 52–54:
-  `_read_regrid` passes `DatetimeIndex.asi8` as nanoseconds although
-  pandas 3 indexes are `datetime64[us]`, so every FY-3 composite is
-  NaN; its native-read fallback re-enters `read()`'s dispatch and
-  recurses until `RecursionError`; and `pandas` is imported by three
-  vendored readers but is not declared in
-  `tools/convert/pyproject.toml`. The first carries a strict `xfail`
-  in `tools/convert/tests/test_geo_raster_file.py`.
+  workstream's code. All three were fixed in the same session, with the
+  user's approval, as `tasks/todo.md` Tasks 52–54:
+  `_read_regrid` passed `DatetimeIndex.asi8` as nanoseconds although
+  pandas 3 indexes are `datetime64[us]`, so every FY-3 composite was
+  NaN; its native-read fallback re-entered `read()`'s dispatch and
+  recursed until `RecursionError`; and `pandas` is imported by three
+  vendored readers but was not declared in
+  `tools/convert/pyproject.toml`. The timestamp fix introduced
+  `next_qa4raster_convert/timeaxis.py` as the single home of the
+  epoch-ns / naive-read-as-UTC convention, and
+  `SPEC-convert.md` rev E records it.
 - `tools/convert` cannot be `uv sync`-ed under the agent sandbox:
   setuptools' editable build removes its own tmp dir and the sandbox
   denies the `chmod`/`rmtree` (`PermissionError: [WinError 5]`).

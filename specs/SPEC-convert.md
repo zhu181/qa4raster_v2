@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev D: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D)
+> Status: approved (rev E: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour)
 
 ## Objective
 
@@ -607,6 +607,20 @@ Decisions resolved by user confirmation during draft review:
    matching stays in `align`; this decision moves *spatial*
    alignment (not temporal) into `convert`.
 
+   The compositing window (rev E) compares **int64 nanoseconds
+   since the Unix epoch**, with naive timestamps read as UTC —
+   the same convention OQ1 = A already fixes for the output
+   `time` array. FY-3 swath observation times are parsed from
+   filenames and are therefore naive, so both sides of the
+   comparison are normalised through
+   `next_qa4raster_convert.timeaxis.to_time_ns`; nothing may use
+   `DatetimeIndex.asi8` directly, because it reports in the
+   index's *own* resolution (`datetime64[us]` under pandas 3,
+   not the nanoseconds the comment used to claim). If the
+   caller's grid does not match the SMAP land-pixel grid, the
+   regrid path logs and falls back to a **native read exactly
+   once**.
+
 7. **Sparse land-pixel-only is the new default output form (per
    ADR-0031).** The convert output zarr stores only the SMAP land
    pixels (~30% of the full grid). The N axis is indexed by a
@@ -670,6 +684,25 @@ Decisions resolved by user confirmation during draft review:
   passes trivially. The temporal-matching responsibility stays
   in `align` per ADR-0003.
 
+
+- **rev E (2026-09-25):** Pins three details of the rev-D contract
+  that the code had left implicit, all found when the FY-3 path got
+  its first test coverage. (#6) The temporal-compositing window is
+  compared in int64 **nanoseconds since the Unix epoch**, with naive
+  timestamps read as UTC — the convention OQ1 = A already fixes for
+  the output `time` array. Both sides now go through the shared
+  `next_qa4raster_convert.timeaxis.to_time_ns` helper instead of
+  `DatetimeIndex.asi8`, which reports in the index's own resolution:
+  under pandas 3 a `DatetimeIndex` built from naive `datetime`s is
+  `datetime64[us]`, so the two sides of the comparison were a factor
+  of 1000 apart and every FY-3 composite silently came back NaN.
+  Also states that a caller grid which does not match the SMAP
+  land-pixel grid falls back to a native read **once** — it
+  previously re-entered `read()`'s regrid dispatch and recursed until
+  `RecursionError`. Declares `pandas` in
+  `tools/convert/pyproject.toml`; three vendored readers already
+  import it unconditionally, and the dependency was previously
+  satisfied only by accident in the local venv.
 
 ## Open Questions
 

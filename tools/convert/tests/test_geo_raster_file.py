@@ -11,6 +11,7 @@ HDF5 path is not exercised here — the sibling's
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from pathlib import Path
 
@@ -162,12 +163,8 @@ def _make_fy3_dataset(storage: Path) -> Dataset:
             "dy": 0.05,
         },
         regrid_target_grid="smap_9km_ease_grid_2",
-        # 24 h rather than the 12 h spec default: ``_read_regrid`` pairs
-        # ``datetime.timestamp()`` (local time) with ``DatetimeIndex.asi8``
-        # (naive treated as UTC), so the swath's nominal time carries the
-        # machine's UTC offset. A 24 h window keeps the test
-        # timezone-independent (see Task 52).
-        composite_window_hours=24.0,
+        # ``composite_window_hours`` is left at its 12 h spec default so
+        # this exercises the documented window.
     )
 
 
@@ -198,6 +195,43 @@ def test_read_swath_var_returns_swath_grid(tmp_path, monkeypatch):
     np.testing.assert_allclose(data, 0.40)
 
 
+def test_regrid_read_falls_back_to_native_once_on_grid_mismatch(tmp_path, caplog):
+    """A non-SMAP grid degrades to a native read instead of recursing.
+
+    ``_read_regrid`` used to fall back by calling ``read``, which
+    dispatches straight back into ``_read_regrid`` because
+    ``regrid_target_grid`` is still set — unbounded recursion ending in
+    ``RecursionError``. The fallback now goes to ``_read_native``, and the
+    warning must be emitted exactly once.
+    """
+    arr = np.full((3, 4), 0.30, dtype=np.float32)
+    _write_envi_bsq(tmp_path / "2017" / "SmC_MERG_20170101.img", arr)
+    ds = _make_dataset(
+        tmp_path,
+        fill_value=None,
+        valid_range=None,
+        regrid_target_grid="smap_9km_ease_grid_2",
+    )
+    reader = GeoRasterFileReader(ds)
+    try:
+        gpis = [0, 5]
+        with caplog.at_level(logging.WARNING):
+            result = reader.read(
+                gpis,
+                [float(reader.grid.lons[g]) for g in gpis],
+                [float(reader.grid.lats[g]) for g in gpis],
+                (datetime(2017, 1, 1), datetime(2017, 1, 1)),
+            )
+    finally:
+        reader.close()
+
+    # The native (ENVI BSQ) read ran, so the degradation returned real data.
+    assert result.data["sm"].shape == (1, len(gpis))
+    np.testing.assert_allclose(result.data["sm"], 0.30, atol=1e-6)
+    fallbacks = [r for r in caplog.records if "falling back to native read" in r.getMessage()]
+    assert len(fallbacks) == 1
+
+
 def test_read_swath_var_raises_on_missing_variable(tmp_path, monkeypatch):
     """A swath file lacking the requested variable is a ``ReaderError``."""
     ds = _make_fy3_dataset(tmp_path)
@@ -210,17 +244,6 @@ def test_read_swath_var_raises_on_missing_variable(tmp_path, monkeypatch):
         reader.close()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "_read_regrid passes DatetimeIndex.asi8 as nanoseconds "
-        "(geo_raster_file.py, 'target_times_ns = times.asi8  # int64 ns'). "
-        "Under pandas 3 a constructed DatetimeIndex is datetime64[us], so "
-        "asi8 is microseconds: the window test in temporal_composite then "
-        "compares ~1.5e15 against the swath's ~1.5e18 nanosecond timestamp "
-        "and never matches, so every composited value is NaN. Task 52."
-    ),
-)
 def test_fy3_regrid_read_composites_swath_files(tmp_path, monkeypatch):
     """The FY-3 ``geotiff_strip`` regrid path composites through ``reader_fn``.
 
@@ -231,6 +254,10 @@ def test_fy3_regrid_read_composites_swath_files(tmp_path, monkeypatch):
     the regrid branch's wiring: the per-variable ``reader_fn`` is bound
     with :func:`functools.partial` (B023), and it supplies each swath's
     own lat/lon rather than the destination's.
+
+    It also pins the timestamps: the swath file is inside the 12 h
+    window, so a NaN result means the two sides of the comparison are no
+    longer in the same unit (SPEC-convert.md rev E #6).
     """
     swath_path = tmp_path / "2017" / "SmC_MERG_20170101.img"
     swath_path.parent.mkdir(parents=True, exist_ok=True)
