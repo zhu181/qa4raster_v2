@@ -101,6 +101,23 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   `cargo test -p ref-tests` and `cargo test -p rust-core --test
   ref_smoke` compare the right values instead of panicking on shape
   (Task 46).
+- **`convert`: the FY-3 (`geotiff_strip`) regrid path returned an
+  all-NaN variable.** The temporal-compositing window compared
+  `DatetimeIndex.asi8` — microseconds under pandas 3, where a
+  `DatetimeIndex` built from naive `datetime`s is `datetime64[us]` —
+  against swath timestamps in nanoseconds, and separately mixed local
+  time with UTC. Both sides now go through the single
+  `next_qa4raster_convert.timeaxis.to_time_ns` helper
+  (`SPEC-convert.md` rev E #6). **Converting FY-3 again is required**:
+  any store produced by the old path has an all-NaN variable.
+- **`convert`: a regrid read on a non-SMAP grid recursed until
+  `RecursionError`.** `_read_regrid`'s "fall back to a native read"
+  called `read()`, which dispatched straight back into it. The native
+  path is now a separate `_read_native()`, so the fallback runs once.
+- **`convert`: `pandas` is now a declared dependency.** Three vendored
+  readers import it unconditionally, but it was missing from
+  `tools/convert/pyproject.toml` and was previously resolved by
+  accident.
 
 ### Removed
 
