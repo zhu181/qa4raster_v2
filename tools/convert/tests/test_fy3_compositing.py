@@ -10,6 +10,7 @@ no observations.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -44,10 +45,9 @@ class TestTemporalComposite:
         assert out.shape == (2, 3)
         assert np.isnan(out).all()
 
-    def test_composites_mean_of_in_window_swaths(self):
+    def test_composites_mean_of_in_window_swaths(self, tmp_path):
         """Swaths inside the window contribute; composite is their mean."""
-        tmpdir = Path("target/test-output/tmp")
-        tmpdir.mkdir(parents=True, exist_ok=True)
+        tmpdir = tmp_path
         base = datetime(2020, 1, 1, 12, 0)
         # Two swath files inside the window with values 0.30 and 0.40.
         # The synthetic swath grid has pixels within the 10 km footprint
@@ -80,10 +80,9 @@ class TestTemporalComposite:
         assert out.shape == (1, 2)
         np.testing.assert_allclose(out[0], [0.35, 0.35], atol=1e-6)
 
-    def test_window_filter_excludes_far_swaths(self):
+    def test_window_filter_excludes_far_swaths(self, tmp_path):
         """Swaths outside the ±window never contribute to the composite."""
-        tmpdir = Path("target/test-output/tmp")
-        tmpdir.mkdir(parents=True, exist_ok=True)
+        tmpdir = tmp_path
         base = datetime(2020, 1, 1, 12, 0)
         # One swath 20h before the target (outside 12h window, value
         # 0.30) and one 10h after (inside, value 0.50). Only the
@@ -116,10 +115,9 @@ class TestTemporalComposite:
         assert out.shape == (1, 1)
         np.testing.assert_allclose(out[0], [0.50], atol=1e-6)
 
-    def test_unreadable_swath_files_are_skipped(self):
+    def test_unreadable_swath_files_are_skipped(self, tmp_path):
         """A swath file whose reader_fn raises contributes nothing."""
-        tmpdir = Path("target/test-output/tmp")
-        tmpdir.mkdir(parents=True, exist_ok=True)
+        tmpdir = tmp_path
         base = datetime(2020, 1, 1, 12, 0)
         bad = tmpdir / "swath_bad.tif"
         good = tmpdir / "swath_040.tif"
@@ -150,10 +148,9 @@ class TestTemporalComposite:
         assert out.shape == (1, 1)
         np.testing.assert_allclose(out[0], [0.40], atol=1e-6)
 
-    def test_footprint_radius_excludes_far_pixels(self):
+    def test_footprint_radius_excludes_far_pixels(self, tmp_path):
         """Swath observations outside the spatial radius do not contribute."""
-        tmpdir = Path("target/test-output/tmp")
-        tmpdir.mkdir(parents=True, exist_ok=True)
+        tmpdir = tmp_path
         base = datetime(2020, 1, 1, 12, 0)
         # Swath pixel ~5 deg away from the dst pixel (>> 10 km radius):
         # it must not contribute, so the composite stays NaN.
@@ -199,9 +196,7 @@ class TestFY3RegridConfig:
 
     def test_fy3_config_has_regrid(self):
         """Verify the example config includes regrid options."""
-        import json
-
-        config_path = Path("tools/convert/examples/fy3_mwri.json")
+        config_path = Path(__file__).resolve().parents[1] / "examples" / "fy3_mwri.json"
         assert config_path.exists()
         with config_path.open() as f:
             config = json.load(f)

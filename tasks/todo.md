@@ -3408,7 +3408,7 @@ as a `KeyError` catch with a re-raised `ConvertError`.
 
 ---
 
-### Task 34: Verify `tools/convert` works end-to-end on a clean machine  [IN-PROGRESS]
+### Task 34: Verify `tools/convert` works end-to-end on a clean machine  [DONE]
 
 **Description:** Smoke check for the Phase 6c checkpoint.
 Run `tools/convert` end-to-end on a synthetic dataset on a
@@ -3417,10 +3417,10 @@ synthetic config produces a valid zarr, and the friendly-
 error path produces the documented message for non-vendored
 readers.
 
-**Verification results (2026-09-25).** Findings only; the
-implementation work (Tasks 31–33) is owned by the in-flight
-convert/regrid workstream, and this heading is left
-`[IN-PROGRESS]` because one criterion is blocked on Task 50.
+**Verification results (2026-09-25).** The implementation work
+(Tasks 31–33) is owned by the in-flight convert/regrid workstream;
+this task is verification-only. Its last open criterion was blocked
+on the CWD-relative example paths, now fixed by Task 50.
 
 - `uv pip list --python tools/convert/.venv` shows **no
   `neo_qa4raster`** — the vendored readers really are
@@ -3437,9 +3437,10 @@ convert/regrid workstream, and this heading is left
   `source_file_hashes` is `{}`); the no-rewrite path is proven
   by `tests/idempotency.py::test_no_rewrite_when_source_unchanged`
   with a real CSV source, which passes.
-- `pytest tools/convert/tests/` → **73 passed, 2 failed**. Both
-  failures are CWD-relative example paths, unrelated to the
-  vendoring; see Task 50.
+- `pytest tools/convert/tests/` → **75 passed, 0 failed** under CI's
+  own invocation (`uv run --directory tools/convert pytest tests/`).
+  Task 50 fixed the two CWD-relative example paths that previously
+  made this 73/2.
 
 **Acceptance criteria:**
 
@@ -3449,14 +3450,14 @@ convert/regrid workstream, and this heading is left
 - [x] Re-running the same command does not change the store's
       *content* (the only diff is the `converted_at`
       provenance timestamp).
-- [ ] `pytest tools/convert/tests/` passes — blocked on Task 50
-      (2 CWD-dependent tests in another workstream's files).
+- [x] `pytest tools/convert/tests/` passes — 75 passed under CI's
+      `uv run --directory tools/convert pytest tests/` (Task 50).
 - [x] No `neo_qa4raster` is installed in the convert venv; the
       verification passes anyway.
 
 **Verification:**
 
-- [x] All commands exit 0 (except the 2 tests in Task 50).
+- [x] All commands exit 0.
 - [x] Output zarr opens in `zarr-python` (covered by existing
       schema-compat tests).
 
@@ -3478,8 +3479,8 @@ convert/regrid workstream, and this heading is left
       readers (per Task 33) — `readers/registry.py` raises with
       an "install `neo_qa4raster` separately (note: the sibling is
       deprecated and frozen)" message.
-- [ ] All existing `tools/convert/tests/` pass — 73 pass, 2 fail
-      on CWD-relative paths (Task 50).
+- [x] All existing `tools/convert/tests/` pass — 75 pass, 0 fail
+      (Task 50 fixed the 2 CWD-relative paths).
 
 ---
 
@@ -3861,7 +3862,9 @@ non-fatal `unused` warning).
 
 ---
 
-### Task 50: `tools/convert` example-path tests are CWD-dependent  [PENDING]
+### Task 50: `tools/convert` example-path tests are CWD-dependent  [DONE]
+
+Owner: human-requested follow-up to the Phase 6 gauntlet (this session).
 
 **Description:** Two tests fail under CI's own invocation
 (`uv run --directory tools/convert pytest tests/`):
@@ -3877,21 +3880,35 @@ sets the CWD to `tools/convert`, so the path becomes
 assertion fails. The files themselves exist
 (`examples/fy3_mwri.json`, `examples/nsmc_cci.json`).
 
-**Fix:** resolve relative to the test file, e.g.
-`Path(__file__).resolve().parents[1] / "examples" / "<name>.json"`,
-which is CWD-independent.
+**Fix applied:** both example paths now resolve relative to the test
+file, `Path(__file__).resolve().parents[1] / "examples" / "<name>.json"`,
+which is CWD-independent. Both files also had a redundant function-local
+`import json`; it is now a module-level import.
 
-**Not done here** because both files belong to the in-flight
-convert/regrid workstream (owner: the agent working the
-`convert-perf-smap-global` slices); editing them risks a conflict
-with work in flight. They are the only two failures in the suite —
-the other 73 tests pass.
+**Scope was slightly wider than first filed.** The acceptance criterion
+"no test builds a path relative to the process CWD" also caught four
+more sites the original report did not list:
+`test_fy3_compositing.py`'s four `TestTemporalComposite` tests each did
+`tmpdir = Path("target/test-output/tmp")` + `mkdir`. Those did not
+*fail* under `--directory` — `mkdir` happily created a stray
+`tools/convert/target/` — but they were still CWD-relative and wrote
+into the wrong place. They now use the suite's own `tmp_path` fixture
+(`tests/conftest.py`), which is the same mechanism the rest of the
+suite uses and gives each test an isolated directory.
+
+Also corrected the `tests/conftest.py` module docstring, which still
+claimed the suite uses "`neo_qa4raster`'s built-in `synthetic` reader";
+that reader is vendored in `next_qa4raster_convert.readers`.
+
+**Verified:** `uv run --directory tools/convert pytest tests/` →
+**75 passed** (was 73 passed / 2 failed). Verified independently that no
+path literal under `tools/convert/tests/` is CWD-relative.
 
 **Acceptance criteria:**
 
-- [ ] Both tests pass under `uv run --directory tools/convert
-      pytest tests/`.
-- [ ] No test under `tools/convert/tests/` builds a path relative
+- [x] Both tests pass under `uv run --directory tools/convert
+      pytest tests/` — 75 passed.
+- [x] No test under `tools/convert/tests/` builds a path relative
       to the process CWD.
 
 **Dependencies:** None
@@ -3900,7 +3917,9 @@ the other 73 tests pass.
 
 ---
 
-### Task 51: Clear the `ruff` findings under `tools/`  [PENDING]
+### Task 51: Clear the `ruff` findings under `tools/`  [IN-PROGRESS]
+
+Owner: human-requested follow-up to the Phase 6 gauntlet (this session).
 
 **Description:** CI runs `ruff check src tools` and
 `ruff format --check src tools`. On the current tree:

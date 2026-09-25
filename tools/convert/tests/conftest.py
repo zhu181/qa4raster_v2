@@ -1,7 +1,9 @@
 """Shared fixtures: a synthetic convert config + one-shot convert helper.
 
-Uses `neo_qa4raster`'s built-in `synthetic` reader (5 gpis, daily
-signal) so the smoke / idempotency / sidecar tests run with no I/O.
+Uses the vendored ``synthetic`` reader (5 gpis, daily signal) so the
+smoke / idempotency / sidecar tests run with no I/O. The reader lives
+in ``next_qa4raster_convert.readers`` — it is a verbatim port, not an
+import from the deprecated ``neo_qa4raster`` sibling.
 
 Sandbox note: the harness denies pytest's tmp-dir `rmtree`/scandir
 cleanup, so ``tmp_path_retention_policy = "all"`` is set in

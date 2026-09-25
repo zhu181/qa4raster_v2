@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 
@@ -119,8 +120,7 @@ class TestNSMCRegridConfig:
 
     def test_nsmc_config_has_regrid(self):
         """Verify the example config includes regrid options."""
-        import json
-        config_path = Path("tools/convert/examples/nsmc_cci.json")
+        config_path = Path(__file__).resolve().parents[1] / "examples" / "nsmc_cci.json"
         assert config_path.exists()
         with config_path.open() as f:
             config = json.load(f)
