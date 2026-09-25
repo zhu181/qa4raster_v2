@@ -18,7 +18,7 @@ the caller (from :mod:`next_qa4raster_convert.grids.smap_grid`).
 
 from __future__ import annotations
 
-from typing import Any
+from pathlib import Path
 
 import numpy as np
 
@@ -32,16 +32,16 @@ except ImportError as exc:  # pragma: no cover - scipy is a declared dep
 
 
 def bilinear_regrid(
-    src_values: np.ndarray,       # (T, src_H, src_W)
-    src_lat: np.ndarray,          # (src_H,)
-    src_lon: np.ndarray,          # (src_W,)
-    dst_lat: np.ndarray,          # (n_land_pixels,)
-    dst_lon: np.ndarray,          # (n_land_pixels,)
+    src_values: np.ndarray,  # (T, src_H, src_W)
+    src_lat: np.ndarray,  # (src_H,)
+    src_lon: np.ndarray,  # (src_W,)
+    dst_lat: np.ndarray,  # (n_land_pixels,)
+    dst_lon: np.ndarray,  # (n_land_pixels,)
     *,
-    order: int = 1,               # 1 = bilinear, 0 = nearest
+    order: int = 1,  # 1 = bilinear, 0 = nearest
     mode: str = "constant",
     cval: float = np.nan,
-) -> np.ndarray:                  # (T, n_land_pixels)
+) -> np.ndarray:  # (T, n_land_pixels)
     """Bilinear interpolation from regular lat/lon grid to SMAP land pixels.
 
     Parameters
@@ -113,7 +113,9 @@ def bilinear_regrid(
     dy = float(src_lat[0] - src_lat[1])  # positive (lat decreases)
     dx = float(src_lon[1] - src_lon[0])  # positive (lon increases)
     if dy <= 0 or dx <= 0:
-        raise ValueError("Source grid must be regular with dy > 0 (lat decreasing) and dx > 0 (lon increasing)")
+        raise ValueError(
+            "Source grid must be regular with dy > 0 (lat decreasing) and dx > 0 (lon increasing)"
+        )
 
     # Fractional row indices (0 = first row at north edge)
     row_idx = (src_lat[0] - dst_lat) / dy
@@ -142,16 +144,16 @@ def bilinear_regrid(
 
 def temporal_composite(
     swath_files: list[tuple[float, Path]],  # (obs_time_ns, file_path)
-    dst_lat: np.ndarray,                    # (n_land_pixels,)
-    dst_lon: np.ndarray,                    # (n_land_pixels,)
-    window_ns: int,                         # compositing window half-width in ns
-    target_times_ns: np.ndarray,            # (T,) target timestamps
+    dst_lat: np.ndarray,  # (n_land_pixels,)
+    dst_lon: np.ndarray,  # (n_land_pixels,)
+    window_ns: int,  # compositing window half-width in ns
+    target_times_ns: np.ndarray,  # (T,) target timestamps
     *,
-    reader_fn,                              # callable(path) -> (lat, lon, data)
+    reader_fn,  # callable(path) -> (lat, lon, data)
     # reader_fn returns (lat_2d, lon_2d, data_2d) where lat_2d/lon_2d are
     # the per-pixel lat/lon of the swath (2-D arrays matching data_2d),
     # and data_2d is the variable of interest (float32/float64).
-) -> np.ndarray:                            # (T, n_land_pixels)
+) -> np.ndarray:  # (T, n_land_pixels)
     """Temporal compositing for FY-3 MWRI swath data onto SMAP land pixels.
 
     For each target timestamp and each SMAP land pixel, finds all swath
@@ -259,7 +261,9 @@ def temporal_composite(
 
                 # Haversine distance (vectorised over swath pixels)
                 # Convert to radians
-                dlat = np.deg2rad(swath_lat_flat[:, None] - dst_lat_chunk[None, :])  # (n_swath, n_chunk)
+                dlat = np.deg2rad(
+                    swath_lat_flat[:, None] - dst_lat_chunk[None, :]
+                )  # (n_swath, n_chunk)
                 dlon = np.deg2rad(swath_lon_flat[:, None] - dst_lon_chunk[None, :])
                 lat1 = np.deg2rad(dst_lat_chunk[None, :])
                 lat2 = np.deg2rad(swath_lat_flat[:, None])

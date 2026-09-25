@@ -23,14 +23,10 @@ Lives at ``tools/convert/tests/test_sparse_smoke.py`` per the Task
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import numpy as np
 import pytest
 import zarr
 
-from next_qa4raster_convert.config import ConvertConfig
 from next_qa4raster_convert.converter import convert
 from next_qa4raster_convert.errors import ConvertError
 from next_qa4raster_convert.writer import (

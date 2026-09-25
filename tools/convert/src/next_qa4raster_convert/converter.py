@@ -6,7 +6,7 @@ dataset, reads the requested bbox × time-range slice once, and hands
 the arrays to the atomic zarr writer. No temporal matching happens
 here (that is `align`'s job).
 
-Per [`docs/intent/deprecate-neo_qa4raster.md`](../../../../../docs/intent/deprecate-neo_qa4raster.md)
+[`docs/intent/deprecate-neo_qa4raster.md`](../../../../../docs/intent/deprecate-neo_qa4raster.md)
 § Success criteria 5, `tools/convert/` vendors only the format
 readers this repo's tests and example actually exercise (synthetic +
 csv_stations in v1); other formats are documented as out-of-scope
@@ -173,8 +173,10 @@ def _count_candidate_files(
                 min_date = d
             if max_date is None or d > max_date:
                 max_date = d
-    return matched, (min_date.isoformat() if min_date else ""), (
-        max_date.isoformat() if max_date else ""
+    return (
+        matched,
+        (min_date.isoformat() if min_date else ""),
+        (max_date.isoformat() if max_date else ""),
     )
 
 
@@ -203,9 +205,7 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
     default in v1 is the sparse form (ADR-0031 #7).
     """
     output = Path(config.output)
-    time_range_str = (
-        f"[{config.time_range[0].isoformat()}, {config.time_range[1].isoformat()}]"
-    )
+    time_range_str = f"[{config.time_range[0].isoformat()}, {config.time_range[1].isoformat()}]"
 
     _LOGGER.info(
         "convert: dataset=%s reader=%s bbox=%s time_range=%s output=%s",
@@ -234,9 +234,7 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
             "no grid points in the requested bbox",
             context={"bbox": config.dataset.bbox, "reader": config.dataset.reader},
         )
-    _LOGGER.info(
-        "convert: selected %d grid points from bbox=%s", len(gpis), config.dataset.bbox
-    )
+    _LOGGER.info("convert: selected %d grid points from bbox=%s", len(gpis), config.dataset.bbox)
 
     # Pre-discover candidate files so the user sees the scope of the run
     # before the first per-file read. This is a best-effort count only;
@@ -262,9 +260,7 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
             time_range_str,
         )
 
-    _LOGGER.info(
-        "convert: starting read for up to %d day(s) in %s", n_candidates, time_range_str
-    )
+    _LOGGER.info("convert: starting read for up to %d day(s) in %s", n_candidates, time_range_str)
     result = reader.read(gpis, lons, lats, config.time_range)
     if result.is_empty():
         raise ConvertError(
@@ -484,8 +480,7 @@ def _read_back(output: Path, config: ConvertConfig) -> ConvertedData:
     values = {
         name: np.asarray(root[name][...], dtype=np.float64)
         for name in root.array_keys()
-        if name not in {"time", "lat", "lon", "gpi", "land_pixel_id"}
-        and not name.endswith("_flag")
+        if name not in {"time", "lat", "lon", "gpi", "land_pixel_id"} and not name.endswith("_flag")
     }
     flags = {
         name: np.asarray(root[name][...], dtype=np.uint8)
@@ -501,6 +496,11 @@ def _read_back(output: Path, config: ConvertConfig) -> ConvertedData:
         payload = json.loads(ismn_sidecar.read_text(encoding="utf-8"))
         ismn_stations = payload.get("rows")
     return ConvertedData(
-        time_ns=time_ns, lat=lat, lon=lon, gpi=gpi, values=values, flags=flags,
+        time_ns=time_ns,
+        lat=lat,
+        lon=lon,
+        gpi=gpi,
+        values=values,
+        flags=flags,
         ismn_stations=ismn_stations,
     )

@@ -89,10 +89,7 @@ def _make_dataset(
 #   <NETWORK>_<NETWORK>_<STATION>_<var>_<from>_<to>_<instr>_<start_YYYYMMDD>_<end_YYYYMMDD>.stm
 # A variable token of "sm" maps to the canonical short_name "soil_moisture".
 def _stm_filename(network: str, station: str, start: str, end: str) -> str:
-    return (
-        f"{network}_{network}_{station}_sm_0.0000_0.0500_ThetaProbe-ML2X"
-        f"_{start}_{end}.stm"
-    )
+    return f"{network}_{network}_{station}_sm_0.0000_0.0500_ThetaProbe-ML2X_{start}_{end}.stm"
 
 
 # ---------------------------------------------------------------------------
@@ -148,9 +145,7 @@ def test_read_pivots_long_to_wide(tmp_path) -> None:
     reader = IsmnStmReader(_make_dataset(tmp_path))
     gpi = stable_gpi(stm)
     period = (datetime(2010, 7, 22, 5, 0), datetime(2010, 7, 22, 6, 0))
-    result: ReadResult = reader.read(
-        gpis=[gpi], lons=[-97.48780], lats=[36.60540], period=period
-    )
+    result: ReadResult = reader.read(gpis=[gpi], lons=[-97.48780], lats=[36.60540], period=period)
     assert "soil_moisture" in result.data
     arr = result.data["soil_moisture"]
     assert arr.shape == (2, 1)
@@ -180,9 +175,7 @@ def test_fill_value_9999_maps_to_nan(tmp_path) -> None:
     reader = IsmnStmReader(_make_dataset(tmp_path))
     gpi = stable_gpi(stm)
     period = (datetime(2010, 7, 22, 5, 0), datetime(2010, 7, 22, 6, 0))
-    result = reader.read(
-        gpis=[gpi], lons=[-97.48780], lats=[36.60540], period=period
-    )
+    result = reader.read(gpis=[gpi], lons=[-97.48780], lats=[36.60540], period=period)
     arr = result.data["soil_moisture"]
     assert arr.shape == (2, 1)
     assert arr[0, 0] == pytest.approx(0.171)

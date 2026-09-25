@@ -51,10 +51,7 @@ def _write_stm(
 
 
 def _stm_filename(network: str, station: str, start: str, end: str) -> str:
-    return (
-        f"{network}_{network}_{station}_sm_0.0000_0.0500_ThetaProbe-ML2X"
-        f"_{start}_{end}.stm"
-    )
+    return f"{network}_{network}_{station}_sm_0.0000_0.0500_ThetaProbe-ML2X_{start}_{end}.stm"
 
 
 def _build_ismn_tree(root, stations: list[tuple[str, float, float]]) -> int:
@@ -261,8 +258,15 @@ def test_writer_coerces_numpy_scalars(tmp_path):
     """Rows carrying numpy scalars serialise cleanly (no ``TypeError``)."""
     out = tmp_path / "writer_numpy.zarr"
     rows = [
-        [np.int64(10), "COSMOS", np.float64(0.0), "COSMOS-001",
-         np.float64(-33.61), np.float64(150.74), np.int64(0)],
+        [
+            np.int64(10),
+            "COSMOS",
+            np.float64(0.0),
+            "COSMOS-001",
+            np.float64(-33.61),
+            np.float64(150.74),
+            np.int64(0),
+        ],
     ]
     _write_sparse(out, n=1, ismn_stations=rows)
     payload = json.loads((out / ".q4r" / ISMN_STATIONS_FILENAME).read_text(encoding="utf-8"))

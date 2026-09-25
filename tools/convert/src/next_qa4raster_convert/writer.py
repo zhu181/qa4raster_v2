@@ -245,7 +245,12 @@ def write_sparse_dataset_zarr(
     if lat.shape[0] != n_p or lon.shape[0] != n_p or gpi.shape[0] != n_p:
         raise ConvertError(
             "lat/lon/gpi length must match the N axis",
-            context={"n_p": int(n_p), "lat_len": int(lat.shape[0]), "lon_len": int(lon.shape[0]), "gpi_len": int(gpi.shape[0])},
+            context={
+                "n_p": int(n_p),
+                "lat_len": int(lat.shape[0]),
+                "lon_len": int(lon.shape[0]),
+                "gpi_len": int(gpi.shape[0]),
+            },
         )
     if ismn_stations is not None and len(ismn_stations) != n_p:
         raise ConvertError(
@@ -398,9 +403,7 @@ def _write_ismn_stations_json(output_dir: Path, rows: list[list]) -> Path:
     numpy scalars in rows are coerced to Python scalars so
     ``json.dumps`` serialises cleanly. Returns the written path.
     """
-    coerced = [
-        [v.item() if isinstance(v, np.generic) else v for v in row] for row in rows
-    ]
+    coerced = [[v.item() if isinstance(v, np.generic) else v for v in row] for row in rows]
     payload = {
         "version": 1,
         "n_stations": len(coerced),

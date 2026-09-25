@@ -105,9 +105,7 @@ class IsmnStmReader(BaseReader):
         # Map the canonical short_name ("soil_moisture") back to the
         # raw filename token ("sm") when possible, so the filter applies
         # to the SensorId.variable field.
-        self._variable_token_filter: str | None = _short_name_to_token(
-            self._variable_filter
-        )
+        self._variable_token_filter: str | None = _short_name_to_token(self._variable_filter)
         self._network_filter: list[str] | None = ro.get("network_filter")
 
     # -- grid ----------------------------------------------------------------
@@ -344,9 +342,7 @@ class IsmnStmReader(BaseReader):
         from next_qa4raster_convert.writer import ISMN_STATIONS_COLUMNS
 
         if len(ISMN_STATIONS_COLUMNS) != 7:  # pragma: no cover — layout guard
-            raise ReaderError(
-                f"ISMN station row layout changed: {ISMN_STATIONS_COLUMNS}"
-            )
+            raise ReaderError(f"ISMN station row layout changed: {ISMN_STATIONS_COLUMNS}")
 
         station_rows: list[list] = []
         for g, lon_val, lat_val in zip(aligned_gpis, aligned_lons, aligned_lats, strict=True):
@@ -359,9 +355,7 @@ class IsmnStmReader(BaseReader):
             else:
                 network_name, depth_from, station_name = meta3
             first_ts = first_seen.get(g)
-            first_idx = (
-                ts_pos.get(pd.Timestamp(first_ts), -1) if first_ts is not None else -1
-            )
+            first_idx = ts_pos.get(pd.Timestamp(first_ts), -1) if first_ts is not None else -1
             pid = int(lat_lon_to_full_pixel_fn(float(lat_val), float(lon_val)))
             station_rows.append(
                 [
@@ -399,9 +393,7 @@ class IsmnStmReader(BaseReader):
     def _build_gpi_to_path_map(self) -> dict[int, Path]:
         return {stable_gpi(p): p for p in self._iter_stm_files()}
 
-    def _passes_filters(
-        self, header, sensor_id: SensorId
-    ) -> bool:
+    def _passes_filters(self, header, sensor_id: SensorId) -> bool:
         """Apply bbox / depth / variable filters from ``reader_options``."""
         if self._bbox is not None:
             south, west, north, east = self._bbox

@@ -26,6 +26,10 @@ Public surface (re-exported):
   swath strips to SMAP land pixels.
 """
 
+from next_qa4raster_convert.grids.regrid import (
+    bilinear_regrid,
+    temporal_composite,
+)
 from next_qa4raster_convert.grids.smap_grid import (
     SMAP_FULL_N_PIXELS,
     SMAP_GRID_NAME,
@@ -33,10 +37,6 @@ from next_qa4raster_convert.grids.smap_grid import (
     bbox_to_land_indices,
     land_pixel_ids,
     smap_land_mask_summary,
-)
-from next_qa4raster_convert.grids.regrid import (
-    bilinear_regrid,
-    temporal_composite,
 )
 
 __all__ = [

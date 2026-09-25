@@ -3917,12 +3917,18 @@ path literal under `tools/convert/tests/` is CWD-relative.
 
 ---
 
-### Task 51: Clear the `ruff` findings under `tools/`  [IN-PROGRESS]
+### Task 51: Clear the `ruff` findings under `tools/`  [DONE]
 
 Owner: human-requested follow-up to the Phase 6 gauntlet (this session).
 
+**Result (2026-09-25):** both gates are green —
+`ruff check src tools` → *All checks passed!*;
+`ruff format --check src tools` → *62 files already formatted*.
+`uv run --directory tools/convert pytest tests/` → **77 passed,
+1 xfailed**; root `uv run pytest` → **316 passed**.
+
 **Description:** CI runs `ruff check src tools` and
-`ruff format --check src tools`. On the current tree:
+`ruff format --check src tools`. Before this task:
 
 - `ruff check src tools` → 30 errors, **all** under `tools/`
   (dominantly unused imports and import-order in the convert
@@ -3935,13 +3941,185 @@ Owner: human-requested follow-up to the Phase 6 gauntlet (this session).
 Belongs to the same in-flight convert/regrid workstream as Task 50;
 flagging so the CI lint step is not silently red.
 
+**How the 30 findings were cleared:**
+
+- 14 by `ruff check --fix` (unused imports ×12, import order ×2).
+- 4 × `B905 zip()` → explicit `strict=False`, preserving the existing
+  truncating behaviour. All four pair `requested` with a `valid_mask`
+  built from it in the immediately preceding statement, so the lengths
+  are equal by construction; `strict=False` keeps this a
+  behaviour-preserving lint pass.
+- 2 × `SIM105` → `contextlib.suppress` (`_parse_envi_header`'s
+  `byte order` probe, and `__del__`).
+- 1 × `B007` → `for j in range(n_len)` in the synthetic reader (the
+  loop variable was unused; the index was used).
+- 3 × `F841` → deleted genuinely dead locals in `_read_regrid`
+  (`dst_lat`, `dst_lon`, `n_dst`; the live pair is `dst_lat_arr` /
+  `dst_lon_arr`, built later from the caller's coordinates).
+- 1 × `F821` → `pathlib.Path` was used in `temporal_composite`'s
+  signature but never imported. `from __future__ import annotations`
+  masked it; the import is now present so the annotation resolves.
+- 2 × `B023` → `_read_swath` was a closure defined inside the
+  `for var_name in var_names` loop, capturing the loop variable. It
+  worked only because `temporal_composite` consumes the callback in
+  the same iteration. Promoted to a `GeoRasterFileReader` method
+  (`_read_swath_var`) bound per variable via `functools.partial`,
+  removing the late-binding hazard structurally.
+- The remaining `E501`s were fixed by `ruff format` (19 files), except
+  `converter.py:9`, a 101-character markdown link, reflowed so the
+  link starts the line (matching the sibling modules).
+
+**Verification scope grew.** Clearing `B023`/`F841` touched the FY-3
+`geotiff_strip` regrid path, which had **no test coverage** — the
+branch only engages when the caller passes exactly the SMAP
+land-pixel grid. `test_geo_raster_file.py` now patches
+`land_pixel_ids` down to a two-pixel grid, stubs the GeoTIFF decoder,
+and drives the path end to end, plus unit-covers `_read_swath_var`.
+That excursion found three defects, filed as Tasks 52–54; the one not
+yet fixed carries a strict `xfail`.
+
 **Acceptance criteria:**
 
-- [ ] `uv run ruff check src tools` exits 0.
-- [ ] `uv run ruff format --check src tools` exits 0.
+- [x] `uv run ruff check src tools` exits 0.
+- [x] `uv run ruff format --check src tools` exits 0.
+
+**Dependencies:** None
+
+**Estimated scope:** S (actual: L once the FY-3 verification is
+counted)
+
+---
+
+### Task 52: FY-3 regrid composites to all-NaN (`asi8` unit mismatch)  [PENDING]
+
+**Description:** `_read_regrid` computes
+
+```python
+target_times_ns = times.asi8  # int64 ns
+```
+
+`DatetimeIndex.asi8` returns values in the index's **own** unit.
+Under pandas 3.0.6 (the version in `tools/convert/.venv`), a
+`DatetimeIndex` built from Python `datetime`s is `datetime64[us]`, so
+`asi8` yields **microseconds**. `temporal_composite` compares that
+against swath timestamps built as `int(d.timestamp() * 1e9)`
+(nanoseconds), so `t_min <= obs_t <= t_max` is never satisfied and
+every composited value comes back NaN. Measured on a synthetic
+probe fixture:
+
+```
+times.dtype   = datetime64[us]
+times.asi8    = 1483228800000000        # microseconds
+timestamp*1e9 = 1483200000000000000     # nanoseconds (8 h earlier: local vs UTC)
+asi8 * 1000   = 1483228800000000000     # nanosecond equivalent
+```
+
+The `# int64 ns` comment states the intended unit, so this is a
+defect, not a convention. It fails silently: no exception, no
+warning, just an all-NaN variable.
+
+**Second, related defect in the same expression:** `d.timestamp()`
+interprets the naive swath datetime as **local** time, while
+`DatetimeIndex` treats it as UTC. The two differ by the machine's UTC
+offset — 8 h here, up to 14 h in the worst case, which would exceed
+the 12 h spec-default window even after the unit is fixed. Whatever
+convention is chosen, both sides must use it.
+
+**Fix direction (needs a decision):** `times.as_unit("ns").asi8` (or
+`times.astype("int64") * 1_000`) for the unit, and settle
+local-vs-UTC for the swath timestamps.
+`specs/SPEC-convert.md § Resolved Decisions #6` (ADR-0031) is the
+relevant contract and should record the convention before the code
+changes.
+
+**Evidence:**
+`tools/convert/tests/test_geo_raster_file.py::test_fy3_regrid_read_composites_swath_files`,
+currently `@pytest.mark.xfail(strict=True)`. It asserts the correct
+behaviour (finite values, mean 0.40), so a fix flips it to XPASS and
+forces the marker off.
+
+**Acceptance criteria:**
+
+- [ ] The FY-3 `geotiff_strip` regrid path returns non-NaN composites
+      for in-window swaths.
+- [ ] Swath and target timestamps use one documented convention.
+- [ ] `specs/SPEC-convert.md` records that convention.
+- [ ] The `xfail` marker and its reason are removed.
 
 **Dependencies:** None
 
 **Estimated scope:** S
+
+---
+
+### Task 53: `_read_regrid` native-read fallback recurses forever  [PENDING]
+
+**Description:** When the caller's grid length does not match
+`len(land_pixel_ids)`, `_read_regrid` logs a warning and degrades:
+
+```python
+return self.read(gpis, lons, lats, period)
+```
+
+But `read()` dispatches straight back into `_read_regrid` whenever
+`self._opts.regrid_target_grid == SMAP_GRID_NAME`, which is still
+true. The result is unbounded recursion: the probe emitted the
+"falling back to native read" warning thousands of times and then
+died with `RecursionError: maximum recursion depth exceeded`, raised
+inside the logging call rather than as a useful error.
+
+Reproduction: build a `geotiff_strip` dataset with
+`regrid_target_grid = "smap_9km_ease_grid_2"` and call
+`read(gpis, ...)` with any small grid.
+
+**Fix direction:** give the native path its own method (e.g.
+`_read_native`) holding the current body of `read()`, and have both
+the dispatch and the fallback call it, so the fallback cannot
+re-enter the dispatch.
+
+**Acceptance criteria:**
+
+- [ ] A mismatched grid falls back to a native read exactly once.
+- [ ] A test covers the mismatch path and asserts it terminates.
+
+**Dependencies:** None
+
+**Estimated scope:** XS–S
+
+---
+
+### Task 54: `pandas` is an undeclared `tools/convert` dependency  [PENDING]
+
+**Description:** Three vendored modules import pandas at module import
+time (`readers/geo_raster_file.py`, `readers/ismn_stm.py`,
+`readers/samples.py`), but `tools/convert/pyproject.toml`'s
+`dependencies` list is `zarr, numpy, pyyaml, h5py, scipy` — no
+pandas. `uv pip show pandas --python tools/convert/.venv` reports an
+empty `Required-by`, confirming nothing in that resolution pulls it
+in; the local venv satisfies the import only because pandas was
+installed at some earlier point.
+
+On a genuinely clean machine (`uv sync` into a fresh venv from
+`tools/convert/pyproject.toml`), `import next_qa4raster_convert`
+should fail with `ModuleNotFoundError: No module named 'pandas'`.
+That would falsify Task 34's clean-machine claim, so it is worth
+closing before the next tagged release.
+
+This is an AGENTS.md **"Ask first"** item (adding a dependency), so it
+is filed rather than applied. `pandas>=2.2` is already a direct
+dependency of the root project with a spec-approved rationale
+(SPEC-preprocess.md § Tech Stack), so the same floor is the natural
+choice here.
+
+**Acceptance criteria:**
+
+- [ ] `tools/convert/pyproject.toml` declares pandas with a
+      rationale comment.
+- [ ] A fresh `uv sync` in `tools/convert/` produces a venv in which
+      `import next_qa4raster_convert` succeeds.
+
+**Dependencies:** None (user approval required)
+
+**Estimated scope:** XS
 
 ---

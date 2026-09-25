@@ -76,7 +76,7 @@ class SyntheticReader(BaseReader):
         n_len = len(gpi_list)
         # base signal per gpi: phase shifted sinusoid + small noise
         out = np.empty((t_len, n_len), dtype=np.float64)
-        for j, gpi in enumerate(gpi_list):
+        for j in range(n_len):
             phase = rng.uniform(0.0, 2 * np.pi)
             amp = rng.uniform(0.1, 0.4)
             out[:, j] = 0.3 + amp * np.sin(np.linspace(0, 4 * np.pi, t_len) + phase)
@@ -86,12 +86,8 @@ class SyntheticReader(BaseReader):
         variable = self.dataset.variable.short_name or "value"
         meta = {
             "gpi": np.asarray(gpi_list, dtype=np.int64),
-            "lat": np.asarray(
-                [self.grid.lats[self.grid.gpis.index(g)] for g in gpi_list]
-            ),
-            "lon": np.asarray(
-                [self.grid.lons[self.grid.gpis.index(g)] for g in gpi_list]
-            ),
+            "lat": np.asarray([self.grid.lats[self.grid.gpis.index(g)] for g in gpi_list]),
+            "lon": np.asarray([self.grid.lons[self.grid.gpis.index(g)] for g in gpi_list]),
         }
         return ReadResult(times=days, data={variable: col}, meta=meta)
 
@@ -141,9 +137,7 @@ class CsvStations(BaseReader):
 
         var = self.dataset.variable.short_name
         sub = self._df[
-            self._df["gpi"].isin(gpi_list)
-            & (self._df["time"] >= start)
-            & (self._df["time"] <= end)
+            self._df["gpi"].isin(gpi_list) & (self._df["time"] >= start) & (self._df["time"] <= end)
         ]
         if sub.empty:
             return ReadResult(times=pd.DatetimeIndex([]), data={})

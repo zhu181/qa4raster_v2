@@ -31,7 +31,7 @@ from next_qa4raster_convert.grids.smap_grid import (
     full_pixel_to_lat_lon,
     lat_lon_to_full_pixel,
 )
-from next_qa4raster_convert.readers import IsmnStmReader, stable_gpi
+from next_qa4raster_convert.readers import IsmnStmReader
 from next_qa4raster_convert.readers.models import Dataset, DatasetVariable
 from next_qa4raster_convert.writer import ISMN_STATIONS_COLUMNS
 
@@ -59,10 +59,7 @@ def _write_stm(
 
 
 def _stm_filename(network: str, station: str, start: str, end: str) -> str:
-    return (
-        f"{network}_{network}_{station}_sm_0.0000_0.0500_ThetaProbe-ML2X"
-        f"_{start}_{end}.stm"
-    )
+    return f"{network}_{network}_{station}_sm_0.0000_0.0500_ThetaProbe-ML2X_{start}_{end}.stm"
 
 
 def _make_reader(storage: Path, *, bbox: list[float] | None = None) -> IsmnStmReader:

@@ -83,9 +83,7 @@ def source_file_hashes(
         resolved = [p for p in resolved if p.is_file()]
     else:
         # `storage_path` may be a single file (csv_stations) or a directory.
-        resolved = (
-            [src] if src.is_file() else sorted(p for p in src.rglob("*") if p.is_file())
-        )
+        resolved = [src] if src.is_file() else sorted(p for p in src.rglob("*") if p.is_file())
     files = resolved
     if not files:
         return {}

@@ -113,5 +113,5 @@ def stable_gpi(path: Path) -> int:
         h = (h * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
     # Map [0, 2^64) → [-(2^63), 2^63 - 1] by subtracting 2^63 if needed.
     if h >= (1 << 63):
-        h -= (1 << 64)
+        h -= 1 << 64
     return h

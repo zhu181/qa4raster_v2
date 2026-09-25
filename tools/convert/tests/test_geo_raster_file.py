@@ -1,12 +1,12 @@
 """Smoke tests for the vendored ``geo_raster_file`` reader.
 
 Covers the ENVI BSQ path end-to-end with synthetic on-disk fixtures
-(NSMC-style layout), exercises the grid / read surface, and asserts the
-fill_value -> NaN mapping for the SMAP fill sentinel. The HDF5 path is
-not exercised here — the sibling's ``tests/test_geo_raster_reader.py``
-gates live-data SMAP tests on ``F:\\DATA\\smap`` existing, and the
-local build does not yet declare ``h5py`` (per the spec, that lands in
-a separate commit).
+(NSMC-style layout), exercises the grid / read surface, asserts the
+fill_value -> NaN mapping for the SMAP fill sentinel, and drives the
+FY-3 ``geotiff_strip`` regrid path with a stubbed file decoder. The
+HDF5 path is not exercised here — the sibling's
+``tests/test_geo_raster_reader.py`` gates live-data SMAP tests on
+``F:\\DATA\\smap`` existing, and this suite has no SMAP fixture.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from next_qa4raster_convert.readers import (
     READER_REGISTRY,
     GeoRasterFileReader,
     GridInfo,
+    ReaderError,
     ReadResult,
 )
 from next_qa4raster_convert.readers.models import Dataset, DatasetVariable
@@ -119,7 +120,8 @@ def test_read_returns_tn_array_with_primary_variable(tmp_path):
         assert "sm" in result.data
         assert result.data["sm"].shape == (2, 2)
         np.testing.assert_allclose(
-            result.data["sm"], np.array([[0.30, 0.30], [0.45, 0.45]], dtype=np.float64),
+            result.data["sm"],
+            np.array([[0.30, 0.30], [0.45, 0.45]], dtype=np.float64),
             atol=1e-6,
         )
     finally:
@@ -142,3 +144,124 @@ def test_fill_value_mapped_to_nan(tmp_path):
         assert np.isnan(result.data["sm"]).all()
     finally:
         reader.close()
+
+
+def _make_fy3_dataset(storage: Path) -> Dataset:
+    """A ``geotiff_strip`` dataset regridded onto a stand-in SMAP grid."""
+    return _make_dataset(
+        storage,
+        format="geotiff_strip",
+        # ~0.05° spacing, so the swath pixels land inside the 10 km
+        # footprint radius that ``temporal_composite`` applies.
+        grid={
+            "n_cols": 4,
+            "n_rows": 3,
+            "lon_origin": -10.0,
+            "lat_origin": 10.0,
+            "dx": 0.05,
+            "dy": 0.05,
+        },
+        regrid_target_grid="smap_9km_ease_grid_2",
+        # 24 h rather than the 12 h spec default: ``_read_regrid`` pairs
+        # ``datetime.timestamp()`` (local time) with ``DatetimeIndex.asi8``
+        # (naive treated as UTC), so the swath's nominal time carries the
+        # machine's UTC offset. A 24 h window keeps the test
+        # timezone-independent (see Task 52).
+        composite_window_hours=24.0,
+    )
+
+
+def test_read_swath_var_returns_swath_grid(tmp_path, monkeypatch):
+    """``_read_swath_var`` pairs the data with the swath's *own* lat/lon.
+
+    ``temporal_composite`` calls ``reader_fn(path)`` exactly once per
+    swath file; this pins the contract that the returned coordinates are
+    the swath's, not the destination grid's.
+    """
+    ds = _make_fy3_dataset(tmp_path)
+    reader = GeoRasterFileReader(ds)
+    monkeypatch.setattr(
+        reader,
+        "_load_file",
+        lambda path, columns=None: {"sm": np.full((3, 4), 0.40, dtype=np.float64)},
+    )
+    try:
+        lat_2d, lon_2d, data = reader._read_swath_var(tmp_path / "swath.tif", "sm")
+    finally:
+        reader.close()
+
+    assert data.shape == (3, 4)
+    assert lat_2d.shape == data.shape
+    assert lon_2d.shape == data.shape
+    np.testing.assert_allclose(lat_2d[:, 0], [9.975, 9.925, 9.875], atol=1e-9)
+    np.testing.assert_allclose(lon_2d[0], [-9.975, -9.925, -9.875, -9.825], atol=1e-9)
+    np.testing.assert_allclose(data, 0.40)
+
+
+def test_read_swath_var_raises_on_missing_variable(tmp_path, monkeypatch):
+    """A swath file lacking the requested variable is a ``ReaderError``."""
+    ds = _make_fy3_dataset(tmp_path)
+    reader = GeoRasterFileReader(ds)
+    monkeypatch.setattr(reader, "_load_file", lambda path, columns=None: {})
+    try:
+        with pytest.raises(ReaderError, match="variable 'sm' missing"):
+            reader._read_swath_var(tmp_path / "swath.tif", "sm")
+    finally:
+        reader.close()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "_read_regrid passes DatetimeIndex.asi8 as nanoseconds "
+        "(geo_raster_file.py, 'target_times_ns = times.asi8  # int64 ns'). "
+        "Under pandas 3 a constructed DatetimeIndex is datetime64[us], so "
+        "asi8 is microseconds: the window test in temporal_composite then "
+        "compares ~1.5e15 against the swath's ~1.5e18 nanosecond timestamp "
+        "and never matches, so every composited value is NaN. Task 52."
+    ),
+)
+def test_fy3_regrid_read_composites_swath_files(tmp_path, monkeypatch):
+    """The FY-3 ``geotiff_strip`` regrid path composites through ``reader_fn``.
+
+    ``_read_regrid`` only regrids when the caller passes exactly the SMAP
+    land-pixel grid, so ``land_pixel_ids`` — imported lazily inside the
+    method — is patched down to a two-pixel grid. File decoding is
+    stubbed; the GeoTIFF decoder is a separate concern. What this pins is
+    the regrid branch's wiring: the per-variable ``reader_fn`` is bound
+    with :func:`functools.partial` (B023), and it supplies each swath's
+    own lat/lon rather than the destination's.
+    """
+    swath_path = tmp_path / "2017" / "SmC_MERG_20170101.img"
+    swath_path.parent.mkdir(parents=True, exist_ok=True)
+    swath_path.write_bytes(b"stub: the decoder is monkeypatched out")
+    monkeypatch.setattr(
+        "next_qa4raster_convert.grids.smap_grid.land_pixel_ids",
+        np.array([0, 1], dtype=np.int64),
+    )
+
+    ds = _make_fy3_dataset(tmp_path)
+    reader = GeoRasterFileReader(ds)
+    monkeypatch.setattr(
+        reader,
+        "_load_file",
+        lambda path, columns=None: {"sm": np.full((3, 4), 0.40, dtype=np.float64)},
+    )
+    try:
+        gpis = [0, 1]
+        result = reader.read(
+            gpis,
+            [float(reader.grid.lons[g]) for g in gpis],
+            [float(reader.grid.lats[g]) for g in gpis],
+            (datetime(2017, 1, 1), datetime(2017, 1, 1)),
+        )
+    finally:
+        reader.close()
+
+    assert isinstance(result, ReadResult)
+    assert result.data["sm"].shape == (1, len(gpis))
+    assert np.isfinite(result.data["sm"]).all()
+    np.testing.assert_allclose(result.data["sm"], 0.40, atol=1e-6)
+    # Meta carries the destination (SMAP land-pixel) coordinates.
+    np.testing.assert_allclose(result.meta["lat"], [9.975, 9.975], atol=1e-9)
+    np.testing.assert_allclose(result.meta["lon"], [-9.975, -9.925], atol=1e-9)

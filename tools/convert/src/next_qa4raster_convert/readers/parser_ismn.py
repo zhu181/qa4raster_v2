@@ -113,7 +113,7 @@ def parse_header(line: str, instrument_token_count: int | None = None) -> StmHea
     elev = float(parts[lat_idx + 2])
     depth_from = float(parts[lat_idx + 3])
     depth_to = float(parts[lat_idx + 4])
-    instrument = " ".join(parts[lat_idx + 5:])
+    instrument = " ".join(parts[lat_idx + 5 :])
 
     network = parts[0]
     station = " ".join(parts[2:lat_idx])

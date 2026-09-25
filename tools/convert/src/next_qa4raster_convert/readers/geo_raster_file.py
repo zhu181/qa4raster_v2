@@ -135,6 +135,7 @@ A matching filter pipeline (using the ``extras.qual`` column)::
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -145,16 +146,17 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from next_qa4raster_convert.grids.regrid import bilinear_regrid, temporal_composite
+from next_qa4raster_convert.grids.smap_grid import SMAP_GRID_NAME
 from next_qa4raster_convert.readers.base import BaseReader, ReaderError, ReadResult
 from next_qa4raster_convert.readers.models import Dataset, GridInfo
-from next_qa4raster_convert.grids.regrid import bilinear_regrid, temporal_composite
-from next_qa4raster_convert.grids.smap_grid import land_pixel_ids, SMAP_GRID_NAME
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -341,10 +343,8 @@ def _parse_envi_header(path: Path) -> dict[str, Any]:
         if key == "interleave":
             out["interleave"] = val
         if key == "byte order":
-            try:
+            with contextlib.suppress(ValueError):
                 out["byte_order"] = int(val)
-            except ValueError:
-                pass
     if "data_type" not in out:
         # NSMC SMC ships float32 (data type 4).
         out["data_type"] = 4
@@ -383,9 +383,7 @@ def _read_envi_bsq(path: Path) -> np.ndarray:
             raise FileNotFoundError(f"envi_bsq: header not found for {path}")
     meta = _parse_envi_header(hdr)
     if meta["interleave"].lower() != "bsq":
-        raise ReaderError(
-            f"envi_bsq: only BSQ interleave is supported; got {meta['interleave']!r}"
-        )
+        raise ReaderError(f"envi_bsq: only BSQ interleave is supported; got {meta['interleave']!r}")
     dtype = _envi_dtype_to_numpy(meta["data_type"])
     samples = meta["samples"]
     lines = meta["lines"]
@@ -433,9 +431,7 @@ def _read_envi_bsq_columns(
             raise FileNotFoundError(f"envi_bsq: header not found for {path}")
     meta = _parse_envi_header(hdr)
     if meta["interleave"].lower() != "bsq":
-        raise ReaderError(
-            f"envi_bsq: only BSQ interleave is supported; got {meta['interleave']!r}"
-        )
+        raise ReaderError(f"envi_bsq: only BSQ interleave is supported; got {meta['interleave']!r}")
     dtype = _envi_dtype_to_numpy(meta["data_type"])
     samples = int(meta["samples"])
     lines = int(meta["lines"])
@@ -455,10 +451,8 @@ def _read_envi_bsq_columns(
     if n_out == 0:
         return np.empty((lines, 0), dtype=np.float32)
 
-    valid_mask = np.array(
-        [(0 <= c < samples) for c in requested], dtype=bool
-    )
-    unique_sorted = sorted({c for c, ok in zip(requested, valid_mask) if ok})
+    valid_mask = np.array([(0 <= c < samples) for c in requested], dtype=bool)
+    unique_sorted = sorted({c for c, ok in zip(requested, valid_mask, strict=False) if ok})
     if not unique_sorted:
         return np.full((lines, n_out), np.nan, dtype=np.float32)
 
@@ -482,7 +476,7 @@ def _read_envi_bsq_columns(
         return out.astype(np.float32, copy=False)
     final = np.full((lines, n_out), np.nan, dtype=np.float32)
     col_to_unique = {c: 0 for c in unique_sorted}
-    for j, (c, ok) in enumerate(zip(requested, valid_mask)):
+    for j, (c, ok) in enumerate(zip(requested, valid_mask, strict=False)):
         if ok:
             final[:, j] = out[:, col_to_unique[c]]
             col_to_unique[c] += 1
@@ -654,10 +648,8 @@ def _read_geotiff_strip_columns(
     n_out = len(requested)
     if n_out == 0:
         return np.empty((height, 0), dtype=np.float32)
-    valid_mask = np.array(
-        [(0 <= c < width) for c in requested], dtype=bool
-    )
-    unique_sorted = sorted({c for c, ok in zip(requested, valid_mask) if ok})
+    valid_mask = np.array([(0 <= c < width) for c in requested], dtype=bool)
+    unique_sorted = sorted({c for c, ok in zip(requested, valid_mask, strict=False) if ok})
     if not unique_sorted:
         return np.full((height, n_out), np.nan, dtype=np.float32)
     col_indices = np.asarray(unique_sorted, dtype=np.int64)
@@ -667,18 +659,18 @@ def _read_geotiff_strip_columns(
     for strip_idx in range(n_strips):
         rows_this = min(rows_per_strip, height - strip_idx * rows_per_strip)
         off = int(strip_offsets[strip_idx])
-        chunk = np.fromfile(
-            path, dtype=np_dtype, count=rows_this * width, offset=off
-        ).reshape((rows_this, width))
-        out[strip_idx * rows_per_strip : strip_idx * rows_per_strip + rows_this] = (
-            chunk[:, col_indices]
+        chunk = np.fromfile(path, dtype=np_dtype, count=rows_this * width, offset=off).reshape(
+            (rows_this, width)
         )
+        out[strip_idx * rows_per_strip : strip_idx * rows_per_strip + rows_this] = chunk[
+            :, col_indices
+        ]
 
     if len(unique_sorted) == n_out and unique_sorted == requested:
         return out.astype(np.float32, copy=False)
     final = np.full((height, n_out), np.nan, dtype=np.float32)
     col_to_unique = {c: 0 for c in unique_sorted}
-    for j, (c, ok) in enumerate(zip(requested, valid_mask)):
+    for j, (c, ok) in enumerate(zip(requested, valid_mask, strict=False)):
         if ok:
             final[:, j] = out[:, col_to_unique[c]]
             col_to_unique[c] += 1
@@ -736,9 +728,7 @@ def _parse_date(name: str, regex: str, groups: dict[str, int]) -> datetime | Non
         return None
     try:
         pieces = {k: m.group(int(v)) for k, v in groups.items()}
-        return datetime(
-            int(pieces["year"]), int(pieces["month"]), int(pieces["day"])
-        )
+        return datetime(int(pieces["year"]), int(pieces["month"]), int(pieces["day"]))
     except (KeyError, ValueError, IndexError):
         return None
 
@@ -786,10 +776,7 @@ class _FileCache:
             existing = self._items.pop(path, None)
             if existing is not None:
                 self._current_bytes -= int(existing.nbytes)
-            while (
-                self._items
-                and self._current_bytes + new_size > self._byte_budget
-            ):
+            while self._items and self._current_bytes + new_size > self._byte_budget:
                 evicted_path, evicted_arr = self._items.popitem(last=False)
                 self._current_bytes -= int(evicted_arr.nbytes)
                 self._evictions += 1
@@ -858,9 +845,7 @@ class GeoRasterFileReader(BaseReader):
 
         self._root = Path(dataset.storage_path) if dataset.storage_path else Path(".")
         if not self._root.exists():
-            raise FileNotFoundError(
-                f"geo_raster_file: storage_path not found: {self._root}"
-            )
+            raise FileNotFoundError(f"geo_raster_file: storage_path not found: {self._root}")
 
         self._cache = _FileCache(self._opts.cache_bytes)
 
@@ -904,9 +889,7 @@ class GeoRasterFileReader(BaseReader):
                 )
         return self._executor
 
-    def _load_raster(
-        self, path: Path, columns: Sequence[int] | None = None
-    ) -> np.ndarray | None:
+    def _load_raster(self, path: Path, columns: Sequence[int] | None = None) -> np.ndarray | None:
         """Decode the primary 2-D raster from ``path`` (raster formats only).
 
         ``columns``: when supplied, only those pixel columns are loaded — the
@@ -937,9 +920,7 @@ class GeoRasterFileReader(BaseReader):
         self._cache.put(cache_key, arr)
         return arr
 
-    def _load_file(
-        self, path: Path, columns: Sequence[int] | None = None
-    ) -> dict[str, np.ndarray]:
+    def _load_file(self, path: Path, columns: Sequence[int] | None = None) -> dict[str, np.ndarray]:
         """Decode one file into a dict of numpy arrays (one per variable).
 
         ``columns``: when supplied, only those pixel columns are loaded.
@@ -955,8 +936,8 @@ class GeoRasterFileReader(BaseReader):
             # the existing full-grid path — SMAP tiles are ~4 MB so the
             # per-file cost is dwarfed by the ENVI/GeoTIFF case.
             for name in (self._primary_name, *self._extra_names):
-                var_spec = self._opts.extras.get(name) if name in self._opts.extras else VarSpec(
-                    path=None
+                var_spec = (
+                    self._opts.extras.get(name) if name in self._opts.extras else VarSpec(path=None)
                 )
                 if name == self._primary_name and name not in self._opts.extras:
                     # synthesise a default for the primary variable.
@@ -966,7 +947,9 @@ class GeoRasterFileReader(BaseReader):
                 except Exception as exc:
                     _LOGGER.warning(
                         "geo_raster_file: variable %s read failed for %s: %s",
-                        name, path, exc,
+                        name,
+                        path,
+                        exc,
                     )
                     continue
                 arr = self._sanitize(arr, name)
@@ -997,7 +980,8 @@ class GeoRasterFileReader(BaseReader):
         if idx >= raster.shape[0]:
             _LOGGER.warning(
                 "geo_raster_file: band %s out of range (raster has %s bands)",
-                band, raster.shape[0],
+                band,
+                raster.shape[0],
             )
             return raster[0]
         return raster[idx]
@@ -1047,18 +1031,14 @@ class GeoRasterFileReader(BaseReader):
                 ctx["month"] = ctx.get("month", cursor.strftime("%m"))
                 ctx["day"] = ctx.get("day", cursor.strftime("%d"))
                 try:
-                    files = _find_files(
-                        self._root, ctx, template, self._opts.filename_glob
-                    )
+                    files = _find_files(self._root, ctx, template, self._opts.filename_glob)
                 except KeyError:
                     files = []
                 for path in files:
                     if path in seen_paths:
                         continue
                     seen_paths.add(path)
-                    parsed = _parse_date(
-                        path.name, self._opts.date_regex, self._opts.date_groups
-                    )
+                    parsed = _parse_date(path.name, self._opts.date_regex, self._opts.date_groups)
                     if parsed is None:
                         parsed = _parse_date(
                             path.parent.name,
@@ -1076,9 +1056,7 @@ class GeoRasterFileReader(BaseReader):
             for path in self._root.rglob(self._opts.filename_glob):
                 if not path.is_file() or path in seen_paths:
                     continue
-                parsed = _parse_date(
-                    path.name, self._opts.date_regex, self._opts.date_groups
-                )
+                parsed = _parse_date(path.name, self._opts.date_regex, self._opts.date_groups)
                 if parsed is None:
                     parsed = _parse_date(
                         path.parent.name,
@@ -1116,9 +1094,7 @@ class GeoRasterFileReader(BaseReader):
         land-pixel grid.
         """
         # Dispatch to regrid path if requested
-        if (
-            self._opts.regrid_target_grid == SMAP_GRID_NAME
-        ):
+        if self._opts.regrid_target_grid == SMAP_GRID_NAME:
             return self._read_regrid(gpis, lons, lats, period)
 
         start, end = sorted(period)
@@ -1137,9 +1113,7 @@ class GeoRasterFileReader(BaseReader):
         n_cols = self._opts.grid.n_cols
         n_rows_total = self._opts.grid.n_rows
         n_pixels_total = n_rows_total * n_cols
-        unique_cols = sorted(
-            {g % n_cols for g in gpi_list if 0 <= g < n_pixels_total}
-        )
+        unique_cols = sorted({g % n_cols for g in gpi_list if 0 <= g < n_pixels_total})
 
         # Pre-fetch files in parallel — each worker only loads the
         # columns we asked for.
@@ -1213,9 +1187,7 @@ class GeoRasterFileReader(BaseReader):
                     # HDF5 path: ``arr`` is full-grid (T_full, N_full).
                     # ``gpi`` itself is the row-major flat index.
                     arr_flat = arr.reshape(-1)
-                    in_range = np.array(
-                        [(0 <= g < arr_flat.size) for g in gpi_list], dtype=bool
-                    )
+                    in_range = np.array([(0 <= g < arr_flat.size) for g in gpi_list], dtype=bool)
                     safe = np.where(in_range, np.asarray(gpi_list, dtype=np.int64), 0)
                     row = arr_flat[safe]
                     row[~in_range] = np.nan
@@ -1241,6 +1213,29 @@ class GeoRasterFileReader(BaseReader):
         )
 
     # -- regrid read path --------------------------------------------------
+
+    def _read_swath_var(
+        self, path: Path, var_name: str
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Read one FY-3 swath file and return per-pixel ``(lat, lon, data)``.
+
+        This is the ``reader_fn`` contract of
+        :func:`next_qa4raster_convert.grids.regrid.temporal_composite`.
+        It is a bound method rather than a closure over the caller's loop
+        variable so that the variable name is captured explicitly by
+        :func:`functools.partial` (B023).
+        """
+        arrs = self._load_file(path, None)
+        arr = arrs.get(var_name)
+        if arr is None:
+            raise ReaderError(f"variable {var_name!r} missing in {path}")
+        if arr.ndim == 3:
+            arr = arr[0]  # first band
+        # FY-3 grid is regular: construct per-pixel lat/lon from the
+        # deterministic grid definition.
+        lat_2d = np.asarray(self._grid.lats, dtype=np.float64).reshape(arr.shape)
+        lon_2d = np.asarray(self._grid.lons, dtype=np.float64).reshape(arr.shape)
+        return lat_2d, lon_2d, arr
 
     def _read_regrid(
         self,
@@ -1271,8 +1266,7 @@ class GeoRasterFileReader(BaseReader):
 
         # Destination grid: SMAP land pixels
         from next_qa4raster_convert.grids.smap_grid import land_pixel_ids as smap_land_ids
-        dst_lat = np.asarray([float(v) for v in lats], dtype=np.float64)
-        dst_lon = np.asarray([float(v) for v in lons], dtype=np.float64)
+
         dst_gpi = np.asarray(gpis, dtype=np.int64)
 
         # For regrid, the caller should pass the SMAP land pixel gpis/lons/lats.
@@ -1282,7 +1276,8 @@ class GeoRasterFileReader(BaseReader):
             _LOGGER.warning(
                 "geo_raster_file: regrid requested but gpis (%d) != SMAP land pixels (%d); "
                 "falling back to native read",
-                len(dst_gpi), len(smap_land_ids)
+                len(dst_gpi),
+                len(smap_land_ids),
             )
             return self.read(gpis, lons, lats, period)
 
@@ -1291,8 +1286,7 @@ class GeoRasterFileReader(BaseReader):
         executor = self._get_executor()
         if executor is not None and len(files) > 1:
             futures = {
-                executor.submit(self._load_file, path, None): (date, path)
-                for date, path in files
+                executor.submit(self._load_file, path, None): (date, path) for date, path in files
             }
             for fut in as_completed(futures):
                 date, path = futures[fut]
@@ -1339,7 +1333,6 @@ class GeoRasterFileReader(BaseReader):
         dst_lon_arr = np.asarray(lons, dtype=np.float64)  # (n_land_pixels,)
 
         n_target = len(times)
-        n_dst = len(dst_gpi)
         var_names = (self._primary_name, *self._extra_names)
         var_arrays: dict[str, np.ndarray] = {}
 
@@ -1356,7 +1349,9 @@ class GeoRasterFileReader(BaseReader):
                         src_cube[t_idx] = arr
                     else:
                         # Reshape if needed
-                        src_cube[t_idx] = arr.reshape(src_h, src_w) if arr.size == src_h * src_w else np.nan
+                        src_cube[t_idx] = (
+                            arr.reshape(src_h, src_w) if arr.size == src_h * src_w else np.nan
+                        )
 
                 # Apply bilinear regrid
                 regridded = bilinear_regrid(
@@ -1376,34 +1371,17 @@ class GeoRasterFileReader(BaseReader):
             # lon_2d, data_2d)``. The FY-3 grid is a regular WGS-84
             # grid, so lat/lon are constructed from the grid spec.
             window_ns = int(self._opts.composite_window_hours * 3_600_000_000_000)
-            swath_entries = [
-                (int(d.timestamp() * 1e9), path) for d, path in loaded
-            ]
-            grid_info = self._grid
+            swath_entries = [(int(d.timestamp() * 1e9), path) for d, path in loaded]
             target_times_ns = times.asi8  # int64 ns
 
             for var_name in var_names:
-
-                def _read_swath(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-                    arrs = self._load_file(path, None)
-                    arr = arrs.get(var_name)
-                    if arr is None:
-                        raise ReaderError(f"variable {var_name!r} missing in {path}")
-                    if arr.ndim == 3:
-                        arr = arr[0]  # first band
-                    # FY-3 grid is regular: construct per-pixel lat/lon
-                    # from the deterministic grid definition.
-                    lat_2d = np.asarray(grid_info.lats, dtype=np.float64).reshape(arr.shape)
-                    lon_2d = np.asarray(grid_info.lons, dtype=np.float64).reshape(arr.shape)
-                    return lat_2d, lon_2d, arr
-
                 regridded = temporal_composite(
                     swath_files=swath_entries,
                     dst_lat=dst_lat_arr,
                     dst_lon=dst_lon_arr,
                     window_ns=window_ns,
                     target_times_ns=target_times_ns,
-                    reader_fn=_read_swath,
+                    reader_fn=partial(self._read_swath_var, var_name=var_name),
                 )
                 var_arrays[var_name] = regridded.astype(np.float64)
 
@@ -1411,7 +1389,7 @@ class GeoRasterFileReader(BaseReader):
             # hdf5_smap or unknown: fall back to native read (identity)
             _LOGGER.info(
                 "geo_raster_file: format %s does not have a regrid path; using native read",
-                self._opts.format
+                self._opts.format,
             )
             return self.read(gpis, lons, lats, period)
 
@@ -1439,10 +1417,8 @@ class GeoRasterFileReader(BaseReader):
         self._cache.clear()
 
     def __del__(self) -> None:  # pragma: no cover - best-effort cleanup
-        try:
+        with contextlib.suppress(Exception):
             self.close()
-        except Exception:
-            pass
 
 
 __all__ = [

@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from pathlib import Path
 
 import numpy as np
 import pytest
-import zarr
 
 from next_qa4raster_convert.grids.regrid import bilinear_regrid
 
@@ -66,11 +64,13 @@ class TestBilinearRegrid:
         src_lon = np.linspace(-10, 10, src_w)
 
         # 3 timesteps with different values
-        src_cube = np.stack([
-            np.ones((src_h, src_w)),
-            2 * np.ones((src_h, src_w)),
-            3 * np.ones((src_h, src_w)),
-        ])  # (3, 5, 5)
+        src_cube = np.stack(
+            [
+                np.ones((src_h, src_w)),
+                2 * np.ones((src_h, src_w)),
+                3 * np.ones((src_h, src_w)),
+            ]
+        )  # (3, 5, 5)
 
         dst_lat = np.array([49.0, 45.0, 41.0])
         dst_lon = np.array([-8.0, 0.0, 8.0])
