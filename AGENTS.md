@@ -35,9 +35,9 @@ next_qa4raster/
 │   ├── SPEC.md                ← capability map: 8 modules, dependencies, build order (APPROVED, v3)
 │   ├── SPEC-rust-core.md      ← build order 2/8 — Rust metric kernel + streaming (APPROVED, OQ3 revised v2; rev per ADR-0031)
 │   ├── SPEC-pyo3-bindings.md  ← build order 3/8 — Python FFI surface (APPROVED)
-│   ├── SPEC-convert.md        ← build order 1/8 — per-dataset zarr converter (APPROVED, rev D per ADR-0031)
+│   ├── SPEC-convert.md        ← build order 1/8 — per-dataset zarr converter (APPROVED, rev E per ADR-0031)
 │   ├── SPEC-align.md          ← build order 4/8 — pair-aligned zarr producer (APPROVED, rev B per ADR-0031)
-│   ├── SPEC-preprocess.md     ← build order 5/8 — optional CDF / anomaly transforms (APPROVED, rev A per ADR-0031)
+│   ├── SPEC-preprocess.md     ← build order 5/8 — optional CDF / anomaly transforms (APPROVED, rev C per ADR-0031)
 │   ├── SPEC-ref-tests.md      ← build order 6/8 — integration gate (APPROVED)
 │   ├── SPEC-analysis-reader.md← build order 7/8 — user-facing Python surface (APPROVED, rev per ADR-0031)
 │   └── SPEC-dist.md           ← build order 8/8 — packaging + CI + release (APPROVED)
@@ -45,9 +45,14 @@ next_qa4raster/
 ```
 
 The crate workspace (`crates/rust-core/`, `crates/pyo3-bindings/`,
-`crates/ref-tests/`) **exists and is implemented**. All 19 tasks in
-`tasks/todo.md` are `[DONE]`; v1 is shippable pending the manual
-PyPI trusted-publisher configuration + first tagged release. See
+`crates/ref-tests/`) **exists and is implemented**. **56** of the 58
+tasks in `tasks/todo.md` are `[DONE]`. The two open ones are **Task 55**
+(wire the per-metric reference package `crates/ref-tests/references/`
+into the build graph and CI — its 65 tests are currently collected by
+nothing, and two of them were silently failing until 2026-09-25) and
+**Task 56** (revisit ADR-0030's premise against the pinned pytesmo).
+v1 is shippable pending the manual PyPI trusted-publisher configuration
++ first tagged release. See
 [`docs/STATUS.md`](docs/STATUS.md) for the current state and
 [`CHANGELOG.md`](CHANGELOG.md) for the release notes. Any new code
 under `crates/` should still be checked against
@@ -87,10 +92,14 @@ divergences are noted in
 [ADR-0012](docs/decisions/0012-handrolled-theil-sen-year-axis.md)
 (Theil-Sen year axis) and
 [ADR-0013](docs/decisions/0013-bootstrap-ci-tuple-shape.md) (bootstrap
-CI tuple shape). The full per-metric classification audit is a
-Layer-1 prerequisite per the intent doc § Sequencing note; until it
-lands, `specs/SCHEMA.md` records each metric's reference target with
-TBD markers where the audit hasn't classified the metric yet.
+CI tuple shape). The full per-metric classification audit **has landed**
+(`docs/audits/per-metric-classification.md`, committed `e8d096e`, Task 20):
+of the 19 metrics, 10 are `pytesmo` targets and 9 use a per-metric
+simpler-Python reference (backed by 5 modules under
+`crates/ref-tests/references/`). `specs/SCHEMA.md`'s Reference column has
+no TBD cells. One classification is under review — the tcol family, whose
+ADR-0030 premise ("pytesmo emits unscaled `err_std`") did not survive
+checking against pytesmo 0.18.1; see Task 56.
 
 The deprecated sibling `D:/1_Sources/neo_qa4raster/` is **no longer
 ground truth** — it is a frozen reference implementation whose

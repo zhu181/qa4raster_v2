@@ -194,12 +194,24 @@ behavior is validated by ref-tests.
 - [ ] Environment-variable contract enforced by CI script
 - [ ] **v1 ready for tag and release**
 
-### Phase 7: ADR-0031 Implementation (Regrid in Convert + Sparse Default + Preprocess Module + Flat ISMN)
+### Phase 7: ADR-0031 Implementation (Regrid in Convert + Sparse Default + Preprocess Module + Flat ISMN) — COMPLETE
+
+> **Ordering note (added 2026-09-25).** This section is written *before*
+> Phase 6 in this document because Phase 7 was the immediate next
+> workstream after Phase 5 — see the note at the end of § Phase 6. That
+> was a statement of priority at the time, not a numbering claim; both
+> phases are now complete, so read the ordering as historical.
+> Tasks 36–45 are all `[DONE]` in `tasks/todo.md`.
 
 This phase implements the four architectural commitments from
-[ADR-0031](../docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md)
-(PROPOSED → ACCEPTED when the first task lands and the integration
-test passes):
+[ADR-0031](../docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md).
+**ADR-0031 is ACCEPTED.** The transition condition this paragraph used to
+carry — "PROPOSED → ACCEPTED when the first task lands and the integration
+test passes" — was satisfied: Task 45
+(`crates/ref-tests/python/test_sparse_e2e.py`) passes, and the spec
+revisions that ride with the ADR (in `SPEC-convert.md`, `SPEC-align.md`,
+`SPEC-preprocess.md`, and `SPEC-rust-core.md`'s OQ3) are all in place.
+The four commitments:
 
 1. **Regrid-to-SMAP-grid in `convert`** — every convert output lands
    on the fixed SMAP 9 km EASE-Grid 2.0 (SMAP identity, NSMC
@@ -242,7 +254,15 @@ features to make it pass.
 
 Tasks are recorded in `tasks/todo.md` as Task 36 onward.
 
-### Phase 6: neo_qa4raster deprecation cleanup (Tasks 20+)
+### Phase 6: neo_qa4raster deprecation cleanup (Tasks 20+) — COMPLETE
+
+> **Status (2026-09-25): complete.** Tasks 20–35 and 46–54 are `[DONE]`.
+> Two items were filed by the 2026-09-25 records reconciliation and
+> remain open: **Task 55** (the per-metric reference package is not in the
+> dependency graph, so its 65 tests are collected by nothing) and
+> **Task 56** (ADR-0030's "pytesmo emits unscaled `err_std`" premise does
+> not hold against the pinned pytesmo 0.18.1). Neither blocks the phase
+> close-out; both are recorded in `tasks/todo.md`.
 
 Post-v1 cleanup workstream. Per
 [`docs/intent/deprecate-neo_qa4raster.md`](../docs/intent/deprecate-neo_qa4raster.md),
@@ -259,11 +279,12 @@ Tasks are recorded in `tasks/todo.md` as Task 20 onward. The list
 is dependency-ordered but **not** build-order-numbered — a task is
 "ready" as soon as its dependencies are complete.
 
-**Note:** Phase 7 (ADR-0031 implementation) is the immediate next
-workstream after Phase 5. Phase 6 (deprecation cleanup) can run in
-parallel once Task 20 lands, or sequentially after Phase 7 — they
-touch different code paths (Phase 7 = new features on the happy
-path; Phase 6 = removing legacy coupling).
+**Note (updated 2026-09-25):** Phase 7 (ADR-0031 implementation) was the
+immediate next workstream after Phase 5 and is now **complete**. Phase 6
+(deprecation cleanup) ran afterwards and is also **complete**, except for
+the two items filed 2026-09-25 (Tasks 55/56). The parallelism claim below
+held: the two phases touch different code paths (Phase 7 = new features on
+the happy path; Phase 6 = removing legacy coupling).
 
 The sub-phases below break Phase 6 into reviewable chunks. They
 mirror Layers 0–4 in the intent doc § Sequencing note but are
@@ -286,10 +307,12 @@ gatekeeping" pattern.
   implementations (for documented divergences). The sibling is no
   longer a comparison target.
 - **Reader-plugin vendoring is scoped to the exercised subset.**
-  `tools/convert/` vendors `synthetic` + `csv_stations` from the
-  sibling (per the intent doc § Success criteria 5). Other readers
-  become documented gaps requiring a separate `neo_qa4raster`
-  install.
+  `tools/convert/` vendors four readers from the sibling —
+  `synthetic`, `csv_stations` (the intent doc's initially-scoped pair)
+  plus `geo_raster_file` and `ismn_stm`, added under
+  [ADR-0034](../docs/decisions/0034-vendoring-geo-raster-and-ismn-readers.md)
+  once the sparse/regrid work made them exercised. Readers outside that
+  set stay documented gaps requiring a separate `neo_qa4raster` install.
 - **No semantic regressions in metrics pytesmo gets right.** For
   metrics where `neo_qa4raster` was right by coincidence but
   pytesmo is wrong (or vice versa), the per-metric simpler-Python
@@ -304,7 +327,10 @@ specs/SCHEMA.md                         (already written)
 Per-metric classification audit         (Task 20 — Layer 1 prerequisite;
     │                                    classifies each metric as pytesmo
     ▼                                    target or per-metric ref + ADR)
-crates/ref-tests/references/<metric>.py  (Tasks 21–24 — per-metric refs)
+crates/ref-tests/references/<metric>.py  (Tasks 22/23/24b — per-metric refs;
+    │                                    landed as spearman_r.py,
+    │                                    kendall_tau.py, mad.py,
+    │                                    theil_sen_per_decade.py, tcol.py)
     │
     ├─────────────────────────────────────┐
     ▼                                     ▼
@@ -365,12 +391,21 @@ and to surface any divergences the ADRs don't yet cover.
 
 ##### Checkpoint: Per-metric classification complete
 
-- [ ] Every metric in `specs/SCHEMA.md` has a non-TBD reference
-      target (pytesmo or per-metric ref + ADR).
-- [ ] Theil-Sen (`ADR-0012`), bootstrap CI shape (`ADR-0013`), and
+- [x] Every metric in `specs/SCHEMA.md` has a non-TBD reference
+      target (pytesmo or per-metric ref + ADR). — 19 metrics: 10
+      `pytesmo`, 9 per-metric ref (backed by 5 modules). The audit's
+      § Summary originally mis-stated this as 14/5; corrected
+      2026-09-25.
+- [x] Theil-Sen (`ADR-0012`), bootstrap CI shape (`ADR-0013`), and
       Spearman/Kendall/MAD (`ADR-0014`) are correctly classified
-      (cross-checked against `specs/SCHEMA.md`).
-- [ ] Review with human before proceeding to Phase 6b.
+      (cross-checked against `specs/SCHEMA.md`). — Note the bootstrap CI
+      is classified as *cross-cutting*, not as a per-metric-ref metric;
+      see Task 20's outcome.
+- [ ] Review with human before proceeding to Phase 6b. — **left
+      unticked deliberately**: this is a human gate, and it was passed
+      long ago by events (Phase 6b and everything after it landed). It is
+      not outstanding work; the 2026-09-25 reconciliation does not tick
+      human-review boxes on the owner's behalf.
 
 #### Phase 6b: Per-metric simpler-Python references + ref-tests update
 
@@ -385,17 +420,24 @@ regenerated.
 
 ##### Checkpoint: ref-tests pass on a clean machine
 
-- [ ] `cargo test --workspace` passes on a machine with no
+- [x] `cargo test --workspace` passes on a machine with no
       `D:/1_Sources/neo_qa4raster/` and no
       `NEXT_Q4R_TEST_REF_INSTALL_PATH`.
-- [ ] `uv sync --extra dev && pytest` passes on the same clean
-      machine.
-- [ ] No `.py` or `.rs` file in the repo imports `neo_qa4raster`
+- [x] `uv sync --extra dev && pytest` passes on the same clean
+      machine. — **caveat added 2026-09-25:** this checkpoint is
+      satisfied for the three suites CI runs, but it did *not* cover the
+      per-metric reference package: `next_qa4raster_refs` is not declared
+      in `uv.lock` or any workspace/source config, and
+      `crates/ref-tests/references/tests` is not in `testpaths` nor any
+      CI step. So the gauntlet ran 316 tests and the refs' 65 were
+      invisible — two of which were failing. See **Task 55**.
+- [x] No `.py` or `.rs` file in the repo imports `neo_qa4raster`
       at runtime, build time, or test time (per the intent doc
       § Success criteria 2 — verified by
       `grep -r neo_qa4raster src/ tests/ crates/ tools/convert/`
       returning only legacy-config-adapter hits).
-- [ ] Review with human before proceeding to Phase 6c.
+- [ ] Review with human before proceeding to Phase 6c. — **left
+      unticked deliberately**; see the note on the Phase 6a human gate.
 
 #### Phase 6c: convert reader vendoring (Layer 2)
 
@@ -409,11 +451,13 @@ agent after Task 20 lands.
 
 ##### Checkpoint: convert works on a clean machine
 
-- [ ] `tools/convert` runs end-to-end on a synthetic dataset on a
+- [x] `tools/convert` runs end-to-end on a synthetic dataset on a
       clean machine without `neo_qa4raster` installed.
-- [ ] `tools/convert` produces a friendly error for non-vendored
-      readers (per Task 33).
-- [ ] All existing `tools/convert/tests/` pass.
+- [x] `tools/convert` produces a friendly error for non-vendored
+      readers (per Task 33). — covered by
+      `tools/convert/tests/test_error_messages.py` (created 2026-09-25).
+- [x] All existing `tools/convert/tests/` pass. — **88 passed** as of
+      2026-09-25.
 
 #### Phase 6d: Schema smoke test update (Layer 0 close-out)
 
@@ -426,19 +470,26 @@ deprecated sibling.
 
 ##### Checkpoint: Full clean-machine gauntlet
 
-- [ ] `cargo build --workspace` passes.
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings` passes.
-- [ ] `cargo test --workspace` passes.
-- [ ] `cargo fmt --check` passes (or per-file `rustfmt --check`
+- [x] `cargo build --workspace` passes.
+- [x] `cargo clippy --workspace --all-targets -- -D warnings` passes.
+- [x] `cargo test --workspace` passes.
+- [x] `cargo fmt --check` passes (or per-file `rustfmt --check`
       on the sandboxed agent).
-- [ ] `uv sync --extra dev` succeeds.
-- [ ] `pytest` passes.
-- [ ] `tools/convert` end-to-end smoke test passes on a clean
-      machine.
-- [ ] No `neo_qa4raster` imports remain in `src/`, `tests/`,
+- [x] `uv sync --extra dev` succeeds.
+- [x] `pytest` passes. — 316 tests at the last full run; **but see the
+      Task 55 caveat**: the refs suite's 65 tests are not part of that
+      number because nothing collects them.
+- [x] `tools/convert` end-to-end smoke test passes on a clean
+      machine. — Re-verified 2026-09-25 after the Task 52–54 fixes: exit
+      0, `time` as int64 ns, `units` attribute present.
+- [x] No `neo_qa4raster` imports remain in `src/`, `tests/`,
       `crates/`, `tools/convert/` (per intent doc § Success
       criteria 2).
-- [ ] v1 ready for the next tagged release.
+- [ ] v1 ready for the next tagged release. — **still open, but not a
+      Phase 6 item.** The remaining release blocker is the manual
+      owner-side PyPI trusted-publisher configuration + the first tag
+      (`v0.0.1-rc.1`); nothing in Phase 6 or 7 blocks it. Left unticked
+      because it is genuinely incomplete.
 
 ## Risks and Mitigations
 
@@ -486,7 +537,7 @@ proposed as new decisions in the relevant spec, not silently
 changed in code (per AGENTS.md "Always: Update the spec before
 changing the code").
 
-### Phase 6 (open at plan time)
+### Phase 6 (open at plan time — all resolved)
 
 - **Layout of `crates/ref-tests/references/`.** Should the
   per-metric simpler-Python reference directory be a Python
@@ -495,16 +546,28 @@ changing the code").
   discover it — sys.path injection in `conftest.py`, an
   `installed` package entry, or relative imports from the
   ref-tests `python/` directory? Decided in Task 21.
+  → **Resolved:** a real installable package (`next_qa4raster_refs`,
+  hatchling, `packages = ["."]`) with one module per metric. No
+  `conftest.py` hook was needed. **But the "installed package entry" half
+  was never wired into the dependency graph** — see the newly-filed
+  Task 55.
 - **`scripts/build_references.py` lifecycle.** Is this script
   preserved as a regeneration tool (run on demand by a human
   to update goldens, never by CI) or replaced by a one-shot
   script that's deleted after Task 27 lands? Decided in
   Task 25.
+  → **Resolved:** preserved as an on-demand tool, never run by CI.
+  Verified 2026-09-25 that its output is byte-reproducible against the
+  committed goldens (Tasks 25/26), which is what makes that safe.
 - **License headers on vendored reader code.** Whether the
   vendored `samples.py` + `base.py` + `core/models.py` retain
   their original Apache/MIT/etc. headers or are rewritten under
   this repo's license. Out of scope for Phase 6 unless the user
   surfaces a concern; flagged during Phase 6c review.
+  → **Resolved in practice:** no SPDX/copyright headers were carried
+  over; each vendored module instead documents its provenance and the
+  sibling's license in its module docstring (e.g. `samples.py`:
+  "vendored from …/readers/samples.py (sibling license: MIT)").
 - **Whether to delete the legacy `neo_qa4raster` config-adapter
   test paths.** Task 16's deprecation adapter is out of scope
   for Phase 6 (it does not import `neo_qa4raster`; it parses a
@@ -513,6 +576,26 @@ changing the code").
   the grep-grep for `neo_qa4raster` correctly excludes
   `tests/analysis_reader/` legacy-config paths per intent doc
   § Success criteria 2.
+  → **Resolved:** the paths are kept, and the grep is read as
+  "no *imports*" rather than "no string matches" — Task 30's gauntlet
+  confirmed no `neo_qa4raster` import remains in `src/`, `tests/`,
+  `crates/`, or `tools/convert/` outside those legacy-config fixtures.
+
+### Phase 6 close-out (open, filed 2026-09-25)
+
+- **Task 55 — the per-metric reference package is not in the build.**
+  `next_qa4raster_refs` is absent from `uv.lock`, from any workspace or
+  path-source declaration, and from CI; `crates/ref-tests/references/tests`
+  is not in `testpaths` nor any CI step. Its 65 tests never run (two were
+  failing until 2026-09-25). Needs a dependency-graph decision, which is
+  AGENTS.md "Ask first".
+- **Task 56 — ADR-0030's pytesmo premise.** ADR-0030 assumes pytesmo
+  emits *unscaled* `err_std`; pytesmo 0.18.1 emits the *scaled* value
+  (`return snr, np.sqrt(err_var) * beta, beta`). The kernel therefore
+  agrees with pytesmo on the value, and the scaling is unobservable at
+  `ref_ind = 0` (where `beta == 1.0`). Whether the tcol rows stay
+  "per-metric ref + ADR-0030" or become `pytesmo` targets is the user's
+  call.
 
 ## Multi-agent collaboration
 

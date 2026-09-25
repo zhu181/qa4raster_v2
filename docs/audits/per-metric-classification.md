@@ -16,18 +16,35 @@
     `nash_sutcliffe`, `index_of_agreement`)
   - Tcol: **3** (`snr`, `err_std`, `beta`)
   - Stability: **3** (`bulk|slopeR`, `bulk|slopeBIAS`, `bulk|slopeurmsd`)
-- pytesmo target: **14**
-- per-metric simpler-Python ref: **5**
-  - 3 pre-existing divergences covered by ADR-0014 (tie-handling) — already
-    classified in `specs/SCHEMA.md`.
-  - 2 additional divergences surfaced by this audit, both for the tcol
-    family (see "Flagged for new ADR" below).
-- cross-cutting: **0** (the bootstrap CI tuple shape is not a standalone
-  metric; it is encoded in the existing tcol + pairwise per-metric ref
-  outputs, see per-metric rationale).
+- Reference target, counted **per metric** (this is what the
+  § Classification table below shows, and what `specs/SCHEMA.md`'s
+  Reference column mirrors):
+  - `pytesmo`: **10**
+  - per-metric simpler-Python ref: **9** — 3 pairwise (ADR-0014),
+    3 tcol (ADR-0030), 3 stability (ADR-0012)
+- Implementations backing those 9 metrics: **5 modules** under
+  `crates/ref-tests/references/` — `spearman_r.py`, `kendall_tau.py`,
+  `mad.py`, `tcol.py` (all 3 tcol rows), `theil_sen_per_decade.py`
+  (all 3 stability rows).
+- cross-cutting: **1** (the bootstrap CI `(lower, upper)` tuple shape is
+  not a standalone metric, so it has no Reference row; it is encoded in
+  the per-metric outputs of every pairwise and tcol metric whenever
+  `config.bootstrap` is `Some` — ADR-0013).
 - Flagged for new ADR: **1** (a single bundled ADR for the tcol
-  `err_std * beta` scaling convention).
+  `err_std * beta` scaling convention — filed as ADR-0030, ACCEPTED).
 - TBD (couldn't classify without further info): **0**.
+
+> **Correction (2026-09-25).** The first three counts above previously
+> read "pytesmo target: **14** / per-metric simpler-Python ref: **5** /
+> cross-cutting: **0** / Flagged for new ADR: **1**". Those numbers did
+> not reconcile with the § Classification table in this same document,
+> which labels 10 metrics `pytesmo` and 9 `per-metric simpler-Python
+> ref`: the 14 was derived by subtracting the *module* count (5) from
+> the *metric* count (19), and the divergence tally omitted ADR-0012
+> (the stability family) while counting the tcol family as 2 rather than
+> 3. Corrected to count per metric, with the module count stated
+> separately. The table below was always the accurate reading — no
+> classification changed.
 
 ## Classification table
 
@@ -187,7 +204,8 @@ reference, not just the arithmetic relationship between them.
 
 One ADR is needed by this audit:
 
-- **Tcol `err_std * beta` scaling convention (proposed ADR-0030).**
+- **Tcol `err_std * beta` scaling convention (ADR-0030, ACCEPTED —
+  see the caveat below).**
   Reason: the `err_std` column in the tcol output schema stores the
   *scaled* error standard deviation (`err_std[i] * beta[i]`), matching
   `neo_qa4raster`'s historical convention. pytesmo exposes `err_std` and

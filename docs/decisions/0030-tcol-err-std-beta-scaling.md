@@ -47,6 +47,32 @@ the audit's recommendation was that `snr`, `err_std`, and `beta` be
 classified as `per-metric simpler-Python ref + ADR-0030 (proposed)`
 until this ADR was filed.
 
+> **Caveat (verified 2026-09-25 against the pinned pytesmo 0.18.1).**
+> The premise above — that pytesmo emits the *unscaled* `err_std` and
+> the kernel's scaled column is therefore a divergence from it — does
+> not hold for the pinned version. `pytesmo.metrics.tcol.tcol_metrics`
+> ends in `return snr, np.sqrt(err_var) * beta, beta`: it emits the
+> **scaled** `err_std` and offers no separate unscaled output. Two
+> consequences, neither of which disturbs the *Decision*:
+>
+> - On the value, the kernel **agrees** with the pinned pytesmo. The
+>   divergence is from the historical `neo_qa4raster` *naming* (a column
+>   called `err_std` holding a scaled value), which is what this ADR
+>   pins.
+> - Because `beta[ref_ind] == 1.0` by definition, scaled and unscaled
+>   are numerically identical at `ref_ind = 0` — the only index the
+>   per-metric ref returns. So the scaling convention is *unobservable*
+>   through the ref's output; what the ref actually pins is the scalar
+>   `ref_ind = 0` projection (hence the `(N, 3) → (N,)` golden shape
+>   collapse in Task 27), not the scaling.
+>
+> Whether `snr` / `err_std` / `beta` should therefore be reclassified
+> from "per-metric ref + ADR-0030" to a `pytesmo` target is a live
+> question, filed as Task 56 in `tasks/todo.md`. This caveat records the
+> evidence; it does not change the classification, which
+> `specs/SCHEMA.md` still carries as `per-metric simpler-Python ref +
+> ADR-0030`.
+
 This ADR is one specific instance of the general stance in
 [ADR-0029](0029-pytesmo-pinned-with-per-metric-references.md) —
 documented divergences from pytesmo get their own per-metric
@@ -158,11 +184,11 @@ plan) encodes this convention: it emits `err_std * beta` to the
   before landing the change.
 
 - **Negative:** `docs/audits/per-metric-classification.md`
-  currently classifies `snr`, `err_std`, and `beta` as
-  `per-metric simpler-Python ref + ADR-0030 (proposed)`. Once
-  this ADR is filed, the `(proposed)` qualifier can be dropped in
-  a follow-up audit refresh; that refresh is out of scope for
-  this ADR.
+  classified `snr`, `err_std`, and `beta` as
+  `per-metric simpler-Python ref + ADR-0030 (proposed)`. The
+  `(proposed)` qualifier was dropped on 2026-09-25, when this ADR
+  moved to ACCEPTED and the audit's summary counts were corrected; the
+  follow-up audit refresh named here has therefore landed.
 
 ## Cross-references
 
@@ -182,16 +208,19 @@ plan) encodes this convention: it emits `err_std * beta` to the
   Kendall, MAD tie-handling). The structure and tone of this ADR
   follow the same pattern.
 
-- `tasks/plan.md` § Phase 6b Task 24 — the per-metric
-  simpler-Python ref for tcol that encodes this convention. The
-  ref lives at `crates/ref-tests/references/tcol.py` (path TBD
-  pending implementation).
+- `tasks/plan.md` § Phase 6b — the per-metric simpler-Python ref for
+  tcol that encodes this convention. It landed at
+  `crates/ref-tests/references/tcol.py` (module `compute`), with its
+  tests at `crates/ref-tests/references/tests/test_tcol.py`; the
+  implementing commit is `f54224e`, labelled "Task 24". Note that
+  `tasks/todo.md` `Task 24` is a *different* task (the bootstrap CI ref,
+  superseded) — see `Task 24b` there for the record of this work.
 
 - [`specs/SCHEMA.md`](../../specs/SCHEMA.md) § Tcol metrics — the
-  metric inventory; the Notes column for `snr`, `err_std`, and
-  `beta` is to be updated as a follow-up doc-refresh task (e.g.,
-  "Error standard deviation per dataset, emitted as `err_std * beta`
-  per ADR-0030").
+  metric inventory; the tcol rows were updated to
+  `per-metric simpler-Python ref + ADR-0030` (the `(proposed)`
+  qualifier dropped on 2026-09-25) as the follow-up doc-refresh this
+  ADR asked for.
 
 - [`crates/rust-core/src/metrics/tcol.rs`](../../crates/rust-core/src/metrics/tcol.rs)
   — the Rust implementation; emits scaled `err_std` to the

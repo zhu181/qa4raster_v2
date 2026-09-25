@@ -141,9 +141,9 @@ sibling's `TCOL_METRICS` value column.
 
 | Name      | Shape tag | Pixel-batch shape | Reference | Notes |
 |-----------|-----------|-------------------|-----------|-------|
-| `snr`     | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 (proposed) | Signal-to-noise ratio per dataset of the triple. The per-metric ref encodes the `err_std * beta` scaling convention; see `docs/audits/per-metric-classification.md`. |
-| `err_std` | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 (proposed) | Error standard deviation per dataset, emitted as `err_std * beta` per the historical `neo_qa4raster` schema (the `err_std` column carries the *scaled* value); see `docs/audits/per-metric-classification.md`. |
-| `beta`    | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 (proposed) | Sensitivity (β) per dataset; `beta[ref_ind] == 1.0` by definition. Per-metric ref encodes the `err_std * beta` scaling convention used by the kernel; see `docs/audits/per-metric-classification.md`. |
+| `snr`     | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 | Signal-to-noise ratio per dataset of the triple. The per-metric ref encodes the `err_std * beta` scaling convention; see `docs/audits/per-metric-classification.md`. |
+| `err_std` | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 | Error standard deviation per dataset, emitted as `err_std * beta` per the historical `neo_qa4raster` schema (the `err_std` column carries the *scaled* value); see `docs/audits/per-metric-classification.md`. |
+| `beta`    | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 | Sensitivity (β) per dataset; `beta[ref_ind] == 1.0` by definition. Per-metric ref encodes the `err_std * beta` scaling convention used by the kernel; see `docs/audits/per-metric-classification.md`. |
 
 When bootstrap is `Some`, every tcol metric also produces a CI array.
 See [Bootstrap CI shape (cross-cutting)](#bootstrap-ci-shape-cross-cutting)
@@ -251,6 +251,34 @@ The per-metric simpler-Python references live in
 
 ## Changelog
 
+- **2026-09-25 — Layer-1 classification audit backfilled into the
+  Changelog (Task 20).** The Reference column was populated by the audit
+  on 2026-09-22 (`docs/audits/per-metric-classification.md`, commit
+  `e8d096e`), but the Changelog entry Task 20 called for was never
+  written — the findings lived only in the audit file. Backfilled here,
+  and the `(proposed)` qualifier dropped from the three tcol rows now
+  that [ADR-0030](../docs/decisions/0030-tcol-err-std-beta-scaling.md)
+  is ACCEPTED. The partition of the 19 metrics, per the audit's own
+  classification table:
+  - **`pytesmo` target — 10 metrics:** `pearson_r`, `bias`, `rmsd`,
+    `ubrmsd`, `mse_decomposition`, `nrmsd`, `aad`, `msd`,
+    `nash_sutcliffe`, `index_of_agreement`.
+  - **per-metric simpler-Python ref — 9 metrics**, implemented by **5
+    modules** under `crates/ref-tests/references/`: `spearman_r` /
+    `kendall_tau` / `mad` (ADR-0014, tie-handling), `snr` / `err_std` /
+    `beta` (ADR-0030, tcol `err_std * beta` scaling + the scalar
+    `ref_ind = 0` projection), and `bulk|slopeR` / `bulk|slopeBIAS` /
+    `bulk|slopeurmsd` (ADR-0012, Theil-Sen Julian-year axis — one
+    module, `theil_sen_per_decade.py`, covers all three rows).
+  - **cross-cutting, no row — the bootstrap CI `(lower, upper)` shape**
+    (ADR-0013). It is a shape convention, not a metric, so it has no
+    Reference cell.
+  - Note: the audit's § Summary states "pytesmo target: 14 /
+    per-metric ref: 5 / cross-cutting: 0", which does not reconcile with
+    its own table (10 / 9) — it subtracts the *module* count from the
+    *metric* count and omits ADR-0012 from the divergence tally. The
+    table above is the accurate reading; the audit's Summary was
+    corrected on 2026-09-25.
 - **2026-09-23 — `mse_decomposition` component order pinned to
   pytesmo's.** The Reference cell already said `pytesmo`; the *order*
   of the 4-tuple was wrong (the spec and the kernel emitted

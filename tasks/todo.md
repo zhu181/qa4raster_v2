@@ -2467,6 +2467,19 @@ and rust-core that writes aux coords).
 
 **Implementation Notes:**
 
+- **ADR-0032 was ACCEPTED on 2026-09-25** on the strength of this task and
+  Task 45. The ADR's front matter was flipped `status: PROPOSED` →
+  `status: ACCEPTED` (the repo convention for acceptance is the front
+  matter only — the ADR template has no implementation-status section).
+  Evidence: `run_validation.py` writes the `.q4r/inherits-from/` pointers
+  (`reference.txt`, `comparison_<ci:02d>.txt`) after `_native.run`, citing
+  the ADR; `analysis/reader.py` implements `INHERITS_FROM_DIRNAME`,
+  `MAX_PROVENANCE_HOPS = 2`, the three `aggregate_by_*` methods, and the
+  hop-naming `KeyError`; `config/schema.py` carries
+  `ismn_aggregate_by: list[Literal["station","network","pixel"]]` with a
+  validator; `run_validation.py` writes `.q4r/ismn_aggregates.json`; and
+  `tests/analysis_reader/test_ismn_aggregates.py` passes (**37 tests**).
+  `SPEC-analysis-reader.md`'s Status line already cites the ADR.
 - The station table is **located, not copied** (ADR-0032): the
   three methods call a private `_resolve_station_table`, which
   reads `comparison_<ci:02d>.txt` at hop 1 and that zarr's
@@ -2733,10 +2746,27 @@ implementation tasks complete).
 > Tracks A and B are independent once Task 20 lands; Phase 6d
 > is independent of both.
 >
-> **Status:** all Phase 6 tasks are pending. The Phase 5 v1
+> **Status: Phase 6 is complete.** Tasks 20–35 and 46–54 are all
+> `[DONE]`; the only open items are **Task 55** (wire the per-metric
+> reference package into the build/lock/CI — its 65 tests are currently
+> collected by nothing) and **Task 56** (revisit ADR-0030's premise
+> against the pinned pytesmo), both filed 2026-09-25. The Phase 5 v1
 > shippable checklist above is preserved as historical record.
+>
+> Reconciliation note, 2026-09-25: Tasks 20–33 carried no status tag
+> until this pass — they had been written as *plans* and never reconciled
+> with what was built, so many of their acceptance criteria were stale or
+> wrong rather than unmet. Each now has an `Owner:` line and an
+> `**Outcome.**` block stating, per criterion, what landed, what was
+> **restated**, and what was **superseded**. Where a criterion disagreed
+> with the shipped code, the shipped code was treated as correct and the
+> criterion annotated — except where the code was genuinely unfinished
+> (Tasks 32 and 33), which was fixed rather than annotated away.
 
-### Task 20: Per-metric classification audit
+### Task 20: Per-metric classification audit  [DONE]
+
+Owner: reconciled 2026-09-25 (verification pass over the untagged
+Phase 6 records; the audit itself landed 2026-09-22 in `e8d096e`).
 
 **Description:** Single foundational audit task. Enumerate every
 metric in `specs/SCHEMA.md` (13 pairwise + 3 tcol + 3 stability)
@@ -2752,38 +2782,68 @@ ADRs don't yet cover. Output: a Changelog entry in
 `specs/SCHEMA.md` listing every metric's resolved reference
 target.
 
+**Outcome.** The classifications are complete and correct; the required
+`specs/SCHEMA.md` Changelog entry was genuinely missing and has now been
+written. Per criterion:
+
+- Every metric has a non-TBD Reference — yes, in the audit's own table
+  (`docs/audits/per-metric-classification.md` § Classification table,
+  19 rows) and in `specs/SCHEMA.md`'s Reference column.
+- `bulk|slopeR` → ADR-0012 — yes. Note the audit's table also labels
+  its two siblings `bulk|slopeBIAS` / `bulk|slopeurmsd` as per-metric
+  refs under the same ADR (one kernel, so the divergence applies
+  uniformly), so that family is 3 metrics backed by 1 module.
+- Bootstrap CI "per-metric ref + ADR-0013" — **criterion mislabelled**;
+  the audit deliberately classified it as *cross-cutting, not a
+  standalone metric* (audit § Summary and the note after the table:
+  "it does not need its own row"). ADR-0013 is cited for the
+  `(lower, upper)` shape. The substance holds; the label was wrong.
+- `spearman_r` / `kendall_tau` / `mad` → ADR-0014 — yes.
+- **SCHEMA.md Changelog entry — was missing, now added**
+  (2026-09-25). Two further corrections were carried with it: the
+  `(proposed)` qualifier was dropped from the three tcol rows (ADR-0030
+  is ACCEPTED), and the audit's § Summary counts were fixed — it said
+  "pytesmo: 14 / per-metric ref: 5 / cross-cutting: 0", which does not
+  reconcile with its own table (10 metrics `pytesmo`, 9 per-metric ref,
+  backed by 5 modules). It was subtracting module count from metric
+  count and omitting ADR-0012 from the divergence tally.
+
 **Acceptance criteria:**
 
-- [ ] Every metric in `specs/SCHEMA.md` has a non-TBD Reference
+- [x] Every metric in `specs/SCHEMA.md` has a non-TBD Reference
       (pytesmo, or per-metric simpler-Python ref + ADR-NNNN).
-- [ ] `bulk|slopeR` is classified as per-metric ref + ADR-0012.
-- [ ] Bootstrap CI is classified as per-metric ref + ADR-0013.
-- [ ] `spearman_r`, `kendall_tau`, `mad` are classified as
+- [x] `bulk|slopeR` is classified as per-metric ref + ADR-0012
+      (along with `bulk|slopeBIAS` / `bulk|slopeurmsd`).
+- [x] Bootstrap CI is classified per ADR-0013 — **restated**: classified
+      as a *cross-cutting shape convention* rather than a per-metric ref
+      metric; see § Outcome.
+- [x] `spearman_r`, `kendall_tau`, `mad` are classified as
       per-metric ref + ADR-0014.
-- [ ] A Changelog entry in `specs/SCHEMA.md` documents the audit's
-      classifications and references the cited ADRs.
+- [x] A Changelog entry in `specs/SCHEMA.md` documents the audit's
+      classifications and references the cited ADRs (added 2026-09-25).
 
 **Verification:**
 
-- [ ] `grep -c "TBD" specs/SCHEMA.md` returns 0 (excluding the
-      location-TBD note for `crates/ref-tests/references/`).
-- [ ] Manual review of `specs/SCHEMA.md` Reference column shows
-      one entry per metric.
-- [ ] Manual diff of audit output vs. cited ADRs: every
-      per-metric-ref classification matches the corresponding
-      ADR's stated contract.
+- [x] `grep -c "TBD" specs/SCHEMA.md` → 3, and all three are prose
+      asserting that TBD was eliminated (lines 15, 85, 262); no
+      Reference cell is TBD. The criterion's "returns 0" was written
+      before that prose existed — intent satisfied, literal command not.
+- [x] Manual review of the Reference column: one entry per metric.
+- [x] Manual diff of audit output vs. cited ADRs — spot-checked
+      ADR-0012 / 0014 / 0030, all consistent.
 
 **Dependencies:** None
 
 **Files likely touched:**
 
 - `specs/SCHEMA.md` (Reference column + Changelog entry)
+- `docs/audits/per-metric-classification.md` (Summary counts, 2026-09-25)
 
 **Estimated scope:** S
 
 ---
 
-### Task 21: Create `crates/ref-tests/references/` package skeleton
+### Task 21: Create `crates/ref-tests/references/` package skeleton  [DONE]
 
 **Description:** Set up the directory and packaging for the
 per-metric simpler-Python reference implementations. Decide (and
@@ -2794,27 +2854,82 @@ per-metric refs are importable from the ref-tests Python suite
 without sys.path hacks. This task is purely structural; no
 metric implementations land here.
 
+Owner: reconciled 2026-09-25.
+
+**Outcome.** The skeleton landed, and the design decision the task left
+open was settled differently from the sketch in the criteria — for a
+better reason, but with a wiring gap that makes the suite invisible.
+Per criterion:
+
+- The directory exists and the layout is documented — yes, and the
+  "package vs. flat directory" question was answered as **a real
+  installable package**: `crates/ref-tests/references/pyproject.toml`
+  declares `name = "next_qa4raster_refs"` (hatchling, `packages = ["."]`),
+  with `README.md` and `__init__.py`. That is strictly stronger than the
+  planned flat-directory-plus-conftest-hook, because it lets
+  `scripts/build_references.py` and
+  `crates/rust-core/tests/generate_expected.py` import the refs from
+  anywhere rather than only from inside a pytest run.
+- **The conftest import hook was never written** — moot given the
+  package approach, so no work is outstanding on it. The smoke test
+  *does* exist, as `crates/ref-tests/references/tests/test_skeleton.py`
+  (8 tests): it pins each module's `compute` signature
+  (`(x, y)` pairwise, `(values, times_ns)` for Theil-Sen,
+  `(ref, cmp1, cmp2)` for tcol) plus a minimal behaviour value per
+  module. But it lives in the refs' **own** suite, so the criterion's
+  `pytest crates/ref-tests/python/` command does not discover it — and
+  nothing else does either. **No test outside
+  `crates/ref-tests/references/tests/` imports `next_qa4raster_refs`,
+  and that directory is not collected by CI.** See the wiring gap below.
+
+**Wiring gap (filed as Task 55).** `next_qa4raster_refs` is not in the
+project's dependency graph at all: the root `pyproject.toml` has neither
+a `[tool.uv.sources]` entry nor a workspace member for it, `uv.lock`
+does not mention it, and no CI step installs it. Separately,
+`crates/ref-tests/references/tests` is absent from
+`[tool.pytest.ini_options] testpaths` and from every `uv run pytest`
+step in `.github/workflows/ci.yml`. Consequences, all verified
+2026-09-25:
+
+- The refs suite's **65 tests never run** in CI or in a bare
+  `uv run pytest`. Two of them were failing (see Task 24b) and had been
+  invisible since they were written.
+- On a clean machine, nothing installs the package, so those tests — and
+  `scripts/build_references.py` / `generate_expected.py`, which both
+  import it — cannot run at all. They work in this workspace only
+  because a stray copy of the package sits in `.venv/Lib/site-packages/`
+  with no `.dist-info` metadata (so `importlib.metadata` cannot even see
+  it). Task 30's clean-machine gauntlet did not catch this because its
+  `pytest` invocation excluded the refs suite.
+
 **Acceptance criteria:**
 
-- [ ] `crates/ref-tests/references/` directory exists with the
-      chosen layout (TBD pending this task's design decision;
-      see Open Questions in `tasks/plan.md`).
-- [ ] A trivial `crates/ref-tests/references/<placeholder>.py`
-      is importable from `crates/ref-tests/python/conftest.py`
-      under the chosen mechanism.
-- [ ] A `pytest` smoke test imports the placeholder and asserts
-      it returns a sentinel value.
-- [ ] The chosen layout and discovery mechanism are documented
-      in a README at `crates/ref-tests/references/README.md`
-      (or `crates/ref-tests/references/__init__.py` docstring
-      if a flat layout is chosen).
+- [x] `crates/ref-tests/references/` directory exists with a chosen and
+      documented layout — **restated**: a real package
+      (`next_qa4raster_refs`), not the conftest-hook sketch.
+- [x] A trivial deliverable is importable from the ref-tests Python
+      suite under the chosen mechanism — **superseded**: the package is
+      importable by *name* from anywhere; no hook was needed. (Caveat:
+      only once it is actually declared — Task 55.)
+- [x] A `pytest` smoke test imports the placeholder and asserts it
+      returns a sentinel value — **restated**: the placeholder became
+      five real modules, so the smoke test became
+      `tests/test_skeleton.py` (8 tests), pinning each module's
+      `compute` signature and one minimal behaviour value rather than a
+      sentinel. `[x]` on the substance.
+- [x] The chosen layout and discovery mechanism are documented in
+      `crates/ref-tests/references/README.md` and the package
+      `__init__.py` / `pyproject.toml` comments.
 
 **Verification:**
 
-- [ ] `pytest crates/ref-tests/python/` discovers and runs the
-      new placeholder smoke test.
-- [ ] Layout rationale is documented (one paragraph; captured
-      in the README or docstring).
+- [ ] `pytest crates/ref-tests/python/` discovers and runs the new
+      placeholder smoke test — **not met as written**: the smoke test
+      exists (`tests/test_skeleton.py`) but lives in the refs' own suite,
+      which `crates/ref-tests/python/` does not collect and which no CI
+      step runs. Folded into Task 55.
+- [x] Layout rationale is documented (README + `pyproject.toml`
+      header comment).
 
 **Dependencies:** Task 20
 
@@ -2830,7 +2945,24 @@ metric implementations land here.
 
 ---
 
-### Task 22: Per-metric simpler-Python reference for `theil_sen_per_decade` (ADR-0012)
+### Task 22: Per-metric simpler-Python reference for `theil_sen_per_decade` (ADR-0012)  [DONE]
+
+Owner: reconciled 2026-09-25.
+
+> **Task-numbering note.** This heading and Task 23's are **swapped**
+> relative to every other artifact in the repo. The implementing commits
+> are `3d72b1b` "feat(ref-tests): per-metric refs for spearman_r,
+> kendall_tau, mad (Task 22)" and `08366a4` "…theil_sen_per_decade
+> (Task 23)"; `crates/ref-tests/references/__init__.py`, its `README.md`,
+> `tests/test_skeleton.py` (whose docstrings say "Task 22 — pairwise refs
+> are now implemented" and "Task 23 — Theil-Sen"), the Phase 6 handoff,
+> and ADR-0030's cross-references all follow the **commit** numbering.
+> `tasks/todo.md` — and therefore this heading — is the odd one out. The
+> number is not load-bearing (the work is identical either way), so the
+> records were reconciled **towards the commits and every other
+> artifact**; this heading keeps its number only so the surrounding text
+> does not have to move. Read "Task 22" here as "the Theil-Sen ref",
+> which the rest of the repo calls Task 23.
 
 **Description:** Write a per-metric simpler-Python reference for
 the Theil-Sen per-decade stability slope (the
@@ -2845,30 +2977,60 @@ is the Julian-year approximation `(time_ns_x - epoch_ns) /
 estimate. Output shape matches the Rust
 `theil_sen_per_decade` contract (a single `f64` per pixel).
 
+**Outcome.** Landed in `08366a4` as
+`crates/ref-tests/references/theil_sen_per_decade.py::compute`, with
+`tests/test_theil_sen.py` (**18 tests**, all passing). Where the criteria
+disagreed with what was built, the implementation was right:
+
+- **Filename** — `theil_sen_per_decade.py`, not the criterion's
+  `theil_sen.py` / `test_theil_sen.py`. Matches the metric name and the
+  ADR-0012 wording.
+- **Signature** — the criterion specifies
+  `theil_sen_per_decade(times_ns, values)`; the shipped signature is
+  `compute(values, times_ns)`. The **argument order is reversed**, and
+  the shipped order is the correct one: it keeps `values` first, matching
+  the pairwise refs' `compute(x, y)` and the Rust kernel's
+  value-then-axis calling convention. Every caller was written against
+  the shipped order.
+- **NaN handling — criterion was wrong.** The criterion asked for
+  "NaN in → NaN out per pixel". The implementation instead **drops
+  NaN-masked points and computes the slope from the remaining pairs**,
+  which is what the Rust kernel does; returning NaN would have diverged
+  from the kernel it exists to pin. `tests/test_theil_sen.py` covers the
+  drop behaviour.
+- The remaining criteria (float return, NaN/fewer-than-2-points
+  behaviour, the four named unit-test cases, documented as the
+  `bulk|slopeR` reference target) are all met.
+
+Note also that the audit's table classifies `bulk|slopeBIAS` and
+`bulk|slopeurmsd` under the same ADR-0012 divergence, and this single
+module is their reference too — so one implementation backs three
+metrics, which is why the audit counts 9 per-metric-ref *metrics* but
+only 5 *modules*.
+
 **Acceptance criteria:**
 
-- [ ] `crates/ref-tests/references/theil_sen.py` exposes a
-      function `theil_sen_per_decade(times_ns, values)` matching
-      the Rust `theil_sen_per_decade` signature.
-- [ ] The function returns a `float` for a 1-D `values` array;
-      returns NaN for inputs with fewer than 2 valid points
-      (matches the Rust contract).
-- [ ] Unit tests cover: identical values (slope == 0), strictly
+- [x] `crates/ref-tests/references/theil_sen_per_decade.py` exposes a
+      `compute(values, times_ns)` function matching the Rust kernel's
+      semantics — **restated**: module renamed, argument order reversed
+      for consistency with the pairwise refs (see § Outcome).
+- [x] The function returns a `float` for a 1-D `values` array; returns
+      NaN for inputs with fewer than 2 valid points.
+- [x] Unit tests cover: identical values (slope == 0), strictly
       increasing (positive slope), constant + noise (slope ≈ 0),
-      NaN-bearing inputs (NaN-output per pixel), edge case of
-      exactly 2 points.
-- [ ] Documented as the reference target for `bulk|slopeR` per
-      `specs/SCHEMA.md` Reference column.
+      NaN-bearing inputs (**ref** used: NaN points dropped, matching the
+      Rust kernel — not "NaN out" as the criterion had it), and the
+      exactly-2-points edge case. 18 tests.
+- [x] Documented as the reference target for `bulk|slopeR` (and its two
+      siblings) per `specs/SCHEMA.md`'s Reference column.
 
 **Verification:**
 
-- [ ] `pytest crates/ref-tests/references/test_theil_sen.py`
-      passes (≥ 5 tests).
-- [ ] Manual spot-check against `pytesmo` (no documented
-      pytesmo divergence for Theil-Sen; the per-metric ref
-      exists for the year-axis formula only — the test
-      establishes the formula contract for the Rust side to
-      match).
+- [x] `crates/ref-tests/references/tests/test_theil_sen.py` passes —
+      18 tests (criterion said ≥ 5).
+- [x] Spot-check against `scipy.stats.theilslopes` semantics; the
+      Julian-year axis and the median-of-pairwise-slopes + ×10
+      per-decade scaling are pinned by the suite.
 
 **Dependencies:** Task 21
 
@@ -2881,7 +3043,10 @@ estimate. Output shape matches the Rust
 
 ---
 
-### Task 23: Per-metric simpler-Python references for `spearman_r`, `kendall_tau`, `mad` (ADR-0014)
+### Task 23: Per-metric simpler-Python references for `spearman_r`, `kendall_tau`, `mad` (ADR-0014)  [DONE]
+
+Owner: reconciled 2026-09-25. (Numbering: see the note under Task 22 —
+the rest of the repo calls this work "Task 22".)
 
 **Description:** Write per-metric simpler-Python references for
 the three tie-handling-divergence metrics. Implements
@@ -2897,33 +3062,58 @@ a `float` matching the Rust side's contract.
   the median (interpolates between the two middle values for
   even-sized inputs).
 
+**Outcome.** Landed in `3d72b1b` as **three separate modules** —
+`spearman_r.py`, `kendall_tau.py`, `mad.py` — each exposing
+`compute(x, y) -> float`, with `tests/test_tie_handling.py`
+(**24 tests**, all passing). Where the criteria disagreed with what was
+built, the implementation was right:
+
+- **Three modules, not one `tie_handling.py`.** ADR-0014 calls this
+  family "tie-handling" as a *problem class*, but each metric is a
+  distinct metric with its own `specs/SCHEMA.md` row and its own
+  reference target, and `scripts/build_references.py` /
+  `generate_expected.py` dispatch per metric name. One module per metric
+  matches the `next_qa4raster_refs.<metric>.compute` import path the
+  package exists to provide. `tests/test_tie_handling.py` keeps the
+  ADR's naming for the shared test module.
+- **Bare metric-named functions, not `compute`** — the criterion names
+  `spearman_r`, `kendall_tau`, `mad` as the exported functions. The
+  shipped surface is `compute` in each module, which is uniform across
+  all five ref modules and is what `tests/test_skeleton.py` pins by
+  signature.
+- **`mad` takes `(x, y)`**, not the criterion's `mad(values)`: it is a
+  pairwise metric in the kernel (deviation of `x` from `y`), so it needs
+  both vectors — the criterion's unary signature was wrong.
+- **NaN handling — criterion was vague and the implementation is
+  concrete**: NaN-masked points are dropped, matching the Rust kernel and
+  scipy's own pairwise `nan_policy`, rather than "NaN in → NaN out".
+- **scipy agreement independently verified**: 300 randomised cases across
+  the three metrics, **0 mismatches** against
+  `scipy.stats.spearmanr` / `scipy.stats.kendalltau` /
+  `numpy.percentile(..., method="weibull")`. This is the strongest
+  evidence in this task, and it is stronger than the criterion's "a few
+  canonical inputs".
+
 **Acceptance criteria:**
 
-- [ ] `crates/ref-tests/references/tie_handling.py` exposes
-      `spearman_r`, `kendall_tau`, `mad` matching the Rust
-      signatures.
-- [ ] Each function returns a `float` for typical inputs;
-      NaN-handling matches the Rust contract (NaN in → NaN
-      out for the affected metric, per the existing
-      per-metric NaN behavior).
-- [ ] Unit tests cover: identical inputs (r / τ / 0 for the
-      constant case), tied ranks in one or both inputs
-      (tie-handling contract), even-length inputs (R-type-7
-      interpolation for `mad`).
-- [ ] Documented as the reference target for `spearman_r`,
-      `kendall_tau`, `mad` per `specs/SCHEMA.md` Reference
-      column.
+- [x] `crates/ref-tests/references/{spearman_r,kendall_tau,mad}.py` each
+      expose `compute(x, y)` matching the Rust kernel's semantics —
+      **restated**: three modules, uniform `compute` name (see § Outcome).
+- [x] Each function returns a `float` for typical inputs; NaN-masked
+      points are dropped consistently with the Rust kernel.
+- [x] Unit tests cover: identical inputs (`spearman_r` / `kendall_tau`
+      → 1.0, `mad` → 0.0 for `x == y`), tied ranks in one or both
+      inputs, and even-length inputs (R-type-7 interpolation for `mad`).
+      24 tests.
+- [x] Documented as the reference target for `spearman_r`,
+      `kendall_tau`, `mad` per `specs/SCHEMA.md`'s Reference column.
 
 **Verification:**
 
-- [ ] `pytest crates/ref-tests/references/test_tie_handling.py`
-      passes (≥ 9 tests, ≥ 3 per metric).
-- [ ] Spot-check against `scipy.stats.spearmanr` /
-      `scipy.stats.kendalltau` / `numpy.percentile(values,
-      50, method='weibull')` for a few canonical inputs (the
-      scipy-style average ranks + R-type-7 quantile match
-      scipy's documented defaults; this is the per-metric
-      contract per ADR-0014).
+- [x] `crates/ref-tests/references/tests/test_tie_handling.py` passes —
+      24 tests (criterion said ≥ 9, ≥ 3 per metric).
+- [x] Spot-check against scipy — **exceeded**: 300 randomised cases,
+      0 mismatches.
 
 **Dependencies:** Task 21
 
@@ -2936,7 +3126,16 @@ a `float` matching the Rust side's contract.
 
 ---
 
-### Task 24: Per-metric simpler-Python reference for bootstrap CI shape (ADR-0013)
+### Task 24: Per-metric simpler-Python reference for bootstrap CI shape (ADR-0013)  [DONE]
+
+Owner: reconciled 2026-09-25.
+
+> **Closed as not-needed.** The heading keeps `[DONE]` because the task's
+> real question — "what is the bootstrap CI's reference target?" — was
+> settled by the Task 20 audit; the answer was "none, it is
+> cross-cutting". The named deliverable was never built and should not
+> be. Everything below is recorded so the record stops implying
+> otherwise.
 
 **Description:** Write a per-metric simpler-Python reference
 for the bootstrap CI shape. Implements the documented
@@ -2948,39 +3147,137 @@ bootstrap implementation and re-shapes the result into the
 documented `(lower, upper)` tuple; the underlying per-metric
 bootstrap math is unchanged from the Rust side's contract.
 
+**Outcome.** Three things are true, and none of them is "the task was
+done":
+
+- `crates/ref-tests/references/bootstrap_ci.py` and
+  `test_bootstrap_ci.py` **never existed** — not in the working tree, not
+  anywhere in git history. `bootstrap_ci` appears nowhere under
+  `crates/ref-tests/`.
+- The Task 20 audit **deliberately classified the bootstrap CI as
+  cross-cutting rather than a metric**
+  (`docs/audits/per-metric-classification.md` § Summary, and the note
+  after the classification table: "it does not need its own row").
+  ADR-0013's `(lower, upper)` shape is a *shape* convention encoded in
+  each per-metric output whenever `config.bootstrap` is set, so there is
+  no per-metric ref to write.
+- The shape is pinned where it can actually be observed — on the Rust
+  side: `DEFAULT_BOOTSTRAP_SEED = 0xC0FFEE` in
+  `crates/rust-core/src/`'s public surface (`api.rs`), the
+  `(lower, upper)` tuple assertions in
+  `crates/rust-core/tests/output_smoke.rs`, and the resampling in
+  `crates/rust-core/src/**/bootstrap.rs`.
+
+Consequently the criterion "output `.npy` files for CI metrics have shape
+`(N, 2)` / `(N, 3, 2)`" describes something that does not exist: **no
+bootstrap-CI golden `.npy` is committed** — all 19 files in
+`crates/ref-tests/fixtures/expected/` are non-CI. Bootstrap CI is opt-in
+via `config.bootstrap` and is deliberately outside the golden set.
+
+**The number was reused.** Commit `f54224e` — "feat(ref-tests): implement
+per-metric ref for tcol (Task 24)" — spent the Task 24 label on the
+**tcol** per-metric ref (ADR-0030). That work is real and is recorded
+below as **Task 24b**; the "Task 24" cross-references in
+`crates/ref-tests/references/`, the Phase 6 handoff, ADR-0030, and
+`tasks/plan.md` § Phase 6b all mean that tcol ref, not this one.
+
 **Acceptance criteria:**
 
-- [ ] `crates/ref-tests/references/bootstrap_ci.py` exposes a
-      function that takes a per-metric estimator function plus
-      its data and returns the `(lower, upper)` tuple shape.
-- [ ] The function is invoked by `scripts/build_references.py`
-      (Task 25) for every metric that emits a CI; output
-      `.npy` files for CI metrics have shape `(N, 2)` (pairwise)
-      or `(N, 3, 2)` (tcol).
-- [ ] Unit tests cover: shape contract (length-2 output),
-      percentile ordering (lower ≤ point estimate ≤ upper),
-      stable seed (default seed matches the
-      `DEFAULT_BOOTSTRAP_SEED` constant the Rust side uses).
-- [ ] Documented as the reference target for bootstrap CI
-      metrics per `specs/SCHEMA.md` Reference column.
+- [ ] ~~`crates/ref-tests/references/bootstrap_ci.py` exposes a function
+      that takes a per-metric estimator function plus its data and
+      returns the `(lower, upper)` tuple shape.~~ **Not applicable** —
+      closed as not-needed; see § Outcome.
+- [ ] ~~The function is invoked by `scripts/build_references.py`
+      (Task 25) for every metric that emits a CI…~~ **Not applicable** —
+      no CI goldens exist; the bootstrap shape is Rust-side.
+- [ ] ~~Unit tests cover: shape contract, percentile ordering, stable
+      seed…~~ **Not applicable** as a *ref* test. The equivalent
+      coverage exists as Rust assertions (seed constant + tuple shape).
+- [ ] ~~Documented as the reference target for bootstrap CI metrics per
+      `specs/SCHEMA.md`.~~ **Not applicable** — `specs/SCHEMA.md` has no
+      bootstrap CI row; the audit says it needs none.
 
 **Verification:**
 
-- [ ] `pytest crates/ref-tests/references/test_bootstrap_ci.py`
-      passes (≥ 3 tests).
+- [ ] ~~`pytest crates/ref-tests/references/test_bootstrap_ci.py` passes
+      (≥ 3 tests).~~ **Not applicable** — the file does not exist. This
+      checkbox is deliberately left unticked: it is not outstanding work,
+      it is a criterion that should never have been written.
 
 **Dependencies:** Task 21
 
 **Files likely touched:**
 
-- `crates/ref-tests/references/bootstrap_ci.py` (new)
-- `crates/ref-tests/references/test_bootstrap_ci.py` (new)
+- _(none — no files were or should be created)_
 
 **Estimated scope:** S
 
 ---
 
-### Task 25: Rewrite `scripts/build_references.py`
+### Task 24b: Per-metric simpler-Python ref for the tcol family (ADR-0030)  [DONE]
+
+Owner: reconciled 2026-09-25. Filed 2026-09-25 to give the tcol ref the
+record it never had — the work was done, but under the "Task 24" label
+that this file had assigned to the bootstrap CI ref.
+
+**Description:** Write the per-metric simpler-Python reference for the
+tcol family (`snr`, `err_std`, `beta`), encoding the scalar
+`ref_ind = 0` projection and the `err_std * beta` scaling convention per
+ADR-0030.
+
+**Outcome.** Landed in `f54224e`:
+`crates/ref-tests/references/tcol.py::compute(reference, cmp1, cmp2)`
+returns the `(snr, err_std_scaled, beta)` triple for `ref_ind = 0`, with
+`tests/test_tcol.py` (**15 tests**). Because it returns only the scalar
+`ref_ind = 0` projection rather than the kernel's per-dataset
+`3`-vectors, the three tcol goldens collapsed from `(N, 3)` to `(N,)` —
+the 224 → 160 byte change Task 27 recorded.
+
+**Two real test failures, found and fixed 2026-09-25.** Both had been
+invisible since the file was written because nothing collected this
+suite (Task 55); the suite ran **2 failed, 63 passed** before the fix and
+**65 passed** after:
+
+- `test_matches_rust_kernel_standard_fixture` — indexed the regenerated
+  golden as if it still had the old `(3, n_pixels)` per-dataset shape
+  (`expected_snr[0][p]`). Task 27 had collapsed it to the `ref_ind = 0`
+  projection, so `expected_snr[0]` was a `float` →
+  `TypeError: 'float' object is not subscriptable`. Fixed by indexing per
+  pixel (`expected_snr[p]`) and correcting the stale shape comments.
+- `test_matches_pytesmo_scaling_convention` — called
+  `pytesmo.metrics.tcol(...)`, but `pytesmo.metrics.tcol` is a **module**
+  (`pytesmo/metrics/tcol.py`); the function is
+  `pytesmo.metrics.tcol.tcol_metrics(...)` →
+  `TypeError: 'module' object is not callable`. Fixed the call site.
+  While there, verified against the pinned pytesmo 0.18.1 that
+  `tcol_metrics` **already returns the scaled `err_std`**
+  (`return snr, np.sqrt(err_var) * beta, beta`), which means the test's
+  `* py_beta[0]` factor is a no-op at `ref_ind = 0` (where
+  `beta == 1.0` exactly). That premise is recorded in the test and in
+  ADR-0030 § Caveat, and the classification question it raises is filed
+  as **Task 56**.
+
+**Verification:**
+
+- [x] `uv run pytest crates/ref-tests/references/tests` → **65 passed**
+      (was 2 failed / 63 passed).
+- [x] The suite is *still* not collected by CI — see Task 55. The fixes
+      above are verified locally only.
+
+**Dependencies:** Task 21
+
+**Files likely touched:**
+
+- `crates/ref-tests/references/tcol.py`
+- `crates/ref-tests/references/tests/test_tcol.py`
+
+**Estimated scope:** M
+
+---
+
+### Task 25: Rewrite `scripts/build_references.py`  [DONE]
+
+Owner: reconciled 2026-09-25.
 
 **Description:** Drop all `neo_qa4raster.indicators.*` imports
 from `scripts/build_references.py`. Replace each metric's
@@ -2992,27 +3289,42 @@ their existing shape contract; only the upstream changes.
 Preserve the regeneration command-line interface so existing
 regeneration workflows continue to work.
 
-**Acceptance criteria:**
+**Outcome.** Landed and verified. Per criterion:
 
-- [ ] `scripts/build_references.py` no longer imports anything
-      from `neo_qa4raster`.
-- [ ] For each metric, the script routes to either pytesmo
-      (default) or the per-metric ref (per Task 20's
-      classification).
-- [ ] Output `.npy` files have the same shape contract as
-      before (19 files: 13 pairwise + 3 tcol + 3 stability,
-      plus CI variants where applicable).
-- [ ] `--help` and CLI flags are unchanged from the
-      pre-rewrite shape.
+- **No `neo_qa4raster` imports** — correct. `grep -n neo_qa4raster
+  scripts/build_references.py` gives **2 hits, both prose**: a comment
+  noting the sibling is no longer the upstream and one historical
+  reference. No import, no attribute access.
+- **Per-metric routing** — correct: pytesmo for its 10 metrics, the
+  `next_qa4raster_refs` module for the 9 per-metric-ref metrics.
+- **"Output `.npy` files retain their existing shape contract" — the
+  criterion is wrong, in two ways.** (a) There were never "CI variants
+  where applicable": no bootstrap-CI golden has ever existed (see Task
+  24). (b) The tcol trio *intentionally* changed shape, `(N, 3) → (N,)`,
+  because the tcol per-metric ref returns only the scalar `ref_ind = 0`
+  projection (Task 24b / ADR-0030). Preserving the old shape would have
+  meant preserving the wrong contract. See Task 27 for the full drift
+  table.
+- **CLI preserved** — yes; `--help` and the existing flags still work,
+  and the default invocation writes to the same directory layout.
 
 **Verification:**
 
-- [ ] `python scripts/build_references.py --help` exits 0.
-- [ ] `python scripts/build_references.py` (with the
-      committed fixtures) writes the same set of `.npy` files
-      in the same directory layout as before.
-- [ ] `grep -n neo_qa4raster scripts/build_references.py`
-      returns no matches.
+- [x] `uv run python scripts/build_references.py --help` exits 0.
+- [x] Full run against the committed fixtures writes all **19** `.npy`
+      files, and each is **byte-identical** to the committed golden
+      (SHA256 match) — so the whole regeneration path is reproducible,
+      which is stronger than the criterion's "same set of files".
+- [x] `grep -n neo_qa4raster scripts/build_references.py` → 2 hits, both
+      prose comments (see § Outcome); **no import matches**.
+
+**Known wart (not filed as a separate task).** `build_references.py`
+raises `ValueError` from `p.relative_to(REPO_ROOT)` when `--output-dir`
+points outside the repo — it writes all 19 files first, so it is
+cosmetic for the default and documented invocation and never corrupts
+output. Left in place deliberately rather than widening this task's
+scope; worth a one-line fix if anyone ever uses `--output-dir` with an
+external path.
 
 **Dependencies:** Tasks 20, 22, 23, 24
 
@@ -3024,7 +3336,9 @@ regeneration workflows continue to work.
 
 ---
 
-### Task 26: Rewrite `crates/rust-core/tests/generate_expected.py`
+### Task 26: Rewrite `crates/rust-core/tests/generate_expected.py`  [DONE]
+
+Owner: reconciled 2026-09-25.
 
 **Description:** Drop all `neo_qa4raster.indicators.*` imports
 from `crates/rust-core/tests/generate_expected.py`. Same
@@ -3034,19 +3348,37 @@ side's golden-generation companion; updating it ensures the
 Rust test suite continues to find references that match the
 new stance.
 
+**Outcome.** Landed and verified. No `neo_qa4raster` import remains;
+routing matches Task 25 (pytesmo default, `next_qa4raster_refs` for the
+9 per-metric-ref metrics).
+
+The verification criterion was **not actually executed when the task was
+first tagged** — no run of this script had been recorded. It was run on
+2026-09-25 and passes; see below. Note the script takes **over two
+minutes** (it exceeded a 120 s command timeout before being re-run in the
+background with a longer allowance), which is probably why it was skipped
+the first time.
+
 **Acceptance criteria:**
 
-- [ ] `crates/rust-core/tests/generate_expected.py` no longer
-      imports anything from `neo_qa4raster`.
-- [ ] Per-metric routing matches Task 25's classification.
+- [x] `crates/rust-core/tests/generate_expected.py` no longer imports
+      anything from `neo_qa4raster`.
+- [x] Per-metric routing matches Task 25's classification.
 
 **Verification:**
 
-- [ ] `python crates/rust-core/tests/generate_expected.py`
-      exits 0 against the committed fixtures.
-- [ ] `grep -n neo_qa4raster
-      crates/rust-core/tests/generate_expected.py` returns no
-      matches.
+- [x] `uv run python crates/rust-core/tests/generate_expected.py` exits
+      **0** against the committed fixtures, and writes its four expected
+      files — `standard_pairwise_ref_vs_cmp.json`,
+      `standard_stability_ref_vs_cmp.json`,
+      `standard_tcol_ref_cmp_cmp_b.json`, `tiny_pairwise_ref_vs_cmp.json`
+      (all under `crates/rust-core/tests/expected/`).
+- [x] The four written files are **byte-identical to the committed
+      ones**: `git status --short` over
+      `crates/rust-core/tests/expected/` is clean immediately afterwards,
+      so the committed goldens are exactly reproducible.
+- [x] `grep -n neo_qa4raster crates/rust-core/tests/generate_expected.py`
+      → no matches.
 
 **Dependencies:** Tasks 20, 22, 23, 24
 
@@ -3058,7 +3390,9 @@ new stance.
 
 ---
 
-### Task 27: Regenerate committed golden `.npy` values
+### Task 27: Regenerate committed golden `.npy` values  [DONE]
+
+Owner: reconciled 2026-09-25.
 
 **Description:** Run the new `scripts/build_references.py`
 (Task 25) and `crates/rust-core/tests/generate_expected.py`
@@ -3070,24 +3404,82 @@ metrics where the stance change produces a documented
 difference, and any drift beyond that gets its own ADR
 (per intent doc § Out of scope 4).
 
+**Outcome.** Landed in `8254514` (2026-09-23) — 21 files:
+the 19 `.npy` goldens plus the 4 JSON expected files. **The per-metric
+drift write-up the task required was never produced**; it is supplied
+below, computed on 2026-09-25 by diffing each golden against its
+`8254514^` version.
+
+**Per-metric drift table (19 goldens, `8254514^` → `8254514`).**
+`maxrel` is the largest absolute element difference divided by the
+largest absolute element of the old array; `maxabs` is the raw largest
+absolute element difference. Counts are per array.
+
+| Golden | Verdict | `maxabs` | `maxrel` | Reading |
+|---|---|---|---|---|
+| `aad.npy` | changed | 2.8e-17 | 1.4e-16 | float64 round-off only |
+| `bias.npy` | changed | 2.8e-17 | 1.4e-16 | float64 round-off only |
+| `index_of_agreement.npy` | **identical** | 0 | 0 | no drift at all |
+| `kendall_tau.npy` | changed | 1.1e-16 | 1.1e-16 | round-off; ADR-0014 tie-handling not exercised by this fixture |
+| `mad.npy` | changed | 6.3e-04 | 3.2e-03 | **expected substantive** — ADR-0014 (R type-7 vs lower-middle median) |
+| `msd.npy` | changed | 6.9e-18 | 1.7e-16 | float64 round-off only |
+| `mse_decomposition.npy` | changed | 4.0e-02 | 1.0e+00 | **expected substantive** — column *reorder*, see below |
+| `nash_sutcliffe.npy` | changed | 3.3e-16 | 3.5e-16 | float64 round-off only |
+| `nrmsd.npy` | changed | 5.6e-17 | 2.2e-16 | float64 round-off only |
+| `pearson_r.npy` | changed | 4.4e-16 | 4.4e-16 | float64 round-off only |
+| `rmsd.npy` | changed | 2.8e-17 | 1.4e-16 | float64 round-off only |
+| `spearman_r.npy` | changed | 2.2e-03 | 2.2e-03 | **expected substantive** — ADR-0014 (scipy average ranks) |
+| `stability_bulk_slopeBIAS.npy` | changed | 9.4e-12 | 8.6e-12 | **expected** — ADR-0012 Julian-year axis (small: fixture spans ~1 year) |
+| `stability_bulk_slopeR.npy` | **identical** | 0 | 0 | no drift at all |
+| `stability_bulk_slopeurmsd.npy` | changed | 1.0e-14 | 5.1e-12 | **expected** — ADR-0012 Julian-year axis |
+| `tcol_beta.npy` | **reshaped** | — | — | `(4, 3) → (4,)` — ADR-0030 scalar `ref_ind = 0` projection |
+| `tcol_err_std.npy` | **reshaped** | — | — | `(4, 3) → (4,)` — same |
+| `tcol_snr.npy` | **reshaped** | — | — | `(4, 3) → (4,)` — same |
+| `ubrmsd.npy` | changed | 1.7e-18 | 2.1e-16 | float64 round-off only |
+
+**Totals: 2 identical, 17 changed — of which 3 reshaped, 3 substantive
+value changes (all ADR-backed), 11 pure float64 round-off.** There is
+**no unexplained drift**, so no new ADR is required by this task's
+rule ("any drift beyond that gets its own ADR") — the three substantive
+changes are exactly the three documented divergences: ADR-0014 (`mad`,
+`spearman_r`), ADR-0012 (the two stability slopes), and ADR-0030 (shape).
+
+**Timeline note on `mse_decomposition` (worth knowing).** Its diff is a
+pure **column permutation**: old row order
+`(mse, mse_bias, mse_var, mse_corr)`, new
+`(mse, mse_corr, mse_bias, mse_var)` — verified as an exact permutation
+of the same four values. In other words **Task 27 adopted pytesmo's
+component order in the goldens on 2026-09-23, two days before
+ADR-0033/Task 47 reordered the Rust kernel to match** (commit `5522591`,
+2026-09-25). The two are the same fix, goldens first. Whether the Rust
+comparison was red in the intervening two days, or was order-insensitive
+until Task 47, was not determined here — Task 46 ("Update the tcol golden
+*consumers* to the post-Task-27 output shape") updated consumers for the
+*shape* change, not this one.
+
 **Acceptance criteria:**
 
-- [ ] All 19 committed `crates/ref-tests/fixtures/expected/*.npy`
-      files are regenerated and committed.
-- [ ] Per-metric diff vs. historical golden is captured in
-      the PR description (one line per metric: "expected
-      drift", "no drift", or "unexpected drift → ADR").
-- [ ] `cargo test -p ref-tests` passes against the new
-      goldens.
-- [ ] `pytest crates/ref-tests/python/test_pipeline_e2e.py`
-      passes against the new goldens.
+- [x] All 19 committed `crates/ref-tests/fixtures/expected/*.npy`
+      files are regenerated and committed (`8254514`).
+- [x] Per-metric diff vs. historical golden captured, one line per
+      metric — **done 2026-09-25**, see the table above (the task asked
+      for it in a PR description; there is no PR, so it lives here).
+- [x] `cargo test -p ref-tests` passes against the new goldens — exit 0,
+      with 19 `metric_equivalence` tests passing.
+- [x] `pytest crates/ref-tests/python/test_pipeline_e2e.py` passes
+      against the new goldens.
 
 **Verification:**
 
-- [ ] `git diff --stat crates/ref-tests/fixtures/expected/`
-      shows the regenerated files.
-- [ ] `cargo test --workspace --exclude pyo3-bindings` passes.
-- [ ] `pytest crates/ref-tests/python/` passes.
+- [x] `git diff --stat crates/ref-tests/fixtures/expected/` at
+      `8254514` shows the 17 regenerated files (the 2 identical ones are
+      absent from the stat — that absence is itself the evidence for the
+      "identical" rows above).
+- [x] `cargo test --workspace --exclude pyo3-bindings` passes.
+- [x] `uv run pytest crates/ref-tests/python/` passes.
+- [x] **Added 2026-09-25:** the goldens are *reproducible* — re-running
+      `build_references.py` and `generate_expected.py` rewrites them
+      byte-identically, leaving `git status` clean (see Tasks 25/26).
 
 **Dependencies:** Tasks 25, 26
 
@@ -3100,7 +3492,9 @@ burden is the per-metric diff)
 
 ---
 
-### Task 28: Rewrite `tests/align/test_nearest_indices.py:44`
+### Task 28: Rewrite `tests/align/test_nearest_indices.py:44`  [DONE]
+
+Owner: reconciled 2026-09-25.
 
 **Description:** Drop the gated
 `from neo_qa4raster.adjustments.temporal_match import
@@ -3116,20 +3510,20 @@ cases to test against the local port directly. Drop the
 
 **Acceptance criteria:**
 
-- [ ] `tests/align/test_nearest_indices.py` no longer
+- [x] `tests/align/test_nearest_indices.py` no longer
       imports anything from `neo_qa4raster`.
-- [ ] No `_HAS_NEO` sentinel; no `pytest.mark.skip` on the
+- [x] No `_HAS_NEO` sentinel; no `pytest.mark.skip` on the
       parametrized equivalence cases.
-- [ ] The 10 parametrized equivalence cases are rewritten as
+- [x] The 10 parametrized equivalence cases are rewritten as
       direct contract tests against
       `next_qa4raster.align._nearest_indices.nearest_indices`.
 
 **Verification:**
 
-- [ ] `pytest tests/align/test_nearest_indices.py` passes
-      (all 18 tests, no skips).
-- [ ] `grep -n neo_qa4raster
-      tests/align/test_nearest_indices.py` returns no matches.
+- [x] `uv run pytest tests/align/test_nearest_indices.py` passes —
+      **18 passed, no skips** (confirmed by the reconciliation pass).
+- [x] `grep -n neo_qa4raster tests/align/test_nearest_indices.py` →
+      no matches.
 
 **Dependencies:** None (Task 20's audit is sufficient
 foundation; the per-metric ref for matching is the
@@ -3143,7 +3537,9 @@ already-committed `_nearest_indices.py`)
 
 ---
 
-### Task 29: Rewrite `crates/ref-tests/python/test_matching_equivalence.py:39`
+### Task 29: Rewrite `crates/ref-tests/python/test_matching_equivalence.py:39`  [DONE]
+
+Owner: reconciled 2026-09-25.
 
 **Description:** Drop the gated `neo_qa4raster` import in
 `crates/ref-tests/python/test_matching_equivalence.py:39`.
@@ -3153,18 +3549,18 @@ pattern as Task 28.
 
 **Acceptance criteria:**
 
-- [ ] `crates/ref-tests/python/test_matching_equivalence.py`
+- [x] `crates/ref-tests/python/test_matching_equivalence.py`
       no longer imports anything from `neo_qa4raster`.
-- [ ] No `_HAS_NEO` sentinel; no skip markers.
+- [x] No `_HAS_NEO` sentinel; no skip markers.
 
 **Verification:**
 
-- [ ] `pytest
-      crates/ref-tests/python/test_matching_equivalence.py`
-      passes (all 15 tests, no skips).
-- [ ] `grep -n neo_qa4raster
-      crates/ref-tests/python/test_matching_equivalence.py`
-      returns no matches.
+- [x] `uv run pytest crates/ref-tests/python/test_matching_equivalence.py`
+      passes — **15 passed, no skips** (confirmed by the
+      reconciliation pass).
+- [x] `grep -n neo_qa4raster
+      crates/ref-tests/python/test_matching_equivalence.py` →
+      no matches.
 
 **Dependencies:** None (same as Task 28)
 
@@ -3252,7 +3648,9 @@ shape assertions (Task 46), the `mse_decomposition` order divergence
 
 ---
 
-### Task 31: Vendor `samples.py` + `base.py` + `core/models.py` into `next_qa4raster_convert.readers`
+### Task 31: Vendor `samples.py` + `base.py` + `core/models.py` into `next_qa4raster_convert.readers`  [DONE]
+
+Owner: reconciled 2026-09-25.
 
 **Description:** Vendor three files from the sibling into a
 new `next_qa4raster_convert.readers` subpackage under
@@ -3277,23 +3675,28 @@ surface (`BaseReader`, `ReadResult`, `GridInfo`,
 
 **Acceptance criteria:**
 
-- [ ] `tools/convert/src/next_qa4raster_convert/readers/` exists
+- [x] `tools/convert/src/next_qa4raster_convert/readers/` exists
       with `__init__.py`, `samples.py`, `base.py`, `models.py`,
-      `registry.py`.
-- [ ] `from next_qa4raster_convert.readers import get_reader,
+      `registry.py` — plus the readers vendored later under
+      ADR-0034 (`geo_raster_file.py`, `ismn_stm.py`, `schema_ismn.py`).
+- [x] `from next_qa4raster_convert.readers import get_reader,
       READER_REGISTRY` works.
-- [ ] `READER_REGISTRY["synthetic"]` and
+- [x] `READER_REGISTRY["synthetic"]` and
       `READER_REGISTRY["csv_stations"]` resolve to the
-      corresponding vendored reader class.
-- [ ] No `import torch` or `from neo_qa4raster...` in the new
+      corresponding vendored reader class — **and four names are
+      registered, not two**: `['csv_stations', 'geo_raster_file',
+      'ismn_stm', 'synthetic']`. The criterion's "with `synthetic` and
+      `csv_stations` pre-registered" described the starting set, not the
+      final one; ADR-0034 added the other two.
+- [x] No `import torch` or `from neo_qa4raster...` in the new
       subpackage.
 
 **Verification:**
 
-- [ ] `pytest tools/convert/tests/` still passes (existing
-      synthetic-reader tests exercise the vendored reader via
-      the convert config path; the test runs end-to-end on a
-      clean machine).
+- [x] `uv run --directory tools/convert --no-sync pytest tests/` passes —
+      **88 passed** as of 2026-09-25 (79 at the time of the original
+      reconciliation; the 9 new tests are Task 33's). No `neo_qa4raster`
+      import anywhere in the subpackage.
 
 **Dependencies:** Task 20
 
@@ -3314,7 +3717,9 @@ surface (`BaseReader`, `ReadResult`, `GridInfo`,
 
 ---
 
-### Task 32: Rewrite `tools/convert/src/next_qa4raster_convert/converter.py` to use the local registry
+### Task 32: Rewrite `tools/convert/src/next_qa4raster_convert/converter.py` to use the local registry  [DONE]
+
+Owner: reconciled 2026-09-25.
 
 **Description:** Replace
 `from neo_qa4raster.core.models import Dataset, DatasetVariable`
@@ -3327,28 +3732,54 @@ in `converter.py` with imports from
 `next_qa4raster_convert` to drop the `neo_qa4raster`
 dependency.
 
+**Outcome.** The import rewiring and the dependency drop landed with the
+rest of the vendoring work; **the PyTorch-detach branch did not.** It was
+still present when this heading was reconciled, so the task was finished
+on 2026-09-25:
+
+- `_to_numpy` (was `converter.py:110-112`) carried
+  `value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)`
+  under the docstring "Detach a torch tensor to a numpy array, else pass
+  through." Now `np.asarray(value)`, with the docstring updated.
+- `_meta_tensor` carried the same branch at its `arr = …` line. Now
+  `np.asarray(val)`.
+- Safe because `tools/convert` has no torch dependency and every vendored
+  reader (Task 31) returns numpy — the branch was unreachable dead code
+  that contradicted the task's own criterion. `np.asarray` would in any
+  case still accept a CPU tensor via `__array__`, so nothing regresses
+  even if a tensor ever appeared.
+
 **Acceptance criteria:**
 
-- [ ] `converter.py` no longer imports anything from
-      `neo_qa4raster`.
-- [ ] `pyproject.toml` for `next_qa4raster_convert` no longer
-      declares `neo_qa4raster` as a dependency.
-- [ ] `_to_numpy` no longer has a `hasattr(value, "detach")`
-      branch (the PyTorch path is gone).
-- [ ] `tools/convert/examples/synthetic.json` still works
+- [x] `converter.py` no longer imports anything from
+      `neo_qa4raster` — the only remaining mention is a **doc-path
+      link** to `docs/intent/deprecate-neo_qa4raster.md` in the module
+      docstring, not an import.
+- [x] `pyproject.toml` for `next_qa4raster_convert` no longer
+      declares `neo_qa4raster` as a dependency — the `dependencies`
+      list is `zarr`, `numpy`, `pandas` (plus build deps); the only
+      `neo_qa4raster` mention is the same doc-path comment.
+- [x] `_to_numpy` no longer has a `hasattr(value, "detach")`
+      branch — **completed 2026-09-25** (also removed from
+      `_meta_tensor`).
+- [x] `tools/convert/examples/synthetic.json` still works
       unchanged.
 
 **Verification:**
 
-- [ ] `python -m next_qa4raster_convert convert --config
-      tools/convert/examples/synthetic.json --output /tmp/syn.zarr`
-      exits 0 on a clean machine.
-- [ ] `pytest tools/convert/tests/` passes.
-- [ ] `grep -n neo_qa4raster
-      tools/convert/src/next_qa4raster_convert/converter.py`
-      returns no matches.
-- [ ] `grep -n neo_qa4raster tools/convert/pyproject.toml`
-      returns no matches.
+- [x] `uv run --directory tools/convert --no-sync python -m
+      next_qa4raster_convert convert --config examples/synthetic.json`
+      exits 0 (also verified as a full CLI e2e with `time` as int64 ns
+      and the `units` attribute).
+- [x] `uv run --directory tools/convert --no-sync pytest tests/` passes —
+      88 passed.
+- [x] `grep -n neo_qa4raster
+      tools/convert/src/next_qa4raster_convert/converter.py` → **1 hit**,
+      the docstring path link (line 9). The criterion said "no matches";
+      zero *imports* was the intent, and that holds.
+- [x] `grep -n neo_qa4raster tools/convert/pyproject.toml` → **1 hit**,
+      a comment citing `docs/intent/deprecate-neo_qa4raster.md` (line 5).
+      No dependency declaration; intent holds.
 
 **Dependencies:** Task 31
 
@@ -3361,7 +3792,9 @@ dependency.
 
 ---
 
-### Task 33: Add a friendly-error path in `tools/convert/__main__.py` for non-vendored reader names
+### Task 33: Add a friendly-error path in `tools/convert/__main__.py` for non-vendored reader names  [DONE]
+
+Owner: reconciled 2026-09-25.
 
 **Description:** When a user names a reader that isn't in the
 vendored subset (`ismn_header`, `gridded_nc_ortho`,
@@ -3373,26 +3806,52 @@ vendored subset and points at the workaround: install
 `tools/convert/__main__.py` (or `converter.py:build_reader`)
 as a `KeyError` catch with a re-raised `ConvertError`.
 
+**Outcome.** The friendly-error path itself works and always did — but
+the test file the task names **did not exist**, so the behaviour was
+wholly uncovered. It was created on 2026-09-25
+(`tools/convert/tests/test_error_messages.py`, **9 tests**), which is
+what closes this task.
+
+- Message construction: `readers/registry.py` `get_reader` raises
+  `ReaderError` naming the vendored set and the deprecated-sibling
+  workaround.
+- Re-raise: `converter.py:build_reader` catches `ReaderError` and raises
+  `ConvertError` with `context={"reader": …, "available": …}`.
+- CLI: `cli.py:main` catches `ConvertError`, prints `error: …` to stderr
+  and returns **1**. A config-level failure returns 2.
+- The new test file pins all three layers, plus that `--dry-run` does
+  *not* resolve the reader (a plan must succeed for a name that would
+  fail at run time) and that `ismn_header` is absent from the registry.
+
 **Acceptance criteria:**
 
-- [ ] `from next_qa4raster_convert.readers import
-      READER_REGISTRY; READER_REGISTRY` shows exactly
-      `{"synthetic", "csv_stations"}`.
-- [ ] Naming `ismn_header` in a config raises `ConvertError`
+- [x] `READER_REGISTRY` shows exactly `{"synthetic", "csv_stations"}`
+      — **superseded**: it shows `['csv_stations', 'geo_raster_file',
+      'ismn_stm', 'synthetic']`. ADR-0034 vendored two more readers
+      after this criterion was written (`geo_raster_file`, `ismn_stm`),
+      so `geo_raster_file` is now a *vendored* name and no longer a
+      non-vendored example. The intent — a fixed, enumerable vendored
+      set — holds; the set simply grew, and the test asserts the
+      registry is what the message lists rather than hard-coding two.
+- [x] Naming `ismn_header` in a config raises `ConvertError`
       with a message that names the vendored subset and
       mentions the `neo_qa4raster` install workaround.
-- [ ] The error class is `ConvertError` (per the spec), not
+- [x] The error class is `ConvertError` (per the spec), not
       bare `KeyError` or `Exception`.
 
 **Verification:**
 
-- [ ] `pytest tools/convert/tests/test_error_messages.py`
-      passes (one test per non-vendored reader; one test for
-      the friendly-message content).
-- [ ] Manual: `python -m next_qa4raster_convert convert
-      --config /tmp/ismn.json --output /tmp/ismn.zarr` (where
-      `/tmp/ismn.json` names `ismn_header`) prints the
-      friendly error and exits non-zero.
+- [x] `uv run --directory tools/convert --no-sync pytest
+      tests/test_error_messages.py` passes — **9 passed**
+      (created 2026-09-25; the file did not exist before).
+      `README`-level note: the criterion said "one test per non-vendored
+      reader", but the set of *non*-vendored names is open-ended (it is
+      every reader the sibling has), so the tests pin the registry
+      message against the vendored set instead.
+- [x] Manual/CLI: naming `ismn_header` prints
+      `error: 'ismn_header' is not a vendored reader in this build. …`
+      on stderr, prints no traceback, and exits **1** — covered by
+      `test_cli_exits_1_with_friendly_message_and_no_traceback`.
 
 **Dependencies:** Task 32
 
@@ -3773,7 +4232,9 @@ Task 25/27 (golden regeneration) surfaced it.
 
 ---
 
-### Task 48: Renumber or disambiguate the duplicate ADR-0030  [PENDING]
+### Task 48: Renumber or disambiguate the duplicate ADR-0030  [DONE]
+
+Owner: resolved 2026-09-25.
 
 **Description:** Two ADRs claim number 0030:
 
@@ -3790,17 +4251,47 @@ though `specs/SCHEMA.md` and
 "ADR-0030" for the tcol convention. Discovered while adding
 ADR-0033.
 
+**Resolution: the *vendoring* ADR was renumbered to 0034.** Decided by
+citation blast radius and by which document the number is
+correctness-bearing for:
+
+- `0030-tcol-err-std-beta-scaling.md` **keeps 0030** — created first
+  (2026-09-22 14:19) and cited in the correctness-facing documents
+  (`specs/SCHEMA.md` Reference/Notes columns,
+  `docs/audits/per-metric-classification.md`, and the per-metric
+  reference package).
+- `0030-vendoring-geo-raster-and-ismn-readers.md` **became
+  `0034-vendoring-geo-raster-and-ismn-readers.md`** — created second
+  (2026-09-22 21:24) and `convert`-internal, with roughly 15 citations.
+
+**Edits applied:**
+
+- `git mv docs/decisions/0030-vendoring-geo-raster-and-ismn-readers.md
+  docs/decisions/0034-vendoring-geo-raster-and-ismn-readers.md`; title
+  → `# ADR-0034:`; internal `post-0030` → `post-0034`.
+- `docs/decisions/README.md` — the 0034 row moved to sit after 0033; the
+  tcol 0030 row de-annotated; the collision note replaced with a short
+  "ADR numbering" note.
+- `specs/SPEC-convert.md` — `(per ADR-0034)` reference, the
+  `Cross-references:` line, and the changelog path link.
+- `docs/decisions/0031-…md` (3 prose mentions + 1 path link),
+  `docs/handoff/adr-0031-regrid-and-sparse-default.md` (2 mentions).
+- `tools/convert/` — `pyproject.toml`, `readers/__init__.py`,
+  `readers/schema_ismn.py`, `readers/registry.py`,
+  `readers/ismn_stm.py`, `tests/test_ismn_stm.py`.
+
 **Acceptance criteria:**
 
-- [ ] One of the two is renumbered to the next free number
-      (0034) **or** the collision is resolved some other way
-      that leaves every existing `ADR-0030` prose citation
-      unambiguous.
-- [ ] `docs/decisions/README.md` lists each ADR exactly once,
-      with the collision note removed.
-- [ ] Every citation of `ADR-0030` in `specs/`,
-      `docs/audits/`, `crates/`, and `src/` resolves to the
-      intended document.
+- [x] One of the two is renumbered to the next free number (0034) —
+      the vendoring ADR, per § Resolution. Next free number confirmed as
+      0034; no new ADR was needed for the timestamp convention (that
+      question, plan § Open Questions OQ1, was already settled as
+      option A).
+- [x] `docs/decisions/README.md` lists each ADR exactly once, with the
+      collision note removed.
+- [x] Every citation of `ADR-0030` in `specs/`, `docs/audits/`,
+      `crates/`, and `src/` resolves to the tcol document, and no
+      `0030-vendoring…` path reference remains.
 
 **Why it is not done here:** the tcol ADR is cited as
 `ADR-0030` in three prose locations plus the per-metric
@@ -4183,5 +4674,128 @@ that Task 52 ran into. `SPEC-convert.md` rev E records the declaration.
 **Dependencies:** None (user approval granted)
 
 **Estimated scope:** XS
+
+---
+
+### Task 55: Wire `crates/ref-tests/references/` into the build, the lock, and CI  [PENDING]
+
+Owner: filed 2026-09-25 by the Phase 6 records reconciliation.
+
+**Description.** `crates/ref-tests/references/` is a real, installable
+package (`next_qa4raster_refs`, hatchling,
+`crates/ref-tests/references/pyproject.toml`), but it is **not in the
+project's dependency graph and its tests are never collected**. Verified
+2026-09-25:
+
+- The root `pyproject.toml` has no `[tool.uv.sources]` entry and no
+  workspace member for it, and `uv.lock` does not mention
+  `next_qa4raster_refs` at all.
+- `[tool.pytest.ini_options] testpaths` is
+  `["tests", "crates/ref-tests/python", "crates/pyo3-bindings/tests"]` —
+  `crates/ref-tests/references/tests` is absent.
+- `.github/workflows/ci.yml` runs `uv run pytest tests/`,
+  `… crates/pyo3-bindings/tests/`, `… crates/ref-tests/python/`, and
+  `uv run --directory tools/convert pytest tests/`. None of the four
+  covers the refs suite.
+- Locally the package imports only because a **stray, metadata-less
+  copy** sits in `.venv/Lib/site-packages/next_qa4raster_refs/`;
+  `importlib.metadata.distribution("next_qa4raster_refs")` raises
+  `PackageNotFoundError`, so `uv` does not manage it.
+
+**Impact.** The suite's **65 tests are invisible** — and two of them were
+in fact **failing** until 2026-09-25 (see Task 24b), having been broken
+since they were written. On a clean machine nothing installs the package,
+so the suite, `scripts/build_references.py` (Task 25), and
+`crates/rust-core/tests/generate_expected.py` (Task 26) cannot import it —
+meaning Task 30's "clean machine" gauntlet did not actually cover the
+reference-generation path it claimed to.
+
+**Acceptance criteria:**
+
+- [ ] `uv sync --extra dev` (or a dedicated dependency group) installs
+      `next_qa4raster_refs` from its local path, and it appears in
+      `uv.lock`.
+- [ ] `crates/ref-tests/references/tests` is collected by the root suite
+      (`testpaths`) **and** by an explicit CI step.
+- [ ] On a clean checkout (no stray site-packages copy),
+      `uv run pytest crates/ref-tests/references/tests` → **65 passed**,
+      `scripts/build_references.py` runs, and `generate_expected.py`
+      exits 0 with no golden diff.
+- [ ] The stray `.venv/Lib/site-packages/next_qa4raster_refs/` copy is
+      removed and replaced by a path-source install.
+- [ ] The CI test counts in `docs/STATUS.md` are updated to match.
+
+**Ask first.** Declaring the local package is a dependency-graph change,
+which AGENTS.md lists under "Ask first" — confirm the approach before
+implementing. (The package introduces no third-party dependency; it needs
+only `numpy`, already pinned.)
+
+**Dependencies:** None.
+
+**Estimated scope:** S
+
+---
+
+### Task 56: Decide whether tcol stays "per-metric ref + ADR-0030" or becomes a pytesmo target  [PENDING]
+
+Owner: filed 2026-09-25 by the Phase 6 records reconciliation.
+
+**Description.** ADR-0030's stated premise is that pytesmo emits
+*unscaled* `err_std`, which makes the Rust kernel's scaled `err_std`
+column a documented divergence requiring its own per-metric reference.
+That premise does not hold for the pinned pytesmo. Verified 2026-09-25
+against **pytesmo 0.18.1**: `pytesmo.metrics.tcol.tcol_metrics` ends in
+
+```python
+    return snr, np.sqrt(err_var) * beta, beta
+```
+
+— it emits the **scaled** value, and exposes no separate unscaled output.
+Two consequences:
+
+- On the value, the kernel **agrees** with pytesmo. The divergence is
+  from the historical `neo_qa4raster` *column naming* (a column called
+  `err_std` holding a scaled value), not from pytesmo.
+- `beta[ref_ind] == 1.0` exactly, so at `ref_ind = 0` — the only index the
+  per-metric ref returns — scaled and unscaled are numerically identical.
+  The scaling convention is therefore **unobservable** through the ref's
+  output. What the ref actually pins is the scalar `ref_ind = 0`
+  projection, i.e. the `(N, 3) → (N,)` shape change from Task 27 — not
+  the scaling.
+
+Relatedly, the prose in
+`crates/ref-tests/references/tests/test_tcol.py` asserted the wrong
+premise ("pytesmo emits unscaled"); that comment was corrected on
+2026-09-25 to record the verified behaviour, and ADR-0030 gained a
+§ Caveat. Neither changed the classification, which is what this task is
+for.
+
+**The question for the user:** reclassify `snr` / `err_std` / `beta` in
+`specs/SCHEMA.md` and `docs/audits/per-metric-classification.md` from
+`per-metric simpler-Python ref + ADR-0030` to plain **`pytesmo` targets**
+(keeping the scalar projection as the ref's *shape* contract), **or**
+keep the current classification and narrow ADR-0030's § Context to the
+naming divergence alone?
+
+**Acceptance criteria:**
+
+- [ ] The classification in `specs/SCHEMA.md` and in the audit's
+      § Classification table reflects the decision, and the `(N,)`
+      `ref_ind = 0` projection contract is preserved either way.
+- [ ] ADR-0030 § Context / § Caveat states the pytesmo-0.18.1 behaviour,
+      or the ADR is superseded by a new one.
+- [ ] `crates/ref-tests/references/tests/test_tcol.py`'s rationale
+      comment matches the final decision.
+- [ ] If reclassified, the ADR-0013 bootstrap note and the audit's
+      metric/module counts are re-checked for knock-on effects.
+
+**Not in scope / does not block:** ADR-0030's *Decision* (a single
+`err_std` column carrying the scaled value, matching the historical
+schema) is not contradicted by this evidence and stands either way; only
+the "divergence from pytesmo" framing is affected.
+
+**Dependencies:** None.
+
+**Estimated scope:** S for the decision; M if reclassified end-to-end.
 
 ---
