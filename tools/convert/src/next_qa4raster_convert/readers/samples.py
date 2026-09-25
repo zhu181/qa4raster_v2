@@ -9,8 +9,9 @@ Provenance: vendored from
   essentially ``torch.as_tensor(np.asarray(arr), dtype=torch.float64)``;
   the vendored readers hand numpy arrays straight back to the
   caller, which is fine because
-  ``next_qa4raster_convert.converter._to_numpy`` only branches on
-  ``hasattr(value, 'detach')`` and the numpy path is a no-op.
+  ``next_qa4raster_convert.converter._to_numpy`` is now a plain
+  ``np.asarray`` (Task 32 removed the ``hasattr(value, 'detach')``
+  branch), so the numpy path is the only path.
 * Only :class:`SyntheticReader` and :class:`CsvStations` are
   carried over; :class:`GriddedNcOrthoTs` is omitted because it is
   not exercised by any test or example under ``tools/convert/``

@@ -498,9 +498,9 @@ def test_matches_rust_kernel_standard_fixture():
     expected = json.loads(expected_json.read_text())
     n_pixels = expected["n_pixels"]
     assert ref_data.shape == (1000, n_pixels)
-    expected_snr = expected["pairs"][0]["snr"]  # shape (3, n_pixels)
-    expected_err = expected["pairs"][0]["err_std"]  # shape (3, n_pixels)
-    expected_beta = expected["pairs"][0]["beta"]  # shape (3, n_pixels)
+    expected_snr = expected["pairs"][0]["snr"]  # shape (n_pixels,) — ref_ind=0 projection
+    expected_err = expected["pairs"][0]["err_std"]  # shape (n_pixels,)
+    expected_beta = expected["pairs"][0]["beta"]  # shape (n_pixels,)
 
     # Check the first 3 pixels (full sweep would be 100; that is what
     # the streaming_smoke does — but for a per-metric ref correctness
@@ -511,10 +511,12 @@ def test_matches_rust_kernel_standard_fixture():
         c1_col = cmp_data[:, p]
         c2_col = cmp_b_data[:, p]
         got_snr, got_err, got_beta = tcol.compute(ref_col, c1_col, c2_col)
-        # ref_ind = 0 → compare against dataset 0 in the expected array.
-        exp_snr = expected_snr[0][p]
-        exp_err = expected_err[0][p]
-        exp_beta = expected_beta[0][p]
+        # The golden stores the ref's scalar `ref_ind = 0` projection, one
+        # value per pixel (Task 27 collapsed it from the old `(3, n_pixels)`
+        # per-dataset sweep), so index it by pixel directly.
+        exp_snr = expected_snr[p]
+        exp_err = expected_err[p]
+        exp_beta = expected_beta[p]
         if math.isnan(exp_snr) or exp_snr == math.inf:
             assert math.isnan(got_snr) or got_snr == math.inf
         else:
@@ -552,7 +554,7 @@ def test_matches_pytesmo_scaling_convention():
     test-only optional dependency per ADR-0029. If pytesmo is not
     installed the test is skipped without error.
     """
-    pytesmo = pytest.importorskip("pytesmo.metrics")
+    pytesmo_tcol = pytest.importorskip("pytesmo.metrics.tcol")
 
     # Deterministic noise series with non-trivial covariance.
     n = 500
@@ -560,8 +562,18 @@ def test_matches_pytesmo_scaling_convention():
     c1 = np.array([math.cos(i / 11.0) + 0.1 for i in range(n)])
     c2 = np.array([math.sin(i / 13.0) + 0.3 for i in range(n)])
 
-    # pytesmo returns (snr, err_std_unscaled, beta).
-    py_snr, py_err_unscaled, py_beta = pytesmo.tcol(ref, c1, c2, ref_ind=0)
+    # `pytesmo.metrics` re-exports no `tcol` callable — `pytesmo.metrics.tcol`
+    # is the *module* holding `tcol_metrics`, which is the function that
+    # returns the `(snr, err_std, beta)` triple.
+    #
+    # NOTE (verified against pytesmo 0.18.1): `tcol_metrics` already returns
+    # the **scaled** `err_std` — its source ends in
+    # `return snr, np.sqrt(err_var) * beta, beta`. Combined with
+    # `beta[ref_ind] == 1.0` exactly, the scaled and unscaled values are
+    # identical at `ref_ind = 0`, so the `* py_beta[0]` factor below is a
+    # no-op at this index and the assertion holds under either reading.
+    # See Task 56 / ADR-0030.
+    py_snr, py_err_unscaled, py_beta = pytesmo_tcol.tcol_metrics(ref, c1, c2, ref_ind=0)
 
     # Per-metric ref (ref_ind = 0) returns the reference triple:
     # snr[0], err_std_scaled[0], beta[0].

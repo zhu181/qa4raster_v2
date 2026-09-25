@@ -57,8 +57,9 @@ existing ``tools/convert`` vendoring audit:
   ``tensor_from(x)`` calls are replaced by
   ``np.asarray(x, dtype=np.float64)``. The sibling's ``tensor_from`` was
   a ``torch.as_tensor(..., dtype=torch.float64)`` wrapper; the local
-  orchestrator (``converter._to_numpy``) only branches on
-  ``hasattr(value, 'detach')`` so plain numpy is correct.
+  orchestrator (``converter._to_numpy``) is now a plain ``np.asarray``
+  (Task 32 removed the ``hasattr(value, 'detach')`` branch), so plain
+  numpy is correct.
 * ``import torch`` is removed; the dense ``ReadResult`` paths now return
   ``np.ndarray`` per the vendored :class:`ReadResult` contract.
 * ``SparseReadResult`` was never used by this reader (it only implements

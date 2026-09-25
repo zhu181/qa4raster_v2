@@ -108,8 +108,13 @@ def select_gpis(reader: Any, bbox: list[float]) -> tuple[list[int], list[float],
 
 
 def _to_numpy(value: Any) -> np.ndarray:
-    """Detach a torch tensor to a numpy array, else pass through."""
-    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
+    """Coerce a reader value to a numpy array.
+
+    The vendored readers return plain numpy (Task 31), so the historical
+    ``hasattr(value, "detach")`` torch branch is gone along with the
+    sibling dependency (Task 32).
+    """
+    return np.asarray(value)
 
 
 def _count_candidate_files(
@@ -358,7 +363,7 @@ def _meta_tensor(meta: dict[str, Any], key: str, fallback: np.ndarray) -> np.nda
     val = meta.get(key)
     if val is None:
         return fallback
-    arr = val.detach().cpu().numpy() if hasattr(val, "detach") else np.asarray(val)
+    arr = np.asarray(val)
     arr = np.asarray(arr).squeeze()
     if arr.size != fallback.size:
         return fallback
