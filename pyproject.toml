@@ -78,6 +78,21 @@ dev = [
     # `uv sync --extra dev` installs it without polluting the
     # runtime dep set.
     "maturin>=1.7",
+    # The per-metric simpler-Python references
+    # (`crates/ref-tests/references/`, import name
+    # `next_qa4raster_refs`). Declared here — with a local path
+    # source in `[tool.uv.sources]` below — so the reference package
+    # and its test suite are part of the dependency graph instead of
+    # depending on a hand-installed copy. It backs the 9
+    # per-metric-ref metrics and is imported by
+    # `scripts/build_references.py` and
+    # `crates/rust-core/tests/generate_expected.py`; before this it
+    # was in no lockfile, no workspace, and no CI step, so its tests
+    # ran nowhere (Task 55).
+    #
+    # It adds no third-party dependency of its own: numpy, its only
+    # requirement, is already pinned in this extra.
+    "next_qa4raster_refs",
 ]
 
 [build-system]
@@ -114,10 +129,28 @@ binding = "Rust"
 [tool.uv]
 package = true
 
+[tool.uv.sources]
+# The per-metric simpler-Python references are an in-tree package
+# (`crates/ref-tests/references/pyproject.toml`, name
+# `next_qa4raster_refs`). It is consumed from a path source rather than
+# built as a workspace member because it is a *test/ref-generation*
+# dependency, not a runtime surface of `next_qa4raster`: only the `dev`
+# extra pulls it in, and `crates/ref-tests/python/` — which is what CI
+# exercises as the ref-tests suite — does not import it.
+next_qa4raster_refs = { path = "crates/ref-tests/references" }
+
 [tool.pytest.ini_options]
 # Test discovery: pytest collects from `tests/` and from each
 # member crate's `tests/` directory (mapped via rootdir).
-testpaths = ["tests", "crates/ref-tests/python", "crates/pyo3-bindings/tests"]
+# `crates/ref-tests/references/tests` is listed explicitly: it is
+# not under `crates/ref-tests/python/`, so for a long time it was
+# collected by nothing at all (Task 55).
+testpaths = [
+    "tests",
+    "crates/ref-tests/python",
+    "crates/pyo3-bindings/tests",
+    "crates/ref-tests/references/tests",
+]
 # The repo root is on the path so the `tests` package is importable
 # as `tests.<subpackage>` — align's property tests and the
 # analysis-reader fixtures use that form (e.g. `from

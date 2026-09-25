@@ -224,12 +224,27 @@ jobs:
       - name: pytest crates/ref-tests/python/
         run: uv run pytest crates/ref-tests/python/
 
-      # The convert tool's tests import neo_qa4raster's reader
-      # registry (the documented reader-adapter layer). uv resolves
-      # `neo_qa4raster` via [tool.uv.sources] in tools/convert/
-      # pyproject.toml (path source to the sibling tree). If the
-      # sibling is missing, this step fails loud — better than a
-      # silent skip that hides a real regression.
+      # The per-metric simpler-Python reference package
+      # (`crates/ref-tests/references/`, import name
+      # `next_qa4raster_refs`) plus its own suite. It is installed by
+      # `uv sync --extra dev` from the path source in the root
+      # pyproject.toml's [tool.uv.sources].
+      #
+      # This step exists because the suite was previously collected by
+      # NOTHING — it is not under `crates/ref-tests/python/`, and it was
+      # in no `testpaths` and no CI step, so two of its tests were able
+      # to fail unnoticed for as long as the file existed (Task 55).
+      - name: pytest crates/ref-tests/references/tests/
+        run: uv run pytest crates/ref-tests/references/tests/
+
+      # `tools/convert` is self-contained: it vendors the readers it
+      # needs (synthetic, csv_stations, geo_raster_file, ismn_stm per
+      # ADR-0034) and declares no `neo_qa4raster` dependency, so this
+      # step passes on a clean machine with no sibling checkout. (An
+      # older comment here claimed the opposite — that the step relied
+      # on a `[tool.uv.sources]` path source to the sibling tree. No
+      # such source exists in tools/convert/pyproject.toml; that
+      # comment was stale.)
       - name: pytest tools/convert/tests/
         run: uv run --directory tools/convert pytest tests/
 

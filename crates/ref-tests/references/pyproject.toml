@@ -41,14 +41,44 @@ dependencies = [
 
 [build-system]
 # Pure-Python package, no compiled extension. hatchling is the lightest
-# backend that handles the trivial ``src/``-less layout under
-# ``crates/ref-tests/references/`` without surprises.
+# backend for a package whose importable code lives in a
+# `next_qa4raster_refs/` subdirectory (no `src/` layer needed).
+#
+# `build-backend` must be the **module that exports the PEP 517 hooks**,
+# i.e. `hatchling.build` — not the bare distribution name `hatchling`.
+# It read `"hatchling"` until 2026-09-25, which made the package
+# impossible to install: the build frontend imports the backend object
+# and calls `build_wheel` on it, and the top-level `hatchling` module has
+# no such attribute, so every `uv sync` / `pip install` of this package
+# died with
+# `AttributeError: module 'hatchling' has no attribute 'build_wheel'`.
+# That is why the package was only ever available as a hand-copied tree
+# in `.venv/Lib/site-packages/` with no `.dist-info` (Task 55).
 requires = ["hatchling"]
-build-backend = "hatchling"
+build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-# Ship every module in this directory. The five stub modules
-# (``spearman_r.py``, ``kendall_tau.py``, ``mad.py``,
-# ``theil_sen_per_decade.py``, ``tcol.py``) plus ``__init__.py`` are the
-# whole surface today; Tasks 22–24 fill in the stubs.
-packages = ["."]
+# The importable package lives in the `next_qa4raster_refs/` subdirectory
+# and this names it explicitly, so the wheel contains exactly
+# `next_qa4raster_refs/<module>.py` plus the dist-info.
+#
+# It read `packages = ["."]` until 2026-09-25, when the flat layout put
+# the modules at the *archive root*. Installing that wheel therefore wrote
+# `__init__.py`, `kendall_tau.py`, `mad.py`, `spearman_r.py`, `tcol.py`,
+# `theil_sen_per_decade.py`, `README.md` and `pyproject.toml` **directly
+# into `site-packages/`**, and `tests/` became a top-level `tests` package
+# there. That last one shadowed the repo's own `tests` suite and broke
+# pytest collection outright — the reason `tests/__init__.py` now exists
+# as a guard. A wheel that writes a top-level `__init__.py` into
+# site-packages is a hazard, not a style nit. Moving the modules into the
+# package directory is what makes `packages = [...]` expressible.
+#
+# Consequence: `tests/`, `README.md` and `pyproject.toml` sit outside
+# `next_qa4raster_refs/`, so they are correctly *not* shipped. The
+# five per-metric ref modules (``spearman_r.py``, ``kendall_tau.py``,
+# ``mad.py``, ``theil_sen_per_decade.py``, ``tcol.py``) plus
+# ``__init__.py`` are the whole surface. (An older comment described them
+# as "stub modules" that "Tasks 22–24 fill in"; they have been
+# implemented since, and the numbering it used is the one `tasks/todo.md`
+# swapped — see the numbering note under Task 22 there.)
+packages = ["next_qa4raster_refs"]
