@@ -33,45 +33,50 @@ per dataset" without distinguishing scaled vs. unscaled). A naive
 reader of the kernel against pytesmo's API would expect `err_std` to
 be the unscaled value.
 
-pytesmo exposes `err_std` (unscaled) and `err_std_scaled` (or
-`err_std * beta`) as semantically distinct outputs in some versions.
-The Rust kernel chose to merge them into a single column called
-`err_std` that carries the scaled value, matching the historical
-schema rather than pytesmo's split. This is a deliberate convention,
-not an implementation accident — but until the per-metric
-classification audit surfaced it (commit `e8d096e`,
+What actually diverges is the **shape and naming**, not the arithmetic.
+pytesmo's `tcol_metrics` returns a 3-vector per metric — one entry per
+dataset — with `err_std` already scaled by `beta`; its implementation
+ends in `return snr, np.sqrt(err_var) * beta, beta`. The historical
+`neo_qa4raster` schema instead stores a *single* column named `err_std`
+holding the scaled value for one chosen reference dataset, and
+`next_qa4raster`'s [`specs/SCHEMA.md`](../../specs/SCHEMA.md) mirrors that
+schema. The Rust kernel therefore merges pytesmo's per-dataset triple
+into one column called `err_std` that carries the scaled value, and the
+per-metric simpler-Python reference returns the scalar `ref_ind = 0`
+projection of it. This is a deliberate convention, not an implementation
+accident — but until the per-metric classification audit surfaced it
+(commit `e8d096e`,
 [`docs/audits/per-metric-classification.md`](../audits/per-metric-classification.md)
 § "`snr` / `err_std` / `beta`" rationale and § "Flagged for new ADR"),
-the rationale was documented only in the Rust kernel's docstring and
-the audit's recommendation was that `snr`, `err_std`, and `beta` be
+the rationale was documented only in the Rust kernel's docstring, and the
+audit's recommendation was that `snr`, `err_std`, and `beta` be
 classified as `per-metric simpler-Python ref + ADR-0030 (proposed)`
 until this ADR was filed.
 
-> **Caveat (verified 2026-09-25 against the pinned pytesmo 0.18.1).**
-> The premise above — that pytesmo emits the *unscaled* `err_std` and
-> the kernel's scaled column is therefore a divergence from it — does
-> not hold for the pinned version. `pytesmo.metrics.tcol.tcol_metrics`
-> ends in `return snr, np.sqrt(err_var) * beta, beta`: it emits the
-> **scaled** `err_std` and offers no separate unscaled output. Two
-> consequences, neither of which disturbs the *Decision*:
+> **Verification note (2026-09-25).** Earlier revisions of this section
+> claimed pytesmo "exposes `err_std` (unscaled) and `err_std_scaled` as
+> semantically distinct outputs in some versions", which framed the
+> kernel's scaled column as a divergence from pytesmo. Checked against
+> the pinned pytesmo **0.18.1**, that framing is wrong and has been
+> replaced above: `pytesmo.metrics.tcol.tcol_metrics` returns the
+> **scaled** value and offers no separate unscaled output, so on the
+> value the kernel *agrees* with pytesmo. Two consequences:
 >
-> - On the value, the kernel **agrees** with the pinned pytesmo. The
->   divergence is from the historical `neo_qa4raster` *naming* (a column
->   called `err_std` holding a scaled value), which is what this ADR
->   pins.
-> - Because `beta[ref_ind] == 1.0` by definition, scaled and unscaled
->   are numerically identical at `ref_ind = 0` — the only index the
->   per-metric ref returns. So the scaling convention is *unobservable*
->   through the ref's output; what the ref actually pins is the scalar
->   `ref_ind = 0` projection (hence the `(N, 3) → (N,)` golden shape
->   collapse in Task 27), not the scaling.
->
-> Whether `snr` / `err_std` / `beta` should therefore be reclassified
-> from "per-metric ref + ADR-0030" to a `pytesmo` target is a live
-> question, filed as Task 56 in `tasks/todo.md`. This caveat records the
-> evidence; it does not change the classification, which
-> `specs/SCHEMA.md` still carries as `per-metric simpler-Python ref +
-> ADR-0030`.
+> - The divergence that justifies a per-metric reference is the
+>   **scalar `ref_ind = 0` projection** — pytesmo emits a 3-vector, the
+>   schema and goldens need one number per pixel — which is exactly what
+>   the ref supplies (and why Task 27 collapsed the tcol goldens from
+>   `(N, 3)` to `(N,)`). The scaling convention itself is *unobservable*
+>   through the ref: `beta[ref_ind] == 1.0` by definition, so scaled and
+>   unscaled coincide at the only index the ref returns.
+> - **The classification is unchanged** (Task 56, decided 2026-09-25):
+>   `snr` / `err_std` / `beta` stay `per-metric simpler-Python ref +
+>   ADR-0030` in `specs/SCHEMA.md` and the audit. ADR-0029 routes metrics
+>   to a per-metric ref when there is a documented divergence from
+>   pytesmo, and the shape/naming divergence above is one; pytesmo's
+>   3-vector output cannot serve as the golden's target without a
+>   projection layer. Only this ADR's *rationale* was corrected, not its
+>   Decision or the classification.
 
 This ADR is one specific instance of the general stance in
 [ADR-0029](0029-pytesmo-pinned-with-per-metric-references.md) —
