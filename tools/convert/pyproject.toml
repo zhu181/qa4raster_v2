@@ -75,6 +75,14 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+# The frozen M09 land-pixel asset is data, not code, but
+# `grids.smap_grid` loads it at import time and `convert` cannot run
+# without it (SPEC-convert.md rev F § The frozen land asset). Without
+# this the wheel/editable install would ship the module but not the
+# .npz, and every convert run would raise FileNotFoundError.
+"next_qa4raster_convert.grids" = ["assets/*.npz", "assets/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

@@ -107,6 +107,14 @@ class IsmnStmReader(BaseReader):
         # to the SensorId.variable field.
         self._variable_token_filter: str | None = _short_name_to_token(self._variable_filter)
         self._network_filter: list[str] | None = ro.get("network_filter")
+        # Snap radius for placing a station on the frozen M09 land set
+        # (rev F). Default 25 km — a little under three 9 km pixel widths,
+        # which tolerates the coastal / retrieval-gap holes in the sampled
+        # land union. Overridable because deliberately synthetic fixtures
+        # (crates/ref-tests/python/test_sparse_e2e.py) place stations in
+        # open ocean and only care about the sidecar's shape; real
+        # conversions should leave it at the default.
+        self._land_snap_radius_km = float(ro.get("land_snap_radius_km", 25.0))
 
     # -- grid ----------------------------------------------------------------
 
@@ -159,9 +167,9 @@ class IsmnStmReader(BaseReader):
         in the requested period, sorted ascending.
 
         Point-to-grid (Task 39, per ``SPEC-convert.md`` § Resolved
-        Decisions #6/#8): every station is assigned to its containing
-        SMAP 9 km EASE-Grid 2.0 pixel via
-        :func:`next_qa4raster_convert.grids.smap_grid.lat_lon_to_full_pixel`.
+        Decisions #6/#8; rev F snapping): every station is assigned to
+        the **nearest pixel of the frozen SMAP-derived land set** via
+        :func:`next_qa4raster_convert.grids.smap_grid.nearest_land_pixel`.
         The ids go out two ways — ``meta["land_pixel_ids"]`` (the
         1-D ``int64`` array the sparse zarr root carries) and the
         ``ismn_stations`` row table (parallel to the N axis). Multiple
@@ -170,7 +178,11 @@ class IsmnStmReader(BaseReader):
         still get a parallel row with ``original_timestamp_index = -1``
         so the sidecar rows stay 1:1 with ``lat``/``lon``/``gpi``.
         """
-        from next_qa4raster_convert.grids.smap_grid import lat_lon_to_full_pixel
+        from next_qa4raster_convert.grids.smap_grid import nearest_land_pixel
+
+        def _snap(lat: float, lon: float):
+            """Snap onto the shared land set with this reader's radius."""
+            return nearest_land_pixel(lat, lon, max_km=self._land_snap_radius_km)
 
         # Build (gpi -> path) reverse map. We restrict to the
         # discovery subset the user asked about, so out-of-grid gpis
@@ -261,7 +273,7 @@ class IsmnStmReader(BaseReader):
                     station_meta,
                     first_seen,
                     {},
-                    lat_lon_to_full_pixel,
+                    _snap,
                 ),
             )
 
@@ -293,7 +305,7 @@ class IsmnStmReader(BaseReader):
             station_meta,
             first_seen,
             ts_pos,
-            lat_lon_to_full_pixel,
+            _snap,
         )
         land_pixel_ids = np.asarray([row[0] for row in station_rows], dtype=np.int64)
 
@@ -319,7 +331,7 @@ class IsmnStmReader(BaseReader):
         station_meta: dict[int, tuple[str, float, str]],
         first_seen: dict[int, datetime],
         ts_pos: dict,
-        lat_lon_to_full_pixel_fn,
+        nearest_land_pixel_fn,
     ) -> list[list]:
         """Build the ISMN station rows parallel to the N axis.
 
@@ -334,10 +346,18 @@ class IsmnStmReader(BaseReader):
         observation in the period (so the rows stay 1:1 with
         ``lat``/``lon``/``gpi`` even for no-data stations).
 
-        ``lat_lon_to_full_pixel_fn`` is injected (defaults to the real
-        :func:`next_qa4raster_convert.grids.smap_grid.lat_lon_to_full_pixel`
+        ``nearest_land_pixel_fn`` is injected (defaults to the real
+        :func:`next_qa4raster_convert.grids.smap_grid.nearest_land_pixel`
         at the call sites) so tests can aim the assignment at a
         synthetic grid.
+
+        A station whose nearest shared-land pixel is farther than the
+        snap radius raises :class:`ReaderError`: silently inventing a
+        pixel id would put a station on a pixel no other dataset has,
+        and the failure would only surface much later as an ``align``
+        grid mismatch. The snapped pixel's own coordinates are written
+        into the row (not the station's), so the row stays consistent
+        with ``land_pixel_id``.
         """
         from next_qa4raster_convert.writer import ISMN_STATIONS_COLUMNS
 
@@ -356,10 +376,18 @@ class IsmnStmReader(BaseReader):
                 network_name, depth_from, station_name = meta3
             first_ts = first_seen.get(g)
             first_idx = ts_pos.get(pd.Timestamp(first_ts), -1) if first_ts is not None else -1
-            pid = int(lat_lon_to_full_pixel_fn(float(lat_val), float(lon_val)))
+            snapped = nearest_land_pixel_fn(float(lat_val), float(lon_val))
+            if snapped is None:
+                raise ReaderError(
+                    f"ISMN station {station_name or g!r} at ({lat_val:.4f}, "
+                    f"{lon_val:.4f}) is not within the snap radius of any pixel "
+                    "in the shared SMAP-derived land set; it cannot be placed on "
+                    "the common grid (SPEC-convert.md rev F)"
+                )
+            _index, pid, _dist_km = snapped
             station_rows.append(
                 [
-                    pid,
+                    int(pid),
                     network_name,
                     depth_from,
                     station_name,

@@ -7,15 +7,21 @@ Covers two surfaces:
   ``full_pixel_to_lat_lon``): self-consistent round-trip, in-bounds
   indices, row-major ordering with north at row 0.
 * :class:`next_qa4raster_convert.readers.ismn_stm.IsmnStmReader` —
-  the point-to-grid assignment: every station gets a
-  ``land_pixel_id`` computed from its (lat, lon); multiple stations
-  in the same SMAP pixel keep distinct N entries (no mean, no
-  collapse, per ADR-0031 #8); the station rows are parallel to the
-  N axis and ``ReadResult.meta["land_pixel_ids"]`` carries the
-  same ids for the sparse zarr root array.
+  the point-to-grid assignment: every station is snapped onto the
+  frozen SMAP-derived land set (rev F) and gets one of *its* pixel
+  ids; multiple stations in the same pixel keep distinct N entries
+  (no mean, no collapse, per ADR-0031 #8); the station rows are
+  parallel to the N axis and
+  ``ReadResult.meta["land_pixel_ids"]`` carries the same ids for the
+  sparse zarr root array.
 
 Per ``SPEC-convert.md`` § Resolved Decisions #8: every station ×
 network × depth combination is its own pseudo-pixel in the N axis.
+
+The module's synthetic ``lat_lon_to_full_pixel`` projection is still
+covered here (its own round-trip and row-major ordering), but it is
+**not** what places real stations: it carries a ~0.5° latitude bias
+against SMAP's real grid.
 """
 
 from __future__ import annotations
@@ -29,7 +35,9 @@ from next_qa4raster_convert.grids.smap_grid import (
     M09_N_COLS,
     M09_N_ROWS,
     full_pixel_to_lat_lon,
+    land_pixel_ids,
     lat_lon_to_full_pixel,
+    nearest_land_pixel,
 )
 from next_qa4raster_convert.readers import IsmnStmReader
 from next_qa4raster_convert.readers.models import Dataset, DatasetVariable
@@ -158,9 +166,9 @@ def test_point_to_grid_is_deterministic():
 def test_reader_assigns_point_to_grid_land_pixel_ids(tmp_path):
     """``ReadResult.meta["land_pixel_ids"]`` is parallel to the N axis.
 
-    Each station's id is the M09 full-grid pixel containing its
-    (lat, lon) — the point-to-grid assignment per ``SPEC-convert.md``
-    § Resolved Decisions #6/#8.
+    Each station's id is the pixel of the **frozen SMAP-derived land
+    set** nearest its (lat, lon) — the point-to-grid assignment per
+    ``SPEC-convert.md`` § Resolved Decisions #6/#8 as revised in rev F.
     """
     stations = [("ARM-1", 36.60540, -97.48780), ("ARM-2", 36.10000, -97.00000)]
     for name, lat, lon in stations:
@@ -185,10 +193,38 @@ def test_reader_assigns_point_to_grid_land_pixel_ids(tmp_path):
     )
     ids = np.asarray(ids, dtype=np.int64)
     assert ids.shape == (2,)
-    expected = np.asarray(
-        [lat_lon_to_full_pixel(lat, lon) for _, lat, lon in stations], dtype=np.int64
+
+    # Every id must be a *member of the frozen land set* — that is the
+    # rev-F invariant that makes ISMN pairable with the raster datasets.
+    land = set(int(i) for i in land_pixel_ids)
+    for i in ids.tolist():
+        assert int(i) in land, f"{i} is not in the frozen M09 land set"
+
+    # And it is specifically the nearest land pixel, not the synthetic
+    # projection's answer.
+    for (name, lat, lon), got in zip(stations, ids.tolist(), strict=True):
+        snapped = nearest_land_pixel(lat, lon)
+        assert snapped is not None, f"{name} did not snap onto the land set"
+        assert got == snapped[1]
+
+
+def test_reader_rejects_station_far_from_any_land_pixel(tmp_path):
+    """A station nowhere near land is a hard error, not a guessed id."""
+    from next_qa4raster_convert.readers.base import ReaderError
+
+    # Mid-Pacific: the nearest sampled-land pixel is thousands of km away.
+    fname = _stm_filename("COSMOS", "OCEAN-1", "20100101", "20100723")
+    _write_stm(
+        tmp_path / "COSMOS" / "OCEAN-1" / fname,
+        network="COSMOS",
+        station="OCEAN-1",
+        lat=-30.0,
+        lon=-140.0,
+        rows=_ROWS,
     )
-    assert np.array_equal(ids, expected)
+
+    with pytest.raises(ReaderError, match="snap radius"):
+        _read_tree(tmp_path)
 
 
 def test_same_pixel_stations_keep_distinct_n_entries(tmp_path):
@@ -218,8 +254,10 @@ def test_same_pixel_stations_keep_distinct_n_entries(tmp_path):
     assert values.shape[1] == 2, values.shape
 
     ids = np.asarray(result.meta.get("land_pixel_ids"), dtype=np.int64)
-    # Both map to the same containing pixel...
-    assert ids[0] == ids[1] == lat_lon_to_full_pixel(same_lat, same_lon)
+    snapped = nearest_land_pixel(same_lat, same_lon)
+    assert snapped is not None
+    # Both map to the same land pixel...
+    assert ids[0] == ids[1] == snapped[1]
     # ...but the gpis stay distinct (one per station).
     assert grid.gpis[0] != grid.gpis[1]
 

@@ -24,11 +24,31 @@ import numpy as np
 
 try:
     from scipy.ndimage import map_coordinates
+    from scipy.spatial import cKDTree
 except ImportError as exc:  # pragma: no cover - scipy is a declared dep
     raise ImportError(
         "bilinear_regrid requires scipy; install with "
         "`pip install 'next-qa4raster-convert[geo-raster-file]'`"
     ) from exc
+
+
+#: IUGG mean Earth radius, in kilometres. Used for the footprint-radius →
+#: chord-length conversion in :func:`temporal_composite`.
+_EARTH_RADIUS_KM = 6371.0088
+
+
+def _unit_vectors(lat_deg: np.ndarray, lon_deg: np.ndarray) -> np.ndarray:
+    """Return an ``(n, 3)`` array of 3-D unit vectors for lat/lon points.
+
+    Chord distance between two unit vectors is ``2·sin(θ/2)`` for angular
+    separation ``θ``, so it is monotonic in great-circle distance and a
+    KD-tree radius query on these vectors is exactly a haversine-radius
+    query — without the ``(n_a × n_b)`` distance matrix.
+    """
+    lat = np.deg2rad(np.asarray(lat_deg, dtype=np.float64))
+    lon = np.deg2rad(np.asarray(lon_deg, dtype=np.float64))
+    cos_lat = np.cos(lat)
+    return np.column_stack((cos_lat * np.cos(lon), cos_lat * np.sin(lon), np.sin(lat)))
 
 
 def bilinear_regrid(
@@ -187,14 +207,13 @@ def temporal_composite(
 
     Notes
     -----
-    This is a brute-force implementation suitable for the convert step
-    (one-off, not runtime). For each target pixel we could build a
-    spatial index (e.g. KD-tree) over the swath pixels, but the number
-    of SMAP land pixels (~3M) and swath pixels per file (~3600×1800)
-    means the brute-force approach with vectorised numpy is acceptable
-    for a one-time conversion. The function is structured so a future
-    optimisation can swap in a spatial index without changing the
-    caller's contract.
+    Spatial matching uses a :class:`scipy.spatial.cKDTree` built on the
+    swath pixels' 3-D unit vectors, queried with the chord length
+    corresponding to ``footprint_km``. Chord distance is monotonic in
+    great-circle distance, so this is exactly the haversine-radius test
+    it replaced — just without materialising an
+    ``(n_swath × n_dst)`` distance block, which at 1.6 M destination
+    pixels and ~10⁵–10⁶ valid swath pixels per day cannot finish.
     """
     n_t = target_times_ns.size
     n_p = dst_lat.size
@@ -203,6 +222,16 @@ def temporal_composite(
 
     # Result array initialised to NaN
     result = np.full((n_t, n_p), np.nan, dtype=np.float64)
+
+    # Destination points as 3-D unit vectors, computed once.
+    dst_xyz = _unit_vectors(dst_lat, dst_lon)
+    # Chord length for the footprint radius, **in unit-sphere units**
+    # (the same units as ``_unit_vectors`` distances): c = 2·sin(θ/2)
+    # with θ = r/R. Not the chord in kilometres — the tree is built on
+    # unit vectors, so a kilometre value here would accept a 6371×
+    # larger radius.
+    footprint_km = 10.0
+    chord = 2.0 * np.sin(footprint_km / (2.0 * _EARTH_RADIUS_KM))
 
     # For each target timestamp, collect swath files within the window
     for t_idx, target_time in enumerate(target_times_ns):
@@ -241,46 +270,24 @@ def temporal_composite(
             swath_lon_flat = swath_lon_flat[valid_mask]
             swath_data_flat = swath_data_flat[valid_mask]
 
-            # For each destination pixel, find swath pixels within a
-            # spatial radius. Since SMAP 9km pixels are much larger than
-            # FY-3 MWRI native resolution (~10km at nadir, worse at edges),
-            # we use a simple haversine distance threshold.
-            #
-            # Vectorised: compute distance from each dst pixel to ALL
-            # valid swath pixels. This is O(n_dst * n_swath_valid) which
-            # can be large. For the convert one-off, we accept it; a
-            # production version would use a KD-tree or ball-tree.
-            #
-            # Optimisation: process destination pixels in chunks to bound
-            # memory.
-            chunk_size = 10000
-            for chunk_start in range(0, n_p, chunk_size):
-                chunk_end = min(chunk_start + chunk_size, n_p)
-                dst_lat_chunk = dst_lat[chunk_start:chunk_end]
-                dst_lon_chunk = dst_lon[chunk_start:chunk_end]
-
-                # Haversine distance (vectorised over swath pixels)
-                # Convert to radians
-                dlat = np.deg2rad(
-                    swath_lat_flat[:, None] - dst_lat_chunk[None, :]
-                )  # (n_swath, n_chunk)
-                dlon = np.deg2rad(swath_lon_flat[:, None] - dst_lon_chunk[None, :])
-                lat1 = np.deg2rad(dst_lat_chunk[None, :])
-                lat2 = np.deg2rad(swath_lat_flat[:, None])
-
-                a = np.sin(dlat / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon / 2) ** 2
-                dist_km = 6371.0 * 2 * np.arcsin(np.sqrt(a))  # (n_swath, n_chunk)
-
-                # SMAP 9km pixel radius ≈ 4.5 km; use a generous 10 km
-                # threshold to capture edge pixels.
-                within_radius = dist_km <= 10.0  # (n_swath, n_chunk)
-
-                # For each dst pixel in chunk, accumulate valid swath values
-                for j in range(chunk_end - chunk_start):
-                    mask = within_radius[:, j]
-                    if np.any(mask):
-                        sums[chunk_start + j] += np.sum(swath_data_flat[mask])
-                        counts[chunk_start + j] += np.sum(mask)
+            # For each destination pixel, find swath pixels within the
+            # footprint radius. SMAP 9 km pixels are much larger than the
+            # FY-3 MWRI native resolution (~10 km at nadir, worse at
+            # edges), so the threshold stays a generous 10 km.
+            swath_xyz = _unit_vectors(swath_lat_flat, swath_lon_flat)
+            tree = cKDTree(swath_xyz)
+            # ``query_ball_point`` returns one index array per destination
+            # pixel. Summing per neighbour list is O(total neighbours),
+            # which is what makes 1.6 M destination pixels tractable.
+            neighbours = tree.query_ball_point(dst_xyz, chord)
+            counts_chunk = np.fromiter((len(nb) for nb in neighbours), dtype=np.int32, count=n_p)
+            sums_chunk = np.fromiter(
+                (float(swath_data_flat[nb].sum()) if nb else 0.0 for nb in neighbours),
+                dtype=np.float64,
+                count=n_p,
+            )
+            sums += sums_chunk
+            counts += counts_chunk
 
         # Finalise mean for this timestamp
         valid = counts > 0

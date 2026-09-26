@@ -5,22 +5,15 @@ to: the output zarr is always sparse over SMAP land pixels, and the
 ``.q4r/land_mask.json`` sidecar carries the sparse→full-grid index
 mapping.
 
-The constants below (``SMAP_FULL_N_PIXELS`` and ``SMAP_LAND_PIXELS``)
-are the canonical numbers used as the documented example values in
-``SPEC-convert.md`` § ".q4r/land_mask.json (NEW, per ADR-0031 #7)".
-The ``land_pixel_ids`` array is the placeholder sparse→full-grid
-mapping. Per the placeholder strategy agreed in the Task 37 brief,
-the array is ``np.arange(SMAP_LAND_PIXELS, dtype=np.int64)`` for
-v1 development — the production mapping needs the actual SMAP
-land-mask binary (~MB) which is not vendored in this repo.
-
-When the real land-mask GeoTIFF becomes available
-(``SMAP_land_mask.tif`` per NSIDC's standard product), the
-``_build_land_pixel_ids`` function below is the integration point:
-replace the placeholder body with the real mask read + ``np.flatnonzero``
-of the land mask. The public surface (``SMAP_GRID_NAME``,
-``SMAP_FULL_N_PIXELS``, ``SMAP_LAND_PIXELS``, ``land_pixel_ids``,
-``smap_land_mask_summary``) stays unchanged.
+The land set is **derived from real SMAP L3 data and frozen as a
+committed asset** (``assets/m09_land_pixels.npz`` + its ``.json``
+provenance sidecar), rebuilt with ``tools/build_m09_land_asset.py``. It
+carries both the M09 full-grid pixel ids
+(``EASE_row_index * 3856 + EASE_column_index``) and the granule's own
+``lat``/``lon`` — because the module's synthetic projection below has a
+~0.5 deg latitude bias against SMAP's real grid and must not be used to
+place the land pixels. The projection remains only for the point-to-grid
+round-trip of arbitrary (lat, lon) input.
 
 Cross-references
 ----------------
@@ -29,7 +22,7 @@ Cross-references
   ADR-0031 #7)" — the on-disk shape this module is the source of
   truth for.
 * ``specs/SPEC-convert.md`` § ".q4r/land_mask.json (NEW, per
-  ADR-0031 #7)" — the sidecar schema ``land_mask_summary`` produces.
+  ADR-0031 #7)" — the sidecar schema ``smap_land_mask_summary`` produces.
 * ``docs/decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md``
   — the ADR this module implements the convert-side commitments of.
 """
@@ -37,6 +30,7 @@ Cross-references
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -57,38 +51,138 @@ SMAP_GRID_NAME = "smap_9km_ease_grid_2"
 #: the figure every ``.q4r/land_mask.json`` sidecar should record.
 SMAP_FULL_N_PIXELS = 9634952
 
-#: Number of land pixels in the SMAP 9 km EASE-Grid 2.0 grid
-#: (~30% of the full grid — the documented example value in
-#: ``SPEC-convert.md`` § ".q4r/land_mask.json").
-SMAP_LAND_PIXELS = 2942681
+#: Number of land pixels in the frozen SMAP-derived land set — the sparse
+#: output N for every dataset (SPEC-convert.md Resolved Decision #6/#7).
+#: Derived from the committed asset below, not hard-coded: the asset is the
+#: single source of truth, and a stale literal here is exactly the kind of
+#: drift that made the old placeholder unusable.
+SMAP_LAND_PIXELS: int
 
 
-def _build_land_pixel_ids() -> np.ndarray:
-    """Build the placeholder ``land_pixel_ids`` array.
+def _asset_path() -> Path:
+    return Path(__file__).with_name("assets") / "m09_land_pixels.npz"
 
-    Placeholder strategy: ``np.arange(SMAP_LAND_PIXELS, dtype=int64)``.
-    The production implementation reads the actual SMAP land mask
-    GeoTIFF (NSIDC distribution; ~MB binary) and returns
-    ``np.flatnonzero(land_mask).astype(np.int64)``. The placeholder
-    is fine for v1 development because the kernel iterates N columns
-    without branching on the actual values — what matters is that
-    ``len(land_pixel_ids) == N_land_pixels`` and that the array is
-    monotonic ascending.
 
-    Per the Task 37 brief, this placeholder is intentional and
-    flagged in the implementation notes; the commit message
-    documents the production follow-up.
+def _load_land_asset() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Load the committed M09 land-pixel asset.
+
+    Returns ``(ids, lat, lon)`` with ``ids`` the M09 full-grid indices
+    (``EASE_row_index * 3856 + EASE_column_index``) and ``lat``/``lon`` the
+    granule's own per-pixel coordinates. The asset is the authoritative
+    definition of the shared regrid destination grid; the synthetic
+    projection below is only a fallback for coordinates that are not in the
+    land set.
     """
-    return np.arange(SMAP_LAND_PIXELS, dtype=np.int64)
+    path = _asset_path()
+    if not path.exists():  # pragma: no cover - the asset is committed
+        raise FileNotFoundError(
+            f"M09 land-pixel asset missing: {path}. Rebuild it with "
+            "`python tools/build_m09_land_asset.py`."
+        )
+    with np.load(path) as z:
+        ids = np.asarray(z["ids"], dtype=np.int64)
+        lat = np.asarray(z["lat"], dtype=np.float64)
+        lon = np.asarray(z["lon"], dtype=np.float64)
+    if ids.shape != lat.shape or ids.shape != lon.shape:
+        raise ValueError(f"corrupt M09 land asset: ids{ids.shape} lat{lat.shape} lon{lon.shape}")
+    return ids, lat, lon
 
 
-#: Sparse→full-grid pixel index mapping (1-D ``int64``, length
-#: ``SMAP_LAND_PIXELS``). Eagerly built at import time because the
-#: array is small (~22 MB at int64) and the convert path reads it on
-#: every sparse output. For very large ``SMAP_LAND_PIXELS`` (e.g. if
-#: the spec number grows), swap to ``functools.lru_cache`` over an
-#: empty argument list.
-land_pixel_ids: np.ndarray = _build_land_pixel_ids()
+#: Sparse→full-grid pixel index mapping (1-D ``int64``, ascending). Backed by
+#: the committed asset so every ``convert`` run and every process agrees on the
+#: same land set.
+_land_ids, _land_lat, _land_lon = _load_land_asset()
+land_pixel_ids: np.ndarray = _land_ids
+SMAP_LAND_PIXELS = int(land_pixel_ids.shape[0])
+
+
+def land_pixel_lat_lon() -> tuple[np.ndarray, np.ndarray]:
+    """The frozen land set's own ``(lat, lon)`` coordinates.
+
+    These are SMAP's granule coordinates, which is what the regrid
+    transforms must target so every dataset lands on identical coordinates
+    (and therefore passes ``align``'s grid-equality check).
+    """
+    return _land_lat.copy(), _land_lon.copy()
+
+
+#: Lazily-built KD-tree over the land set's 3-D unit vectors. Only built
+#: when :func:`nearest_land_pixel` is first called, so importing the module
+#: stays cheap.
+_LAND_TREE: Any = None
+
+
+def _land_tree() -> Any:
+    global _LAND_TREE
+    if _LAND_TREE is None:
+        from scipy.spatial import cKDTree
+
+        _LAND_TREE = cKDTree(_unit_vectors(_land_lat, _land_lon))
+    return _LAND_TREE
+
+
+def _unit_vectors(lat_deg: np.ndarray, lon_deg: np.ndarray) -> np.ndarray:
+    """``(n, 3)`` unit vectors for lat/lon points.
+
+    Chord distance between unit vectors is ``2*sin(theta/2)``, monotonic in
+    great-circle distance, so a KD-tree radius query on these is exactly a
+    haversine-radius query without the ``(n_a x n_b)`` matrix.
+    """
+    lat = np.deg2rad(np.asarray(lat_deg, dtype=np.float64))
+    lon = np.deg2rad(np.asarray(lon_deg, dtype=np.float64))
+    cos_lat = np.cos(lat)
+    return np.column_stack((cos_lat * np.cos(lon), cos_lat * np.sin(lon), np.sin(lat)))
+
+
+def nearest_land_pixel(
+    lat: float, lon: float, *, max_km: float = 25.0
+) -> tuple[int, int, float] | None:
+    """Snap a geographic point onto the frozen land set.
+
+    ISMN stations are points, the shared grid is sparse land pixels, so
+    every station must be assigned to a **real pixel that is in the land
+    set** — otherwise the station's ``land_pixel_id`` indexes a pixel no
+    other dataset has, and ``align`` cannot pair it. This is the
+    "snap ISMN stations onto the SMAP-derived land set" rule from
+    ``SPEC-convert.md`` rev F.
+
+    The previous implementation used the synthetic
+    :func:`lat_lon_to_full_pixel` projection, which carries a ~0.5 deg
+    latitude bias against SMAP's real grid and produced ids (up to
+    ~4.95 M) that are neither in the asset nor, on many days, valid EASE
+    cells at all.
+
+    Parameters
+    ----------
+    lat, lon
+        Station coordinates in degrees.
+    max_km
+        Reject the snap when the nearest land pixel centre is farther than
+        this. The default (25 km) is a little under three 9 km pixel
+        widths, which tolerates the coastal / retrieval-gap holes in the
+        sampled land union while still refusing a station that is nowhere
+        near land.
+
+    Returns
+    -------
+    ``(index, pixel_id, distance_km)`` or ``None``
+        ``index`` is the position into :data:`land_pixel_ids` (so
+        ``land_pixel_ids[index] == pixel_id`` and
+        ``land_pixel_lat_lon()[0][index]`` is the pixel's latitude);
+        ``distance_km`` is the great-circle distance to that centre.
+        ``None`` when the nearest land pixel is farther than ``max_km``.
+    """
+    if not (np.isfinite(lat) and np.isfinite(lon)):
+        return None
+    radius_km = 6371.0088
+    chord_max = 2.0 * np.sin(max_km / (2.0 * radius_km))
+    dist, idx = _land_tree().query(_unit_vectors(np.array([lat]), np.array([lon]))[0])
+    if not np.isfinite(dist) or dist > chord_max:
+        return None
+    # chord -> great-circle km (monotonic, exact inverse).
+    dist_km = 2.0 * radius_km * np.arcsin(min(dist / 2.0, 1.0))
+    index = int(idx)
+    return index, int(land_pixel_ids[index]), float(dist_km)
 
 
 def smap_land_mask_summary() -> dict[str, Any]:
@@ -260,6 +354,11 @@ def full_pixel_to_lat_lon(idx: int) -> tuple[float, float]:
     round-trip ``lat_lon_to_full_pixel(full_pixel_to_lat_lon(idx))``
     returns ``idx`` exactly. Used by tests and (later) by the
     analysis layer to map sparse N back to coordinates.
+
+    Note: this describes the module's *synthetic* projection. The shared
+    destination grid's coordinates come from the frozen SMAP asset via
+    :func:`land_pixel_lat_lon`, because this projection carries a ~0.5 deg
+    latitude bias against SMAP's real grid.
 
     Raises
     ------

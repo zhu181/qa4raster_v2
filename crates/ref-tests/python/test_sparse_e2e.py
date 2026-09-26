@@ -1093,6 +1093,15 @@ def _write_ismn_convert_config(cfg_path: Path, *, ismn_root: Path, output_path: 
             # are accepted; without a filter the reader would also
             # accept any other station present in the tree.
             "bbox": [_LAT_RANGE[0], _LON_RANGE[0], _LAT_RANGE[1], _LON_RANGE[1]],
+            # The synthetic stations sit at ~(12.5N, 112.5E) — the South
+            # China Sea, i.e. hundreds of km from any M09 land pixel. The
+            # reader snaps each station onto the frozen SMAP-derived land
+            # set (SPEC-convert.md rev F) and treats "no pixel within the
+            # radius" as a hard error, because silently inventing an id
+            # would surface later as an `align` grid mismatch. This
+            # fixture only exercises the ``ismn_stations.json`` sidecar
+            # shape, so widen the radius rather than weaken the default.
+            "reader_options": {"land_snap_radius_km": 5000.0},
         },
         "time_range": ["2020-01-01", "2020-01-30"],
         "chunk_hint_pixels": 256,

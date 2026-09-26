@@ -129,6 +129,62 @@ def test_read_returns_tn_array_with_primary_variable(tmp_path):
         reader.close()
 
 
+def test_hdf5_smap_gpi_is_the_flat_index_into_the_full_grid(tmp_path, monkeypatch):
+    """SMAP ``gpi`` indexes the HDF5 array flat, not as ``(row, col)``.
+
+    The SMAP L3 ``soil_moisture`` node is a 2-D EASE array (1624 x 3856)
+    and ``gpi`` is its row-major flat index. An earlier implementation
+    gated the flat-index branch on ``arr.ndim != 2``, so a 2-D SMAP
+    array took the ENVI/GeoTIFF column-sliced path instead and read
+    ``arr[gpi // n_cols, gpi % n_cols]`` with ``n_cols`` from the
+    config's placeholder grid spec. That misread every pixel, and
+    because the placeholder's ``n_rows * n_cols`` is far smaller than
+    the real EASE grid it also NaN'd every pixel with a larger index.
+
+    This pins the contract on a deliberately mismatched config grid: the
+    placeholder says 4 cols, the array is 3 x 10, and the requested gpis
+    include one past the placeholder's `n_rows * n_cols`.
+    """
+    # Config grid is a placeholder and must NOT drive the indexing.
+    ds = _make_dataset(
+        tmp_path,
+        format="hdf5_smap",
+        grid={
+            "n_cols": 4,
+            "n_rows": 2,
+            "lon_origin": -180.0,
+            "lat_origin": 90.0,
+            "dx": 0.1,
+            "dy": 0.1,
+        },
+        path_template="{year}/SMAP_{date}.h5",
+        filename_glob="*.h5",
+    )
+    reader = GeoRasterFileReader(ds)
+
+    # Distinct value per flat position so any misindexing is visible.
+    full = np.arange(30, dtype=np.float64).reshape(3, 10) + 0.5
+    h5_path = tmp_path / "2017" / "SMAP_20170101.h5"
+    h5_path.parent.mkdir(parents=True, exist_ok=True)
+    h5_path.write_bytes(b"stub: decoder monkeypatched out")
+    monkeypatch.setattr(reader, "_load_file", lambda path, columns=None: {"sm": full})
+
+    # Flat indices 0, 9 (end of row 0), 10 (start of row 1) and 29 (last).
+    gpis = [0, 9, 10, 29]
+    try:
+        result = reader.read(
+            gpis,
+            [0.0] * len(gpis),
+            [0.0] * len(gpis),
+            (datetime(2017, 1, 1), datetime(2017, 1, 1)),
+        )
+    finally:
+        reader.close()
+
+    expected = full.reshape(-1)[gpis]
+    np.testing.assert_allclose(result.data["sm"][0], expected, atol=1e-9)
+
+
 def test_fill_value_mapped_to_nan(tmp_path):
     """Configured fill_value is replaced by NaN in the dense output."""
     arr = np.full((3, 4), -9999.0, dtype=np.float32)
@@ -173,8 +229,20 @@ def test_read_swath_var_returns_swath_grid(tmp_path, monkeypatch):
 
     ``temporal_composite`` calls ``reader_fn(path)`` exactly once per
     swath file; this pins the contract that the returned coordinates are
-    the swath's, not the destination grid's.
+    the swath's, not the destination grid's. The frozen M09 asset lookups
+    are patched to the swath's own 3x4 grid so the shapes agree.
     """
+    monkeypatch.setattr(
+        "next_qa4raster_convert.grids.smap_grid.land_pixel_ids",
+        np.arange(12, dtype=np.int64),
+    )
+    monkeypatch.setattr(
+        "next_qa4raster_convert.grids.smap_grid.land_pixel_lat_lon",
+        lambda: (
+            np.repeat(np.array([9.975, 9.925, 9.875]), 4),
+            np.tile(np.array([-9.975, -9.925, -9.875, -9.825]), 3),
+        ),
+    )
     ds = _make_fy3_dataset(tmp_path)
     reader = GeoRasterFileReader(ds)
     monkeypatch.setattr(
@@ -247,10 +315,11 @@ def test_read_swath_var_raises_on_missing_variable(tmp_path, monkeypatch):
 def test_fy3_regrid_read_composites_swath_files(tmp_path, monkeypatch):
     """The FY-3 ``geotiff_strip`` regrid path composites through ``reader_fn``.
 
-    ``_read_regrid`` only regrids when the caller passes exactly the SMAP
-    land-pixel grid, so ``land_pixel_ids`` — imported lazily inside the
-    method — is patched down to a two-pixel grid. File decoding is
-    stubbed; the GeoTIFF decoder is a separate concern. What this pins is
+    ``_read_regrid`` only regrids when the caller passes exactly the shared
+    land-pixel grid, so the frozen M09 asset lookups — ``land_pixel_ids``
+    and ``land_pixel_lat_lon``, which the reader uses to build its
+    destination grid — are patched down to a two-pixel grid. File decoding
+    is stubbed; the GeoTIFF decoder is a separate concern. What this pins is
     the regrid branch's wiring: the per-variable ``reader_fn`` is bound
     with :func:`functools.partial` (B023), and it supplies each swath's
     own lat/lon rather than the destination's.
@@ -258,6 +327,13 @@ def test_fy3_regrid_read_composites_swath_files(tmp_path, monkeypatch):
     It also pins the timestamps: the swath file is inside the 12 h
     window, so a NaN result means the two sides of the comparison are no
     longer in the same unit (SPEC-convert.md rev E #6).
+
+    And it pins that ``temporal_composite`` is handed a real **path**:
+    the decode stub below is deliberately *path-insensitive*, so an
+    earlier revision that passed the decoded data dict as the "path"
+    still produced finite values here while every real FY-3 composite
+    came back all-NaN. ``_read_swath_var`` is wrapped to record what it
+    actually received.
     """
     swath_path = tmp_path / "2017" / "SmC_MERG_20170101.img"
     swath_path.parent.mkdir(parents=True, exist_ok=True)
@@ -265,6 +341,13 @@ def test_fy3_regrid_read_composites_swath_files(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "next_qa4raster_convert.grids.smap_grid.land_pixel_ids",
         np.array([0, 1], dtype=np.int64),
+    )
+    monkeypatch.setattr(
+        "next_qa4raster_convert.grids.smap_grid.land_pixel_lat_lon",
+        lambda: (
+            np.array([9.975, 9.925], dtype=np.float64),
+            np.array([-9.975, -9.925], dtype=np.float64),
+        ),
     )
 
     ds = _make_fy3_dataset(tmp_path)
@@ -274,6 +357,16 @@ def test_fy3_regrid_read_composites_swath_files(tmp_path, monkeypatch):
         "_load_file",
         lambda path, columns=None: {"sm": np.full((3, 4), 0.40, dtype=np.float64)},
     )
+    # Record the argument ``_read_swath_var`` receives from
+    # ``temporal_composite`` through the partial-bound ``reader_fn``.
+    seen_paths: list[object] = []
+    real_read_swath_var = reader._read_swath_var
+
+    def _recording_read_swath_var(path, var_name):
+        seen_paths.append(path)
+        return real_read_swath_var(path, var_name)
+
+    monkeypatch.setattr(reader, "_read_swath_var", _recording_read_swath_var)
     try:
         gpis = [0, 1]
         result = reader.read(
@@ -290,5 +383,12 @@ def test_fy3_regrid_read_composites_swath_files(tmp_path, monkeypatch):
     assert np.isfinite(result.data["sm"]).all()
     np.testing.assert_allclose(result.data["sm"], 0.40, atol=1e-6)
     # Meta carries the destination (SMAP land-pixel) coordinates.
-    np.testing.assert_allclose(result.meta["lat"], [9.975, 9.975], atol=1e-9)
+    np.testing.assert_allclose(result.meta["lat"], [9.975, 9.925], atol=1e-9)
     np.testing.assert_allclose(result.meta["lon"], [-9.975, -9.925], atol=1e-9)
+    # ``reader_fn`` must get the swath *file path*, not the decoded dict.
+    assert seen_paths, "temporal_composite never called the swath reader"
+    for seen in seen_paths:
+        assert isinstance(seen, (str, Path)), (
+            f"reader_fn was handed {type(seen).__name__} instead of a path: {seen!r}"
+        )
+    assert Path(seen_paths[0]) == swath_path

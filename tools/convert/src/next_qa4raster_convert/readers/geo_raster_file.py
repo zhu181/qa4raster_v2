@@ -867,14 +867,35 @@ class GeoRasterFileReader(BaseReader):
         self._executor: ThreadPoolExecutor | None = None
         self._executor_lock = threading.Lock()
 
-        # Pre-compute the static grid.
-        lons, lats = self._opts.grid.lons_lats()
-        gpis = [
-            self._opts.grid.gpi(row, col)
-            for row in range(self._opts.grid.n_rows)
-            for col in range(self._opts.grid.n_cols)
-        ]
-        self._grid = GridInfo(gpis=gpis, lons=lons, lats=lats)
+        # Pre-compute the static grid. When regridding to the SMAP grid is
+        # armed, the *destination* grid is the shared land-pixel set — not
+        # this dataset's native source grid — because `converter.select_gpis`
+        # builds the read request from `reader.grid`, and the sparse output's
+        # N axis must be identical across every dataset for `align`'s
+        # grid-equality check to pass (SPEC-convert.md Resolved Decisions
+        # #6/#7).
+        if self._opts.regrid_target_grid == SMAP_GRID_NAME:
+            from next_qa4raster_convert.grids.smap_grid import (
+                land_pixel_ids as _land_ids,
+            )
+            from next_qa4raster_convert.grids.smap_grid import (
+                land_pixel_lat_lon as _land_lat_lon,
+            )
+
+            dst_lat, dst_lon = _land_lat_lon()
+            self._grid = GridInfo(
+                gpis=_land_ids.tolist(),
+                lons=dst_lon.tolist(),
+                lats=dst_lat.tolist(),
+            )
+        else:
+            lons, lats = self._opts.grid.lons_lats()
+            gpis = [
+                self._opts.grid.gpi(row, col)
+                for row in range(self._opts.grid.n_rows)
+                for col in range(self._opts.grid.n_cols)
+            ]
+            self._grid = GridInfo(gpis=gpis, lons=lons, lats=lats)
 
     # -- internal helpers --------------------------------------------------
 
@@ -1198,7 +1219,30 @@ class GeoRasterFileReader(BaseReader):
                 arr = arrs.get(var_name)
                 if arr is None:
                     continue
-                if arr.ndim == 2:
+                if self._opts.format == "hdf5_smap":
+                    # SMAP HDF5: ``arr`` is the full 2-D EASE grid
+                    # (1624 x 3856) and ``gpi`` is the **row-major flat
+                    # index into it** (``EASE_row_index * 3856 +
+                    # EASE_column_index``).
+                    #
+                    # This branch must be selected by *format*, not by
+                    # ``arr.ndim``: the SMAP array is 2-D too, so an
+                    # ``ndim`` test sent it down the column-sliced path
+                    # below and read ``arr[gpi // n_cols, gpi % n_cols]``
+                    # with ``n_cols`` from the config's placeholder grid
+                    # spec (1624). That misread every pixel and, because
+                    # the placeholder's ``n_rows * n_cols`` is only
+                    # 3 956 064, silently NaN'd every land pixel with a
+                    # larger EASE index — 738 000 of the 849 000 valid
+                    # pixels on the 2017-06-28 smoke day.
+                    arr_flat = arr.reshape(-1)
+                    gpi_arr_idx = np.asarray(gpi_list, dtype=np.int64)
+                    in_range = (gpi_arr_idx >= 0) & (gpi_arr_idx < arr_flat.size)
+                    safe = np.where(in_range, gpi_arr_idx, 0)
+                    row = arr_flat[safe]
+                    row[~in_range] = np.nan
+                    matrix[t_idx] = row
+                else:
                     # ENVI / GeoTIFF column-sliced buffer: shape
                     # (lines, len(unique_cols)). Index by (row, position).
                     n_lines = arr.shape[0]
@@ -1206,15 +1250,6 @@ class GeoRasterFileReader(BaseReader):
                     safe_rows = np.where(in_range, gpi_rows, 0)
                     safe_pos = np.where(in_range, gpi_pos, 0)
                     row = arr[safe_rows, safe_pos]
-                    row[~in_range] = np.nan
-                    matrix[t_idx] = row
-                else:
-                    # HDF5 path: ``arr`` is full-grid (T_full, N_full).
-                    # ``gpi`` itself is the row-major flat index.
-                    arr_flat = arr.reshape(-1)
-                    in_range = np.array([(0 <= g < arr_flat.size) for g in gpi_list], dtype=bool)
-                    safe = np.where(in_range, np.asarray(gpi_list, dtype=np.int64), 0)
-                    row = arr_flat[safe]
                     row[~in_range] = np.nan
                     matrix[t_idx] = row
             var_arrays[var_name] = matrix
@@ -1257,9 +1292,21 @@ class GeoRasterFileReader(BaseReader):
         if arr.ndim == 3:
             arr = arr[0]  # first band
         # FY-3 grid is regular: construct per-pixel lat/lon from the
-        # deterministic grid definition.
-        lat_2d = np.asarray(self._grid.lats, dtype=np.float64).reshape(arr.shape)
-        lon_2d = np.asarray(self._grid.lons, dtype=np.float64).reshape(arr.shape)
+        # deterministic *source* grid definition. This must not read
+        # ``self._grid``, which is the regrid *destination* grid when
+        # ``regrid_target_grid`` is armed — reshaping those coordinates to
+        # the swath shape is what made the composite silently skip every
+        # file.
+        src_h = self._opts.grid.n_rows
+        src_w = self._opts.grid.n_cols
+        if arr.shape != (src_h, src_w):
+            raise ReaderError(
+                f"swath {path} shape {arr.shape} != configured grid ({src_h}, {src_w})"
+            )
+        lat_axis = self._opts.grid.lat_origin - (np.arange(src_h) + 0.5) * self._opts.grid.dy
+        lon_axis = self._opts.grid.lon_origin + (np.arange(src_w) + 0.5) * self._opts.grid.dx
+        lat_2d = np.repeat(lat_axis.astype(np.float64)[:, None], src_w, axis=1)
+        lon_2d = np.tile(lon_axis.astype(np.float64)[None, :], (src_h, 1))
         return lat_2d, lon_2d, arr
 
     def _read_regrid(
@@ -1308,8 +1355,11 @@ class GeoRasterFileReader(BaseReader):
             )
             return self._read_native(gpis, lons, lats, period)
 
-        # Load full source grids for all timesteps
-        loaded: list[tuple[datetime, dict[str, np.ndarray]]] = []
+        # Load full source grids for all timesteps. Each entry carries the
+        # source **path** as well as the decoded arrays: the FY-3 branch
+        # below has to hand ``temporal_composite`` a ``(time_ns, path)``
+        # pair, and that path is not recoverable from the decoded dicts.
+        loaded: list[tuple[datetime, Path, dict[str, np.ndarray]]] = []
         executor = self._get_executor()
         if executor is not None and len(files) > 1:
             futures = {
@@ -1323,15 +1373,15 @@ class GeoRasterFileReader(BaseReader):
                     _LOGGER.warning("geo_raster_file: %s load failed: %s", path, exc)
                     continue
                 if arrs:
-                    loaded.append((date, arrs))
+                    loaded.append((date, path, arrs))
         else:
             for date, path in files:
                 arrs = self._load_file(path, None)
                 if arrs:
-                    loaded.append((date, arrs))
+                    loaded.append((date, path, arrs))
 
         loaded.sort(key=lambda x: x[0])
-        times = pd.DatetimeIndex([d for d, _ in loaded])
+        times = pd.DatetimeIndex([d for d, _, _ in loaded])
         if times.size == 0:
             return ReadResult(times=times, data={}, meta={})
 
@@ -1367,7 +1417,7 @@ class GeoRasterFileReader(BaseReader):
             # NSMC: bilinear interpolation from 0.25° grid to SMAP land pixels
             for var_name in var_names:
                 src_cube = np.empty((n_target, src_h, src_w), dtype=np.float32)
-                for t_idx, (_, arrs) in enumerate(loaded):
+                for t_idx, (_, _, arrs) in enumerate(loaded):
                     arr = arrs.get(var_name)
                     if arr is None:
                         src_cube[t_idx] = np.nan
@@ -1406,9 +1456,17 @@ class GeoRasterFileReader(BaseReader):
             # resolution — `datetime64[us]` under pandas 3 — and made the
             # two sides a factor of 1000 apart.
             target_times_ns = to_time_ns(times)
+            # ``loaded`` entries are ``(date, path, {var: array})``. The
+            # swath-files contract wants ``(obs_time_ns, path)`` and
+            # ``_read_swath_var`` decodes the path itself (an in-process
+            # cache hit makes that cheap). Passing the *decoded dict* as
+            # the "path" instead — which an earlier revision did — made
+            # ``_read_swath_var`` raise on a mapping, `temporal_composite`
+            # swallow the exception, and every FY-3 composite come back
+            # entirely NaN.
             swath_entries = [
                 (int(obs_ns), path)
-                for obs_ns, (_, path) in zip(target_times_ns, loaded, strict=True)
+                for obs_ns, (_date, path, _arrs) in zip(target_times_ns, loaded, strict=True)
             ]
 
             for var_name in var_names:

@@ -287,9 +287,9 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
     lon_arr = _meta_tensor(meta, "lon", np.asarray(lons, dtype=np.float64))
     lat_arr = _meta_tensor(meta, "lat", np.asarray(lats, dtype=np.float64))
     # ISMN point-to-grid (Task 39): readers that assign stations to
-    # SMAP pixels forward the per-station ids; everyone else gets the
-    # documented placeholder (contiguous 0..N-1; the production
-    # mapping lands when the real SMAP land-mask binary integrates).
+    # SMAP pixels forward the per-station ids; everyone else falls back
+    # to the store's own ``gpi`` (rev F), which is the shared M09
+    # destination grid's id list.
     ismn_rows = getattr(result, "ismn_stations", None)
 
     data = ConvertedData(
@@ -324,15 +324,16 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
             files=result.files,
         )
     else:
-        # Sparse land-pixel form (rev D, per ADR-0031 #7). Readers
-        # that assign their pixels to SMAP grid points (ISMN
-        # point-to-grid, Task 39) forward the per-station ids via
-        # meta; everyone else gets the documented placeholder
-        # (contiguous 0..N-1; the production mapping lands when the
-        # real SMAP land-mask binary integrates).
-        land_pixel_ids = _meta_tensor(
-            meta, "land_pixel_ids", np.arange(data.n_pixels, dtype=np.int64)
-        )
+        # Sparse land-pixel form (rev D, per ADR-0031 #7). The sparse
+        # index defaults to the store's own ``gpi`` array (rev F): the
+        # reader's grid *is* the shared M09 destination grid, so its gpis
+        # are already true EASE flat indices. The old ``arange(N)``
+        # default produced ids that were not EASE indices at all, so no
+        # consumer could map sparse N back to a pixel. Readers that
+        # assign pixels themselves (ISMN point-to-grid, Task 39) still
+        # override via ``meta["land_pixel_ids"]``; the two must be
+        # parallel, i.e. ``land_pixel_ids[k] == gpi[k]``.
+        land_pixel_ids = _meta_tensor(meta, "land_pixel_ids", gpi_arr)
         writer.write_sparse_dataset_zarr(
             output_dir=output,
             time_ns=data.time_ns,

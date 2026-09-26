@@ -25,7 +25,6 @@ from next_qa4raster_convert import (
     smap_land_mask_summary,
 )
 from next_qa4raster_convert.converter import convert
-from next_qa4raster_convert.grids.smap_grid import _build_land_pixel_ids
 from next_qa4raster_convert.writer import (
     LAND_MASK_FILENAME,
     write_sparse_dataset_zarr,
@@ -38,18 +37,23 @@ def test_smap_grid_constants_match_spec():
     """The SMAP grid constants match the SPEC-convert.md example values."""
     assert SMAP_GRID_NAME == "smap_9km_ease_grid_2"
     assert SMAP_FULL_N_PIXELS == 9634952
-    assert SMAP_LAND_PIXELS == 2942681
+    # The land count is the committed asset's length (derived once from real
+    # SMAP L3 granules), not the old synthetic 2942681 placeholder.
+    assert land_pixel_ids.size == SMAP_LAND_PIXELS
+    assert SMAP_LAND_PIXELS > 0
 
 
-def test_smap_grid_land_pixel_ids_placeholder():
-    """The placeholder ``land_pixel_ids`` array is the documented shape."""
-    arr = _build_land_pixel_ids()
+def test_smap_grid_land_pixel_ids_is_the_frozen_asset():
+    """``land_pixel_ids`` is the frozen data-derived set, ascending."""
+    arr = land_pixel_ids
     assert arr.shape == (SMAP_LAND_PIXELS,)
     assert arr.dtype == np.int64
-    # Monotonic ascending — the kernel iterates N columns without
-    # branching on the actual values, but the monotonic-ascending
-    # property is what the placeholder strategy documents.
-    assert np.all(np.diff(arr) == 1)
+    # Monotonic ascending and unique — the sparse→full mapping contract.
+    assert np.all(np.diff(arr) >= 1)
+    # Real M09 indices (row-major over the 1624x3856 grid), not 0..N-1.
+    assert int(arr.min()) > 0
+    assert int(arr.max()) < 1624 * 3856
+    assert not np.array_equal(arr, np.arange(SMAP_LAND_PIXELS))
 
 
 def test_smap_land_mask_summary_matches_spec_schema():

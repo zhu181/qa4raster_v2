@@ -81,6 +81,19 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **`convert`: the sparse land grid is now a frozen, SMAP-derived
+  committed asset** (`grids/assets/m09_land_pixels.npz`, 1 608 531
+  pixels) instead of the synthetic `arange(2942681)` placeholder, and
+  the sparse `land_pixel_id` written by the writer defaults to the
+  store's own `gpi` array rather than `arange(N)`. Every dataset
+  converted against `smap_9km_ease_grid_2` therefore shares one N axis
+  in one order, which is what `align`'s bit-identical grid check
+  requires. ISMN stations are snapped onto the asset with
+  `nearest_land_pixel` (`reader_options.land_snap_radius_km`, default
+  25 km); a station with no asset pixel inside the radius is now a
+  hard `ReaderError`. See
+  [ADR-0035](docs/decisions/0035-frozen-m09-land-grid-asset.md) and
+  `SPEC-convert.md` rev F. **Re-converting every store is required.**
 - **`mse_decomposition` component order now matches pytesmo.** The
   Rust kernel previously returned `(mse, mse_bias, mse_var, mse_corr)`
   (the historical `neo_qa4raster` order); it now returns pytesmo's
@@ -93,6 +106,26 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **`convert`: the SMAP (`hdf5_smap`) read path misindexed every
+  pixel.** The HDF5 flat-index branch inside `_read_native` was gated
+  on `arr.ndim != 2`, but SMAP's `soil_moisture` *is* 2-D
+  (1624 × 3856), so it took the ENVI/GeoTIFF column-sliced branch
+  instead and read `arr[gpi // n_cols, gpi % n_cols]` with `n_cols`
+  from the config's placeholder grid spec. Every pixel was wrong, and
+  because the placeholder's `n_rows * n_cols` is only 3 956 064 it
+  also NaN'd every land pixel with a larger EASE index — 110 827
+  finite values on the 2017-06-28 smoke day instead of 849 173. The
+  branch is now selected by `reader_options.format`, and the store's
+  values are bitwise identical to a direct HDF5 read at the land
+  pixels.
+- **`convert`: every FY-3 (`geotiff_strip`) regrid composite came back
+  all-NaN.** `_read_regrid` unpacked its `loaded` list as
+  `(date, array)` while `temporal_composite`'s `swath_files` contract
+  wants `(obs_time_ns, path)`; the "path" it passed was the decoded
+  data *dict*, so `_read_swath_var` raised on each file and the
+  composite swallowed the error into NaN. `loaded` now carries
+  `(date, path, arrays)` and the regression test asserts the argument
+  is a real path rather than only checking the output is finite.
 - `crates/rust-core/tests/schema_smoke.rs` did not compile, which
   blocked `cargo test -p rust-core` in its entirety (Task 35). The
   spec/Rust inventory cross-check now runs: 14 tests pass.

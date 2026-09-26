@@ -190,6 +190,66 @@ class TestTemporalComposite:
                 reader_fn=lambda path: None,
             )
 
+    def test_kdtree_matches_bruteforce_haversine(self, tmp_path):
+        """The KD-tree radius query is the haversine-radius test it replaced.
+
+        The implementation swapped an O(n_dst × n_swath) dense haversine
+        block for a radius query on 3-D unit vectors. Chord distance is
+        monotonic in great-circle distance, so the *selected neighbour
+        set* must be identical — and therefore the mean too. This pins
+        that equivalence, including the 10 km boundary, against an
+        independent brute-force haversine.
+        """
+        rng = np.random.default_rng(20260926)
+        # A clump of swath pixels plus wide scatter, so some dst pixels
+        # have neighbours and some do not.
+        n_swath = 200
+        swath_lat = rng.uniform(44.0, 48.0, n_swath)
+        swath_lon = rng.uniform(-121.0, -117.0, n_swath)
+        swath_data = rng.uniform(0.05, 0.45, n_swath)
+
+        # Two dst pixels inside the clump, two far outside it.
+        dst_lat = np.array([46.0, 46.01, 20.0, -30.0])
+        dst_lon = np.array([-119.0, -119.01, 100.0, -60.0])
+
+        base = datetime(2020, 1, 1, 12, 0)
+        t_ns = int(base.timestamp() * 1e9)
+        swath_file = tmp_path / "swath.tif"
+
+        def reader_fn(path: Path):
+            return swath_lat, swath_lon, swath_data
+
+        out = temporal_composite(
+            swath_files=[(t_ns, swath_file)],
+            dst_lat=dst_lat,
+            dst_lon=dst_lon,
+            window_ns=WINDOW_NS,
+            target_times_ns=np.array([t_ns], dtype=np.int64),
+            reader_fn=reader_fn,
+        )
+
+        # Brute-force haversine reference, computed independently.
+        radius_km = 6371.0
+        expected = np.full(dst_lat.shape, np.nan, dtype=np.float64)
+        for j in range(dst_lat.size):
+            dlat = np.deg2rad(swath_lat - dst_lat[j])
+            dlon = np.deg2rad(swath_lon - dst_lon[j])
+            a = (
+                np.sin(dlat / 2) ** 2
+                + np.cos(np.deg2rad(dst_lat[j]))
+                * np.cos(np.deg2rad(swath_lat))
+                * np.sin(dlon / 2) ** 2
+            )
+            dist_km = radius_km * 2 * np.arcsin(np.sqrt(a))
+            within = dist_km <= 10.0
+            if within.any():
+                expected[j] = swath_data[within].mean()
+
+        np.testing.assert_allclose(out[0], expected, rtol=0, atol=0)
+        # Sanity: the fixture actually exercises both branches.
+        assert np.isfinite(expected[:2]).all()
+        assert np.isnan(expected[2:]).all()
+
 
 class TestFY3RegridConfig:
     """Test that FY-3 config with regrid options is valid."""

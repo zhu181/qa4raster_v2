@@ -1,0 +1,172 @@
+{
+  "built_at": "2026-09-26T07:39:26+00:00",
+  "combination_mode": "union",
+  "coordinate_source": "granule latitude/longitude (not the synthetic M09 projection)",
+  "derived_from": "SMAP L3 SPL3SMP_E AM soil_moisture valid mask",
+  "granules": [
+    {
+      "file": "SMAP_L3_SM_P_E_20170101_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 125921,
+      "n_valid": 516312
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170116_R19240_001.h5",
+      "id_max": 5429119,
+      "id_min": 160320,
+      "n_valid": 200895
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170201_R19240_001.h5",
+      "id_max": 5711920,
+      "id_min": 106636,
+      "n_valid": 440971
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170215_R19240_001.h5",
+      "id_max": 5708087,
+      "id_min": 110484,
+      "n_valid": 370831
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170301_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 125892,
+      "n_valid": 444994
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170316_R19240_001.h5",
+      "id_max": 5673331,
+      "id_min": 118188,
+      "n_valid": 517300
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170401_R19240_001.h5",
+      "id_max": 5673331,
+      "id_min": 118188,
+      "n_valid": 530534
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170416_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 122040,
+      "n_valid": 550966
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170501_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 125891,
+      "n_valid": 612804
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170516_R19240_001.h5",
+      "id_max": 5711921,
+      "id_min": 129745,
+      "n_valid": 722685
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170601_R19240_001.h5",
+      "id_max": 5711921,
+      "id_min": 104710,
+      "n_valid": 714087
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170616_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 31841,
+      "n_valid": 729877
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170701_R19240_001.h5",
+      "id_max": 5708087,
+      "id_min": 31811,
+      "n_valid": 829007
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170716_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 31750,
+      "n_valid": 759978
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170801_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 31750,
+      "n_valid": 798601
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170816_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 31750,
+      "n_valid": 815659
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170901_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 31750,
+      "n_valid": 799167
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170916_R19240_001.h5",
+      "id_max": 5673331,
+      "id_min": 32571,
+      "n_valid": 843282
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20171001_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 54706,
+      "n_valid": 725765
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20171016_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 68568,
+      "n_valid": 664183
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20171101_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 72472,
+      "n_valid": 562679
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20171116_R19240_001.h5",
+      "id_max": 5711921,
+      "id_min": 95543,
+      "n_valid": 578106
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20171201_R19240_001.h5",
+      "id_max": 5715784,
+      "id_min": 114360,
+      "n_valid": 474214
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20171216_R19240_001.h5",
+      "id_max": 5708087,
+      "id_min": 114368,
+      "n_valid": 467648
+    },
+    {
+      "file": "SMAP_L3_SM_P_E_20170628_R19240_001.h5",
+      "id_max": 5677189,
+      "id_min": 31759,
+      "n_valid": 849173
+    }
+  ],
+  "id_convention": "EASE_row_index * 3856 + EASE_column_index",
+  "include_valid_soil_moisture": false,
+  "included_dates": [
+    "2017.06.28"
+  ],
+  "land_criterion": "valid",
+  "n_full_pixels": 6262144,
+  "n_land_pixels": 1608531,
+  "npz_sha256": "3aa2e8fc43cf9d756cb346f1f669ce0021a78d69d4a3e4f0b11b9e0482cdf4bd",
+  "per_month": 2,
+  "source_root": "F:/DATA/smap",
+  "target_grid": "smap_9km_ease_grid_2",
+  "version": 1,
+  "year": 2017
+}
