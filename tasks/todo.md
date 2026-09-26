@@ -5444,7 +5444,7 @@ had to live in `align`.
 
 ---
 
-### Task 65: Prove shapes (a) and (b) — sat × sat pairwise and tcol  [PENDING]
+### Task 65: Prove shapes (a) and (b) — sat × sat pairwise and tcol  [IN-PROGRESS]
 
 Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
 
@@ -5469,7 +5469,45 @@ no in-situ input). Run both.
 - [ ] `python -m next_qa4raster validate <cfg> --output <path> --dataset-cache F:/DATA/zarr --overwrite`
 - [ ] Manual: report finite counts and metric ranges, not just exit 0.
 
-**Dependencies:** Tasks 62, 63.
+**Attempted 2026-09-26 — blocked on Task 68.**
+
+Both configs were written and the pairwise run was driven end to end on
+the real 2017-01-01..07 window (`nsmc` reference × `fy3c` + `smap`
+comparisons; 18 min, exit 0). The structural half of the acceptance
+holds:
+
+- `align` reported `aligned 2 pairs` — no `ValueError`, and
+  `.q4r/alignment.json` records `spatial_mapping == "identical-grid"`,
+  so the satellite × satellite path still takes the positional branch
+  (Task 60's guarantee).
+- No ISMN input appears in either config.
+- `pearson_r` / `rmsd` / `ubrmsd` are **correct**: on the 41 232 pixels
+  with a full 7-day overlap they match `scipy` to ≤ 8e-16.
+- Finite counts: `pearson_r` 41 230, `rmsd`/`bias`/`ubrmsd` 41 232
+  (both comparisons), i.e. real metrics were produced.
+
+**But the run must not be closed**, because three findings make its
+output untrustworthy as evidence:
+
+1. **`spearman_r` is corrupt — Task 68.** It is finite for 1 604 274 of
+   1 608 531 pixels, including 287 409 pixels whose reference *and*
+   comparison columns are **entirely NaN**. Those return exactly `1.0`.
+   So the "non-NaN `spearman_r`" box below is satisfied only
+   *spuriously* and proves nothing.
+2. **`ok_pixels == 0 / error_pixels == 1 608 531` — Task 69.** `run.json`
+   reads as total failure while 41 232 pixels hold correct metrics.
+   `any_err` is set whenever any single metric is non-finite, which is
+   the normal state of sparse real data.
+3. **The SMAP comparison is very thin** — 1 198 finite pixels vs FY-3C's
+   41 232, and the two sets do not intersect, which is *also* why
+   `ok_pixels` is 0. Worth confirming this is genuine sampling overlap
+   rather than a window/masking artefact before the tcol run is trusted.
+
+The tcol half has **not** been run: with `spearman_r` corrupt and the
+three-way overlap apparently tiny, a tcol result would not be
+interpretable. Re-run both after Task 68/69.
+
+**Dependencies:** Tasks 62, 63, 68, 69.
 
 **Files likely touched:**
 
@@ -5552,6 +5590,133 @@ add a CHANGELOG entry.
 - `CHANGELOG.md`
 
 **Estimated scope:** M.
+
+---
+
+### Task 68: `spearman_r` treats NaN as a rankable value, manufacturing correlation  [PENDING]
+
+Owner: filed 2026-09-26 by the Task 65 run. **Severity: high —
+correctness of a headline metric.**
+
+**Description.** `pairwise::spearman_r` does not omit or propagate NaN.
+`ranks()` detects ties with `x[idx[j + 1]] == x[idx[i]]`
+(`crates/rust-core/src/metrics/pairwise.rs:279`); since `NaN == NaN` is
+`false`, **every NaN becomes its own singleton "tie group"** and is
+assigned a distinct rank. `ranks()` therefore maps an all-NaN column to
+`[1, 2, …, n]`, and because both operands get the same ranking,
+`stats::pearson_r` on the ranks returns exactly **`1.0`** — a perfect
+correlation invented from entirely missing data.
+
+Measured on the real Task 65 pairwise run (`nsmc` × `fy3c`, 2017-01-01..07):
+
+| | pixels |
+|---|---|
+| `spearman_r` finite | 1 604 274 / 1 608 531 (**99.7 %**) |
+| `spearman_r` finite where reference **and** comparison are all-NaN | 287 409, returning exactly `1.0` |
+| `spearman_r` finite but `pearson_r` NaN | 1 563 044 |
+| value range on those pixels | includes `-1.0`, `-0.9723…`, `1.0` |
+
+`pearson_r` / `rmsd` / `ubrmsd` on the same pixels are correctly NaN and
+match `scipy` to ≤ 8e-16 where data exists, so the kernel's gather, the
+name→value mapping and the metric inventory are all fine — this is
+isolated to the rank path.
+
+**Why it escaped the existing gates.** The module's sibling
+`stats::kendall_tau` **does** handle this —
+`crates/rust-core/src/metrics/stats.rs:219-225` explicitly filters
+`!a.is_nan() && !b.is_nan()` ("Drop NaNs (matches scipy:
+`nan_policy='omit'` default)") and then requires `m >= 2`. So the two
+rank metrics use **contradictory NaN policies**. The ref-tests pin
+`spearman_r` against `neo_qa4raster` (`crates/ref-tests/tests/metric_equivalence.rs:298`)
+on fixtures that contain no NaN, so both policies pass and the
+divergence is invisible.
+
+**The decision this needs — and it is not made anywhere yet.**
+`specs/SPEC-rust-core.md` is silent on rank-metric NaN policy (it pins
+only tie-handling, ADR-0014), and `specs/SCHEMA.md` row `spearman_r`
+records only the tie-handling divergence. So before the fix there must
+be a decision between:
+
+- **(P) Propagate** — any NaN in either operand → `NaN`. Consistent with
+  `pearson_r` and with `stats.rs:167` ("any element is `NaN`" → NaN) and
+  with the module docstring's "returns `NaN` on empty/short
+  inputs". Makes `spearman_r` exactly as sparse as `pearson_r`
+  (41 230 pixels), which is arguably the honest answer for "pixels where
+  both products have data".
+- **(O) Omit** — drop NaN pairs, then require `m >= 2`. Consistent with
+  the sibling `kendall_tau`. Makes `spearman_r` finite wherever ≥ 2
+  co-valid observations exist.
+
+This choice moves ~1.5 M pixel values and must be settled by a spec
+change (and an ADR if omit is chosen, since it silently diverges from
+`scipy.stats.spearmanr`'s `nan_policy='propagate'` default) **before**
+any code changes, per AGENTS.md "Update the spec before changing the
+code".
+
+**Acceptance criteria:**
+
+- [ ] Policy (P) or (O) chosen and recorded in `specs/SPEC-rust-core.md`
+      § (metric semantics), with an ADR if (O) is chosen.
+- [ ] `pairwise::spearman_r` returns `NaN` for an all-NaN input under
+      **either** policy.
+- [ ] Regression test in `crates/rust-core` covering: all-NaN both sides,
+      NaN on one side only, partially-NaN with values, and `n = 0` / `n = 1`.
+- [ ] A ref-test fixture with NaN present, so the policy is actually
+      pinned (today's fixtures cannot distinguish the two policies).
+- [ ] Re-run of the Task 65 pairwise config reports the finite count the
+      chosen policy implies.
+
+**Dependencies:** none (blocks Task 65).
+
+**Files likely touched:** `crates/rust-core/src/metrics/pairwise.rs`,
+`crates/rust-core/src/metrics/stats.rs`, `crates/ref-tests/…`,
+`specs/SPEC-rust-core.md`, `specs/SCHEMA.md`.
+
+**Estimated scope:** S (fix) + M (policy, spec, fixtures).
+
+---
+
+### Task 69: `ok_pixels` / `error_pixels` report total failure on healthy sparse data  [PENDING]
+
+Owner: filed 2026-09-26 by the Task 65 run.
+
+**Description.** `crates/rust-core/src/stream/mod.rs:383-387` sets
+`res.any_err = true` whenever **any single metric** for a pixel is
+non-finite, and `pixel_ok`/`pixel_err` are then combined at lines
+536-541 as `ok = pixel_ok && !pixel_err`. A non-finite metric is the
+*normal* outcome for a pixel with too few co-valid observations, so on
+real sparse data essentially every pixel is simultaneously "ok" and
+"error", and `error_pixels` wins.
+
+Result on the Task 65 run: `.q4r/run.json` records
+`"ok_pixels": 0, "error_pixels": 1608531` — which reads as catastrophic
+failure and is what the CLI log prints — while 41 232 pixels hold
+`pearson_r`/`rmsd`/`ubrmsd` values that are correct to 1e-16. There was
+no exception and exit code 0, so nothing else marked the run as healthy.
+This is a reporting defect: it makes a successful run indistinguishable
+from a broken one, on the exact workflow Phase 8 exists to unblock.
+
+**Acceptance criteria:**
+
+- [ ] Decide and document what `ok_pixels` / `error_pixels` mean — most
+      likely "ok = at least one finite metric", "error = a genuine kernel
+      error (not insufficient data)". Record in `specs/SPEC-rust-core.md`
+      and the `SPEC-pyo3-bindings.md` `RunSummary` surface.
+- [ ] `run.json` for the Task 65 config no longer reports
+      `ok_pixels == 0`.
+- [ ] A regression test distinguishing "sparse but healthy" from
+      "genuinely errored".
+- [ ] Counts in `crates/pyo3-bindings/tests/test_python_smoke.py` and
+      `crates/ref-tests/python/test_schema_compat.py` still hold or are
+      updated deliberately.
+
+**Dependencies:** none (found alongside Task 68; independent).
+
+**Files likely touched:** `crates/rust-core/src/stream/mod.rs`,
+`crates/rust-core/src/api.rs`, `crates/pyo3-bindings/src/lib.rs`,
+`specs/SPEC-rust-core.md`, `specs/SPEC-pyo3-bindings.md`.
+
+**Estimated scope:** S.
 
 ---
 
