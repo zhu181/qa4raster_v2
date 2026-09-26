@@ -102,6 +102,10 @@ references and supersedes the old one (use the `Supersedes` /
 | 0033 | [`mse_decomposition` emits pytesmo's component order](0033-mse-decomposition-component-order.md) | `specs/SCHEMA.md` § Pairwise metrics; `docs/audits/per-metric-classification.md` § `mse_decomposition` |
 | 0034 | [Vendoring `geo_raster_file` and adding an ISMN STM-direct reader close the SMAP / FY-3 / NSMC / ISMN gaps in `convert` v1](0034-vendoring-geo-raster-and-ismn-readers.md) | `docs/intent/deprecate-neo_qa4raster.md`; `specs/SPEC-convert.md` Resolved Decisions #5 |
 
+| 0035 | [The M09 land grid is a frozen, SMAP-derived committed asset rather than a per-run derivation or a synthetic placeholder](0035-frozen-m09-land-grid-asset.md) | `specs/SPEC-convert.md` rev F § The frozen land asset + § `.q4r/land_mask.json`, Resolved Decisions #7; ADR-0031 #7 |
+
+| 0036 | [`align` owns spatial identity resolution, keyed on `land_pixel_id`, so a point reference can pair with a raster comparison](0036-align-spatial-identity-resolution.md) | `specs/SPEC-align.md` rev C § Spatial identity resolution + Resolved Decisions #4; `specs/SPEC.md` `align` capability row |
+
 > **Note — ADR numbering.** `0034` was assigned to the vendoring decision
 > above, which was originally written as a second `0030` by a different
 > workstream. The tcol `err_std * beta` ADR keeps `0030`: it is the more

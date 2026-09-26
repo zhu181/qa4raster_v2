@@ -1,6 +1,6 @@
 {
   "dataset": {
-    "short_name": "smap_spl3smpe_20170628",
+    "short_name": "smap_spl3smpe_2017_w01",
     "reader": "geo_raster_file",
     "storage_path": "F:/DATA/smap",
     "variable": "sm",
@@ -16,6 +16,7 @@
         "dy": 0.22125,
         "crs": "EPSG:6933"
       },
+      "regrid_target_grid": "smap_9km_ease_grid_2",
       "path_template": "{year}.{month}.{day}/SMAP_L3_SM_P_E_{year}{month}{day}_R19240_001.h5",
       "filename_glob": "*.h5",
       "date_regex": "(20\\d{2})\\.(\\d{2})\\.(\\d{2})",
@@ -30,8 +31,8 @@
       "parallel_io": {"enabled": true, "max_workers": 4}
     }
   },
-  "time_range": ["2017-06-28", "2017-06-28"],
+  "time_range": ["2017-01-01", "2017-01-07"],
   "chunk_hint_pixels": 4096,
   "idempotency": "mtime",
-  "output": "F:/DATA/zarr/smap_spl3smpe_20170628.zarr"
+  "output": "F:/DATA/zarr/smap_spl3smpe_2017_w01.zarr"
 }

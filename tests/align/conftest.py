@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from itertools import count
 from pathlib import Path
 
 import numpy as np
@@ -87,6 +88,7 @@ def _make_zarr(
     gpi: np.ndarray,
     values: np.ndarray,
     flags: np.ndarray | None = None,
+    land_pixel_id: np.ndarray | None = None,
 ) -> Path:
     """Write a convert-style zarr v3 group at ``path``.
 
@@ -96,6 +98,13 @@ def _make_zarr(
     value array; here always named ``soil_moisture``), and an
     optional ``<variable>_flag`` (uint8). NaN fill for the value
     array so partial-missing observations round-trip safely.
+
+    ``land_pixel_id`` is optional and mirrors the sparse form of
+    ``SPEC-convert.md`` rev D: when supplied it is written as an int64
+    array parallel to the N axis. The rev-C spatial tests need it on
+    both sides (``SPEC-align.md`` rev C § Spatial identity
+    resolution); the legacy grid-equality tests deliberately omit it so
+    they keep exercising the retained ``ValueError`` path.
     """
     path.mkdir(parents=True, exist_ok=True)
     root = zarr.open_group(path, mode="w", zarr_format=3)
@@ -110,6 +119,9 @@ def _make_zarr(
     root.create_array("lat", data=lat, chunks=(lat.shape[0],))
     root.create_array("lon", data=lon, chunks=(lon.shape[0],))
     root.create_array("gpi", data=gpi, chunks=(gpi.shape[0],))
+    if land_pixel_id is not None:
+        lp = np.asarray(land_pixel_id, dtype=np.int64)
+        root.create_array("land_pixel_id", data=lp, chunks=(lp.shape[0],))
     n_t, n_p = values.shape
     var_chunks = (min(n_t, 365), min(n_p, 256))
     root.create_array("soil_moisture", data=values, chunks=var_chunks)
@@ -176,3 +188,41 @@ def read_alignment_json(out: Path) -> dict:
     Shared between integration tests and partial-success tests.
     """
     return json.loads((out / ".q4r" / "alignment.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def write_zarr(tmp_path):
+    """Factory writing arbitrary convert-style zarr stores.
+
+    Unlike ``build_tiny_synthetic`` (which pins one shared 3-pixel
+    grid), this lets each side carry its **own** grid, its own
+    ``land_pixel_id``, and its own value array — which is what the
+    rev-C spatial tests need in order to build a point-vs-raster pair
+    and the contradictory-id adversarial case.
+
+    Usage::
+
+        ref = write_zarr(time_ns=t, lat=lat_a, lon=lon_a, gpi=g_a,
+                         values=v_a, land_pixel_id=ids_a)
+        cmp = write_zarr(time_ns=t, lat=lat_b, lon=lon_b, gpi=g_b,
+                         values=v_b, land_pixel_id=ids_b)
+
+    Every call writes a fresh store, so a test can build several
+    without name collisions.
+    """
+    counter = count()
+
+    def _write(**kwargs) -> Path:
+        return _make_zarr(tmp_path / f"store{next(counter)}.zarr", **kwargs)
+
+    return _write
+
+
+@pytest.fixture
+def open_group():
+    """Open a fixture store written by ``write_zarr`` for reading."""
+
+    def _open(path: Path):
+        return zarr.open_group(str(path), mode="r")
+
+    return _open

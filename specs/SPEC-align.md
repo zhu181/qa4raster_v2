@@ -4,7 +4,7 @@
 > Build order position: 4 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
 > Depends on: `specs/SPEC-convert.md` (input zarr shape + sidecars)
-> Status: approved (rev B: see Changelog; open questions resolved: Q1=B partial-success, Q2=A window_hours=0 allowed, Q3=A variable-only handling, harmonization out of scope for v1; rev B notes that convert now regrids to SMAP-grid sparse land pixels per ADR-0031, so the grid-equality check passes trivially)
+> Status: approved (rev C: see Changelog; open questions resolved: Q1=B partial-success, Q2=A window_hours=0 allowed, Q3=A variable-only handling, harmonization out of scope for v1; rev B notes that convert now regrids to SMAP-grid sparse land pixels per ADR-0031, so the grid-equality check passes trivially; rev C adds **spatial identity resolution** so a point reference (ISMN) can pair with a raster comparison per ADR-0036 — one open question remains, see § Open Questions)
 
 ## Objective
 
@@ -26,6 +26,30 @@ already on the SMAP 9 km EASE-Grid 2.0 sparse land-pixel grid, so
 the check passes trivially. `align` does not perform regridding
 (that's `convert`'s job per ADR-0003 + ADR-0031); it only does
 temporal matching.
+*(Superseded in part by the rev-C note below: the grid-equality
+premise holds only for the satellite readers, and the
+"temporal matching only" sentence no longer describes the whole
+module.)*
+
+Note (rev C, per ADR-0036): the rev-B claim above is true for the
+satellite readers and **false for ISMN**. `IsmnStmReader` deliberately
+emits one row per station (`gpi` = the `stable_gpi` station hash,
+`lat`/`lon` = the station's own coordinates), because rev-D #8 of
+`SPEC-convert.md` forbids collapsing station × network × depth onto a
+shared pixel. So a satellite × ISMN pair has *different* `lat`/`lon`
+arrays by construction, and the rev-B check rejected it —
+`ValueError: Reference and comparison must share the same lat grid` —
+for every `examples/from_F_DATA` preset.
+
+`align` therefore gains **spatial identity resolution** as a pre-step
+to temporal matching. When the two grids are not bit-identical but
+both sides carry a `land_pixel_id` array, the comparison is re-indexed
+onto the reference's N axis by exact id match instead of being
+rejected. `align` still does not regrid and still does not read raw
+files: it resolves which existing column of `comparison` corresponds
+to each column of `reference`, which is an identity question, not a
+resampling one. The responsibility is recorded in the capability map
+(`specs/SPEC.md`).
 
 ### Acceptance criteria
 
@@ -51,6 +75,22 @@ temporal matching.
   (the original verbatim-port rationale) is superseded by ADR-0029.
 - The pair-aligned zarr opens cleanly in both `zarr-python` and
   `zarrs` (cross-format smoke test, same as `convert`).
+- **(rev C)** Spatial identity resolution:
+  - Two stores with bit-identical `lat`/`lon` arrays pair by position,
+    exactly as in rev B — no behaviour change.
+  - Two stores with **different** `lat`/`lon` arrays pair by exact
+    `land_pixel_id` match when both carry that array, with the
+    reference's N axis and column order preserved.
+  - A reference column whose `land_pixel_id` does not occur in the
+    comparison yields an all-NaN comparison column and does not raise.
+  - Two stores with different `lat`/`lon` arrays where either side
+    lacks `land_pixel_id` still raise `ValueError` (the rev-B
+    behaviour, retained as the fallback).
+  - A satellite × ISMN pair (reference = ISMN, N ≈ 56 stations;
+    comparison = satellite, N = 1 608 531 land pixels) aligns without
+    error and produces one result row per station.
+- **(rev C)** The spatial-mapping mode actually used is recorded in
+  `.q4r/alignment.json` so a result can be reproduced and audited.
 
 ### Out of scope (for this module)
 
@@ -85,12 +125,43 @@ src/next_qa4raster/
 │   ├── __init__.py             # exports reference_driven
 │   ├── core.py                 # the alignment algorithm
 │   ├── writer.py               # writes pair-aligned zarr
-│   └── _nearest_indices.py     # per-metric simpler-Python ref for matching
-│                                # (per ADR-0029; historically a port of
-│                                # neo_qa4raster.adjustments.temporal_match._nearest_indices)
+│   ├── _nearest_indices.py     # per-metric simpler-Python ref for matching
+│   │                            # (per ADR-0029; historically a port of
+│   │                            # neo_qa4raster.adjustments.temporal_match._nearest_indices)
+│   └── _spatial_join.py        # spatial identity resolution (rev C, per ADR-0036)
 └── analysis/                   # the analysis-reader module
     └── ...
 ```
+
+`_spatial_join.py` is a private helper (leading underscore), not part of
+the public surface: `reference_driven` remains the only documented
+entry point, and callers never select a spatial mode (see § Public
+Python Surface).
+
+## Commands
+
+```bash
+# Run the align unit + integration tests (the module's own suite).
+python -m pytest tests/align -q
+
+# Just the rev-C spatial-identity coverage.
+python -m pytest tests/align/test_spatial_join.py -q
+
+# Regenerate the committed tiny synthetic fixtures after changing
+# tests/align/build_fixtures.py (AGENTS.md "Never hand-edit zarr test
+# fixtures" — always regenerate).
+python tests/align/build_fixtures.py
+
+# Cross-tool check: the aligned zarr must open in `zarrs`.
+cargo test -p rust-core --test cross_format_smoke
+
+# Matching-equivalence gate (ADR-0029 reference-of-record).
+python -m pytest crates/ref-tests/python/test_matching_equivalence.py -q
+```
+
+`align` has no CLI in v1 (see § Out of scope); the module is exercised
+through `next_qa4raster.align.reference_driven` or the `validate` CLI,
+which drives it as a pipeline stage.
 
 ## Public Python Surface
 
@@ -125,13 +196,13 @@ def reference_driven(
 
     Raises:
         ValueError: if a pair's reference and comparison have
-            different spatial grids (different lat/lon arrays).
-            Pair alignment only makes sense when the two datasets
-            share the same grid.
-            (After rev D of `convert`, this should not happen in
-            practice — both inputs come from `convert` already
-            on the SMAP 9 km EASE-Grid 2.0 sparse land-pixel grid.
-            The check remains as a safety net.)
+            different spatial grids and cannot be reconciled.
+            Reconciliation is attempted by exact ``land_pixel_id``
+            match when both stores carry that array (rev C, per
+            ADR-0036); the error is raised only when the grids
+            differ *and* at least one side lacks ``land_pixel_id``.
+            Message: "Reference and comparison must share the same
+            lat grid" / "... lon grid", unchanged from rev B.
         FileNotFoundError: if a pair's reference or comparison path
             does not exist or is not a zarr group.
         RuntimeError: if writing any output fails partway through.
@@ -150,6 +221,12 @@ Notes on the surface:
 - The matching algorithm is reference-driven and synchronous
   (one pair at a time). v2 may add an async / chunked variant
   for very large datasets; not a v1 requirement.
+- **(rev C)** The signature is unchanged. No parameter selects the
+  spatial-mapping mode: it is *detected* from the inputs (identical
+  grids → positional; differing grids + `land_pixel_id` on both →
+  id join; otherwise error). A flag would let a caller assert a mode
+  the data does not support, and the detection is total — every
+  input pair lands in exactly one branch.
 
 ## Aligned Zarr Shape
 
@@ -186,19 +263,29 @@ Why this shape:
 
 ```json
 {
-  "version": 1,
-  "reference": "F:/DATA/zarr/smap_spl3smpe.zarr",
-  "comparison": "F:/DATA/zarr/ismn_header.zarr",
-  "variable": "soil_moisture",
-  "window_hours": 12.0,
+  "version": 2,
+  "reference": "F:/DATA/zarr/ismn_cosmos.zarr",
+  "comparison": "F:/DATA/zarr/smap_spl3smpe_2017_w01.zarr",
+  "variable": "sm",
+  "window_hours": 24.0,
   "n_reference_timesteps": 1826,
-  "n_comparison_timesteps": 4127,
-  "n_matched_rows": 1614,
-  "n_unmatched_rows": 212,
+  "n_comparison_timesteps": 7,
+  "n_matched_rows": 7,
+  "n_unmatched_rows": 1819,
+  "spatial_mapping": "land_pixel_id",
+  "n_spatial_matched": 56,
+  "n_spatial_missing": 0,
   "aligned_at": "2025-01-15T11:02:44Z",
   "aligner_version": "next_qa4raster 0.1.0"
 }
 ```
+
+`version` 2 (rev C, per ADR-0036) adds `spatial_mapping`,
+`n_spatial_matched` and `n_spatial_missing`; version 1 lacked them.
+The example above is the satellite × ISMN direction — note
+`n_reference_timesteps` is the *station* store's time axis and
+`n_comparison_timesteps` is the satellite's, because the reference is
+the master clock.
 
 - `.q4r/inherits-from/` is human-readable provenance. `rust-core`
   does not read it; humans do.
@@ -225,6 +312,75 @@ sidecar (see `SPEC-convert.md` § "Sparse land-pixel layout"). It
 records `n_full_pixels`, `n_land_pixels`, and `land_pixel_ids`.
 `rust-core` does not read this file; humans and the analysis
 layer (`SPEC-analysis-reader.md`) do.
+
+For a satellite × ISMN pair the copied `land_mask.json` is the
+**reference's** — i.e. the ISMN store's, whose `land_pixel_ids` are
+the 56 snapped station pixels. That is the correct mapping for the
+aligned N axis, because the aligned N axis *is* the reference's N
+axis.
+
+### Spatial identity resolution: what gets recorded (rev C, per ADR-0036)
+
+Before temporal matching, `align` resolves which comparison column
+corresponds to each reference column. Exactly one of three modes
+applies:
+
+| Reference vs comparison grids | `land_pixel_id` on both sides | Mode |
+|---|---|---|
+| bit-identical `lat` **and** `lon` | either | **positional** — column *k* ↔ column *k* (rev-B behaviour, unchanged) |
+| differ | yes | **id-join** — column *k* ↔ the comparison column whose `land_pixel_id` equals `reference.land_pixel_id[k]` |
+| differ | no (either side) | **error** — `ValueError("Reference and comparison must share the same lat grid" / "... lon grid")` |
+
+Details that are part of the contract:
+
+- **Exact match, not nearest.** The join is integer equality on
+  `land_pixel_id`. `align` performs no spatial search: the ISMN reader
+  already resolved each station to its M09 pixel at convert time via
+  `nearest_land_pixel` (`SPEC-convert.md` rev F), so the id *is* the
+  spatial answer. Re-searching at align time would risk a second,
+  different answer.
+- **Order-agnostic.** The comparison's `land_pixel_id` need not be
+  sorted and need not have the same length. Satellite stores happen to
+  be ascending (the frozen asset's order); the ISMN store is in station
+  order and is **not** sorted. Implementation must therefore sort a
+  permutation rather than assume a sorted comparison axis.
+- **Duplicates.** Duplicate ids in the reference are all mapped to the
+  same comparison column (several ISMN stations can share one pixel —
+  56 COSMOS stations land on 51 unique pixels). Duplicate ids in the
+  comparison resolve to the first occurrence.
+- **Missing ids.** A reference id absent from the comparison produces an
+  all-NaN comparison column for every timestep. This is not an error:
+  it means the comparison has no data for that location, which is the
+  same class of absence as an unmatched timestamp.
+- **`comparison_flag`** (when the comparison carries
+  `<variable>_flag`) is remapped through the *same* spatial index, so a
+  flag can never describe a different pixel than its value.
+- **No shape change.** `comparison` remains `(T_ref, N_ref)`. Only
+  which comparison column each reference column draws from changes.
+
+`.q4r/alignment.json` gains two fields (schema `version` 2, per the
+§ Boundaries "Ask first" rule):
+
+```json
+{
+  "version": 2,
+  "spatial_mapping": "identical-grid",
+  "n_spatial_matched": 1608531,
+  "n_spatial_missing": 0
+}
+```
+
+- `spatial_mapping` — `"identical-grid"` or `"land_pixel_id"`.
+- `n_spatial_matched` — reference columns that resolved to a comparison
+  column (equals `N_ref` in `identical-grid` mode).
+- `n_spatial_missing` — reference columns with no comparison column
+  (`N_ref - n_spatial_matched`).
+
+The fields are additive; `version` is bumped from 1 to 2 because the
+existing schema is versioned and the § Boundaries rule requires a bump
+on change. No reader of this sidecar exists in-repo (only `align`
+writes it), so there is no migration to write — but the bump is what
+tells a future reader the fields may be present.
 
 ## Matching Algorithm
 
@@ -274,6 +430,57 @@ cross-reference to the sibling is now historical record only. The
 matching loop is on small 1-D arrays of timestamps, not on `(T, N)`
 values.
 
+### Spatial identity resolution: the algorithm (rev C, per ADR-0036)
+
+`nearest_indices` above is unchanged and still owns **temporal**
+matching only. Rev C adds a *separate*, preceding step that owns
+**spatial identity**. It is a second `searchsorted` — over integer
+pixel ids rather than timestamps — and is deliberately not folded into
+`nearest_indices`, because conflating the two would change the
+reference-of-record that `ref-tests` pins the Rust kernel against.
+
+```python
+# src/next_qa4raster/align/_spatial_join.py
+
+import numpy as np
+
+
+def spatial_index(
+    ref_ids: np.ndarray,
+    cmp_ids: np.ndarray,
+) -> np.ndarray:
+    """For each ``ref_ids`` entry, return the index in ``cmp_ids``
+    holding the same id, or ``-1`` when absent.
+
+    Order-agnostic, so the comparison axis need not be sorted (the
+    ISMN store is in station order; satellite stores are ascending).
+    Ties on a duplicated comparison id resolve to the first
+    occurrence.
+    """
+    if cmp_ids.size == 0:
+        return np.full(ref_ids.shape, -1, dtype=np.int64)
+    order = np.argsort(cmp_ids, kind="stable")
+    sorted_ids = cmp_ids[order]
+    pos = np.searchsorted(sorted_ids, ref_ids)
+    in_range = pos < sorted_ids.size
+    safe = np.where(in_range, pos, 0)
+    hit = in_range & (sorted_ids[safe] == ref_ids)
+    out = np.full(ref_ids.shape, -1, dtype=np.int64)
+    out[hit] = order[safe[hit]]
+    return out
+```
+
+Semantics of the two `-1` producers must not be confused:
+
+- `nearest_indices(...) == -1` — no comparison **timestamp** within
+  `window_hours`. Leaves a whole NaN **row**.
+- `spatial_index(...) == -1` — no comparison **column** with that
+  pixel id. Leaves a whole NaN **column**, for every timestep.
+
+`rust-core` sees only the resulting `(T_ref, N_ref)` arrays and does
+not distinguish the two, which is why both must be NaN and neither may
+raise.
+
 ## Code Style
 
 ```python
@@ -284,6 +491,44 @@ import numpy as np
 import zarr
 
 from ._nearest_indices import nearest_indices
+from ._spatial_join import spatial_index
+
+
+def _resolve_spatial_columns(
+    reference_zarr: zarr.Group,
+    comparison_zarr: zarr.Group,
+) -> tuple[np.ndarray, str]:
+    """Return ``(cmp_col_index, mode)`` mapping each reference column to
+    a comparison column.
+
+    ``mode`` is ``"identical-grid"`` or ``"land_pixel_id"``; a third
+    outcome — differing grids with no usable ``land_pixel_id`` — raises
+    ``ValueError`` (rev B behaviour, retained).
+    """
+    ref_lat = np.asarray(reference_zarr["lat"][:])
+    cmp_lat = np.asarray(comparison_zarr["lat"][:])
+    ref_lon = np.asarray(reference_zarr["lon"][:])
+    cmp_lon = np.asarray(comparison_zarr["lon"][:])
+    if np.array_equal(ref_lat, cmp_lat) and np.array_equal(ref_lon, cmp_lon):
+        return np.arange(ref_lat.shape[0], dtype=np.int64), "identical-grid"
+
+    can_join = (
+        "land_pixel_id" in reference_zarr.array_keys()
+        and "land_pixel_id" in comparison_zarr.array_keys()
+    )
+    if not can_join:
+        # Same messages as rev B, so existing callers/tests still match.
+        if not np.array_equal(ref_lat, cmp_lat):
+            raise ValueError("Reference and comparison must share the same lat grid")
+        raise ValueError("Reference and comparison must share the same lon grid")
+
+    return (
+        spatial_index(
+            np.asarray(reference_zarr["land_pixel_id"][:], dtype=np.int64),
+            np.asarray(comparison_zarr["land_pixel_id"][:], dtype=np.int64),
+        ),
+        "land_pixel_id",
+    )
 
 
 def align_one_pair(
@@ -300,21 +545,38 @@ def align_one_pair(
     ref_time_ns = reference_zarr["time"][:].astype("int64")
     cmp_time_ns = comparison_zarr["time"][:].astype("int64")
 
-    # Grid compatibility check
-    if not np.array_equal(reference_zarr["lat"][:], comparison_zarr["lat"][:]):
-        raise ValueError("Reference and comparison must share the same lat grid")
-    if not np.array_equal(reference_zarr["lon"][:], comparison_zarr["lon"][:]):
-        raise ValueError("Reference and comparison must share the same lon grid")
+    # Spatial identity resolution (rev C, per ADR-0036): which
+    # comparison column feeds each reference column.
+    cmp_col, spatial_mode = _resolve_spatial_columns(reference_zarr, comparison_zarr)
+    n_missing = int((cmp_col < 0).sum())
 
     win_ns = int(window_hours * 3_600_000_000_000)
     best = nearest_indices(ref_time_ns, cmp_time_ns, win_ns)
 
-    cmp_values = comparison_zarr[variable][:]  # (T_cmp, N)
-    cmp_flag = comparison_zarr.get(f"{variable}_flag")  # may be None
+    cmp_values = comparison_zarr[variable][:]  # (T_cmp, N_cmp)
+    cmp_flag = (
+        comparison_zarr[f"{variable}_flag"][:]
+        if f"{variable}_flag" in comparison_zarr.array_keys()
+        else None
+    )  # (T_cmp, N_cmp)
 
     n_ref, n_pix = reference_zarr["time"].shape[0], reference_zarr["lat"].shape[0]
     aligned_values = np.full((n_ref, n_pix), np.nan, dtype=np.float64)
     aligned_flag = np.zeros((n_ref, n_pix), dtype=np.uint8)
+
+    # Apply the spatial index FIRST. A missing pixel then becomes NaN
+    # for every row, and a missing timestamp becomes NaN for every
+    # column — the two absences stay independent.
+    safe_col = np.where(cmp_col >= 0, cmp_col, 0)
+    cmp_values = cmp_values[:, safe_col]
+    cmp_values[:, cmp_col < 0] = np.nan
+
+    if cmp_flag is not None:
+        # The flag is remapped through the SAME index, and a missing
+        # pixel's flag is 0 (unmatched) rather than borrowed from
+        # another pixel.
+        cmp_flag = cmp_flag[:, safe_col]
+        cmp_flag[:, cmp_col < 0] = 0
 
     valid = best >= 0
     if valid.any():
@@ -325,25 +587,18 @@ def align_one_pair(
     n_matched = int(valid.sum())
     n_unmatched = n_ref - n_matched
 
-    # Atomic write
-    tmp = output.with_suffix(output.suffix + ".tmp")
-    tmp.mkdir(parents=True, exist_ok=False)
-    try:
-        root = zarr.open_group(tmp, mode="w")
-        root.create_dataset("time", data=reference_zarr["time"][:], chunks=(n_ref,))
-        root.create_dataset("lat", data=reference_zarr["lat"][:], chunks=(n_pix,))
-        root.create_dataset("lon", data=reference_zarr["lon"][:], chunks=(n_pix,))
-        root.create_dataset("gpi", data=reference_zarr["gpi"][:], chunks=(n_pix,))
-        root.create_dataset("reference", data=reference_zarr[variable][:], chunks=(min(n_ref, 365), min(n_pix, 256)))
-        root.create_dataset("comparison", data=aligned_values, chunks=(min(n_ref, 365), min(n_pix, 256)))
-        if cmp_flag is not None:
-            root.create_dataset("comparison_flag", data=aligned_flag, chunks=(min(n_ref, 365), min(n_pix, 256)))
-        _write_alignment_sidecar(root, reference_zarr, comparison_zarr, variable, window_hours,
-                                 n_ref, cmp_time_ns.shape[0], n_matched, n_unmatched)
-        tmp.rename(output)
-    except Exception:
-        import shutil
-        shutil.rmtree(tmp, ignore_errors=True)
+    # Atomic write (unchanged), except the sidecar is now version 2:
+    #   spatial_mapping    = spatial_mode
+    #   n_spatial_matched  = n_pix - n_missing
+    #   n_spatial_missing  = n_missing
+    ...
+```
+
+Note for the implementer: `cmp_values[best[valid]]` is a gather over the
+already-spatially-indexed array, so `best` (a *time* index) and
+`cmp_col` (a *space* index) are applied in that order and never mixed.
+Applying them the other way round silently produces a transposed
+mismatch that no shape check would catch.
         raise
 
     return {
@@ -375,13 +630,24 @@ Conventions:
 | Property | Matching is reference-driven — for any (ref, comp) the output length equals the reference length | `tests/align/test_properties.py` (hypothesis) | `pytest` |
 | Integration | Align two synthetic convert-produced zarr; verify output shape and that `n_matched_rows + n_unmatched_rows == T_reference` | `tests/align/test_integration.py` | `pytest` |
 | Cross-tool | The aligned zarr opens cleanly in `zarrs` via a tiny Rust test | `crates/rust-core/tests/cross_format_smoke.rs` | `cargo test` |
-| Matching equivalence | `nearest_indices` reference output is reproducible, and the Rust kernel's matching agrees with it within tolerance. No sibling comparison; ADR-0029. | `crates/ref-tests/test_align_equivalence.py` | CI |
+| Matching equivalence | `nearest_indices` reference output is reproducible, and the Rust kernel's matching agrees with it within tolerance. No sibling comparison; ADR-0029. | `crates/ref-tests/python/test_matching_equivalence.py` (pytest, not a cargo target) | CI |
+| Unit — spatial join (rev C) | `spatial_index` against: unsorted comparison ids, duplicate ids on both sides, an id absent from the comparison (`-1`), an empty comparison, and a single-element axis. Must be order-agnostic — the ISMN store is in station order, the satellite stores ascending. | `tests/align/test_spatial_join.py` | `pytest` |
+| Regression — positional path (rev C) | A satellite × satellite pair (bit-identical grids) produces a **bit-for-bit** identical aligned store before and after rev C. This is the guarantee that the change cannot regress sat×sat, and it must compare arrays with `array_equal(..., equal_nan=True)`, not metrics. | `tests/align/test_spatial_join.py` | `pytest` |
+| Unit — mode detection (rev C) | All three branches: identical grids → positional; differing grids + `land_pixel_id` both sides → id join; differing grids without it → `ValueError` with the rev-B message. | `tests/align/test_spatial_join.py` | `pytest` |
+| Integration — point vs raster (rev C) | A synthetic ISMN-shaped reference (few station rows, unsorted `land_pixel_id`) against a synthetic satellite-shaped comparison (many ascending pixel columns) aligns, yields `N_ref == n_stations`, and puts each station's timestamps against its own pixel's values — asserted by giving every comparison column a distinct constant so a mis-index is visible. | `tests/align/test_spatial_join.py` | `pytest` |
+| Integration — flag remap (rev C) | `comparison_flag` is remapped through the same index, and a reference column with no comparison pixel gets flag 0, never another pixel's flag. | `tests/align/test_spatial_join.py` | `pytest` |
 
 Fixtures:
 
 - Tiny synthetic zarr (a few timesteps, a few pixels). Generated
   by `tests/align/build_fixtures.py` and committed.
 - Larger fixtures generated on demand for `ref-tests`.
+- **(rev C)** A second tiny synthetic pair with *differing* grids and
+  explicit `land_pixel_id` arrays, to exercise the id-join and the
+  error fallback without needing the real 1.6 M-pixel stores. Per
+  AGENTS.md "Never hand-edit zarr test fixtures", it must be generated
+  by `tests/align/build_fixtures.py`, not committed as a hand-edited
+  store.
 
 ## Boundaries
 
@@ -402,6 +668,16 @@ Fixtures:
 - Carry a `.q4r/land_mask.json` reference in the aligned zarr so
   the sparse N axis can be mapped back to full-grid coordinates
   (rev B, per ADR-0031).
+- **(rev C)** Resolve spatial identity before temporal matching, and
+  record which mode was used in `.q4r/alignment.json`. When the grids
+  are bit-identical the positional mode must be taken, so a same-grid
+  pair is bit-for-bit unaffected by rev C.
+- **(rev C)** Never let a spatial mapping and a temporal mapping be
+  applied in the wrong order: spatial selects *columns*, temporal
+  selects *rows*.
+- **(rev C)** `nearest_indices` keeps owning temporal matching only.
+  Spatial identity lives in a separate helper so the
+  reference-of-record that `ref-tests` pins does not change.
 
 ### Ask first
 
@@ -413,10 +689,18 @@ Fixtures:
   `comparison`, `comparison_flag`). `rust-core` reads them by
   name.
 - Changing the `.q4r/alignment.json` schema. Bump the `version`
-  field and write a migration.
+  field and write a migration. (rev C does this once, to version 2;
+  see § Spatial identity resolution.)
 - Adding a new alignment strategy (e.g. union axis, non-reference-
   driven). New strategies must be a separate function, not a flag
   on `reference_driven`.
+- **(rev C)** Changing the spatial-identity *key*. `land_pixel_id` is
+  specified; using coordinates, `gpi`, or a nearest-neighbour search
+  instead would each give a different pairing and must be decided,
+  not assumed.
+- **(rev C)** Making the spatial mode caller-selectable. Detection is
+  total (see § Public Python Surface); a flag would let a caller
+  assert a mode the data does not support.
 
 ### Never
 
@@ -430,6 +714,14 @@ Fixtures:
   imports the sibling.)
 - Write zarr that `convert` or `rust-core` writes. Three different
   stores, three different consumers.
+- **(rev C)** Perform a spatial nearest-neighbour search, regrid, or
+  interpolate. `align` resolves *identity* between existing columns; it
+  never invents a column. The one spatial search in the pipeline is
+  `nearest_land_pixel` in `convert` (rev F), which runs once at
+  convert time and is recorded in `land_pixel_id`.
+- **(rev C)** Read `land_pixel_id` from only one side and infer the
+  other. Both sides must carry it, or the pair takes the rev-B error
+  path.
 
 ## Success Criteria
 
@@ -439,10 +731,16 @@ The module is "done for v1" when:
    real (convert-produced, SMAP-derived) reference against an
    ISMN-derived comparison and produces a valid pair-aligned
    zarr.
+   **(rev C)** …and, in the mirror direction, aligns an ISMN
+   reference (N ≈ 56 station rows) against a SMAP/FY-3/NSMC
+   comparison (N = 1 608 531 land pixels) without error, producing one
+   result row per station. Both directions must work; the rev-C change
+   is what unblocks the second.
 2. The output zarr opens cleanly in `zarr-python` (verified by a
    `pytest`) and in `zarrs` (verified by `cross_format_smoke`).
 3. `n_matched_rows + n_unmatched_rows == T_reference` for every
    pair (verified by integration test).
+   **(rev C)** and `n_spatial_matched + n_spatial_missing == N_reference`.
 4. `ref-tests` confirms `_nearest_indices` is reproducible and the
    Rust kernel's matching agrees with it within tolerance (no
    sibling comparison, per ADR-0029).
@@ -450,6 +748,9 @@ The module is "done for v1" when:
    produces metric values that agree with pytesmo's documented
    output (default) or the per-metric simpler-Python reference (for
    documented divergences) on the same data.
+6. **(rev C)** A satellite × satellite pair produces metrics
+   bit-identical to those produced before rev C, on the same inputs —
+   the regression guarantee for the positional path.
 
 ## Resolved Decisions
 
@@ -482,14 +783,114 @@ Decisions resolved by user confirmation during draft review:
    reference-driven temporal alignment of already-similar
    datasets.
 
+4. **(rev C) Spatial identity resolution lives in `align`, keyed on
+   `land_pixel_id`.** What was asked: which module should make an
+   ISMN point set and a satellite raster comparable, and by what key?
+
+   Decided:
+   - **`align`, not `convert`.** The alternative was to have `convert`
+     emit ISMN on the full 1 608 531-row shared grid so the rev-B
+     grid check passes unchanged. That is architecturally impossible
+     without breaking rev-D #8 of `SPEC-convert.md`, which exists to
+     keep station × network × depth distinct: several ISMN stations
+     land on one M09 pixel (56 COSMOS stations → 51 unique pixels),
+     so a one-row-per-pixel ISMN store would silently collapse them.
+     `align` is the module that already pairs one store's axis against
+     another's, so the responsibility belongs there.
+   - **Keyed on `land_pixel_id`, not coordinates and not a spatial
+     nearest-neighbour search.** The ISMN reader already resolved each
+     station to its M09 pixel at convert time via `nearest_land_pixel`
+     and recorded it as `land_pixel_id`. Joining on that integer is
+     exact, cheap (`searchsorted`, no tree built at align time), and —
+     critically — *reproducible*: a second spatial search at align
+     time could return a different pixel than the one `convert`
+     recorded, and nothing would flag the disagreement.
+   - **Detected, not configured.** See § Public Python Surface.
+   - **The rev-B `ValueError` is retained as the fallback** for pairs
+     where either side lacks `land_pixel_id`, so genuinely
+     incompatible grids stay a loud failure rather than silently
+     producing a NaN-filled store.
+   - **`nearest_indices` is untouched**; the spatial step is a separate
+     helper (`_spatial_join.spatial_index`) so the
+     reference-of-record that ADR-0029 pins does not move.
+
+   Consequence: `align`'s responsibility widens from "temporal matching
+   only" to "temporal matching plus spatial identity resolution". The
+   capability-map row in `specs/SPEC.md` is updated to say so, and the
+   rev-B Objective note ("it only does temporal matching") is
+   superseded. `align` still does **not** regrid, interpolate, or read
+   raw files.
+
 ## Open Questions
 
-None at this revision. Future forks (all-or-nothing failure
-mode, explicit window validation, harmonization as a separate
-step) are v2+ considerations and should be proposed as new
-decisions, not silently changed in place.
+1. **(rev C) Should the ISMN aggregation path support ISMN as the
+   *reference*?** The rev-C change makes an ISMN-referenced pair align
+   and produce one result row per station, which satisfies the
+   per-station goal. But the analysis layer is written for ISMN in the
+   **comparison** position, and *deliberately* so — this is not an
+   oversight to patch over:
+
+   - `pipeline/run_validation.py::_ismn_comparison_indices` scans
+     `cfg.comparisons` only, so `_write_ismn_aggregates` logs
+     "no ISMN-derived comparison; skipping
+     `.q4r/ismn_aggregates.json`".
+   - `analysis/reader.py::_resolve_station_table` walks
+     `comparison_<ci>.txt` pointers only, so
+     `aggregate_by_station` / `aggregate_by_network` raise `KeyError`
+     with the message "...require an ISMN-derived **comparison**; use
+     `aggregate_by_pixel` for per-pixel values". It never follows
+     `reference.txt`.
+   - ADR-0032 § Decision items 2 and 3 specify exactly this
+     comparison-index-keyed resolution and this `KeyError`, and item 4
+     explicitly gives `align`/`preprocess` **no** new sidecar carry.
+     Supporting ISMN-as-reference therefore revises ADR-0032; it is not
+     a two-call-site patch.
+
+   Consequence if left alone: an ISMN-referenced run gets per-station
+   metrics (they are the result arrays themselves, which is what the
+   intent requires) but no `.q4r/ismn_aggregates.json`, and
+   `aggregate_by_network` / `aggregate_by_pixel` are unavailable. The
+   failure is at least loud and self-describing rather than wrong.
+
+   Options:
+   - **(A)** Out of scope for this revision. Per-station metrics come
+     free from the result arrays; record the aggregation limitation in
+     `SPEC-analysis-reader.md` and leave ADR-0032 intact.
+   - **(B)** Extend both call sites to also follow `reference.txt`, and
+     revise ADR-0032 so the two positions are symmetric. Makes
+     `aggregate_by_network` / `aggregate_by_pixel` work for an
+     ISMN-referenced run.
+
+   Recommendation: **(A) for this revision.** Reasoning: the intent's
+   three success criteria are satisfiable without it; (B) widens the
+   change into `analysis-reader` and revises a recent ADR for a
+   convenience table rather than a correctness fix; and the existing
+   `KeyError` message already tells a user exactly what to do
+   (`aggregate_by_pixel`). (B) remains a clean follow-up if the
+   network-level table turns out to be needed for the write-up.
+
+   This is the one item in this revision I am **not** deciding
+   unilaterally — see the accompanying question. If (A), this spec is
+   complete as written.
 
 ## Changelog
+
+- **rev C (per ADR-0036):** Adds **spatial identity resolution** so a
+  point reference (ISMN, one row per station) can pair with a raster
+  comparison (SMAP/FY-3/NSMC, 1 608 531 land pixels). Corrects the
+  rev-B note that "every convert output is on the SMAP grid" — true
+  for the satellite readers, false for `IsmnStmReader`, which
+  deliberately emits station rows per rev-D #8 of `SPEC-convert.md`.
+  Three-way mode detection (identical grid → positional; differing
+  grids + `land_pixel_id` both sides → id join; otherwise the rev-B
+  `ValueError`). New helper `_spatial_join.spatial_index`;
+  `_nearest_indices` unchanged so the ADR-0029 reference-of-record does
+  not move. `.q4r/alignment.json` → `version` 2 with
+  `spatial_mapping` / `n_spatial_matched` / `n_spatial_missing`. Aligned
+  array names and `(T_ref, N_ref)` shapes unchanged. Requires
+  `SPEC-convert.md`'s Objective to stop claiming every convert output
+  is on the shared grid. One open question remains (ISMN-as-reference
+  aggregation).
 
 - **rev B (per ADR-0031):** Notes that `convert` rev D now
   regrids every output to SMAP 9 km EASE-Grid 2.0 sparse
@@ -512,6 +913,24 @@ Downstream specs that consume this module's contract:
 - `specs/SPEC-convert.md` rev D — supplies the SMAP-grid
   sparse land-pixel zarr that `align` consumes; the grid-
   equality check now passes trivially.
+  **(rev C)** Its Objective claim that *every* convert output is on
+  the shared grid is false for the ISMN reader and must be corrected;
+  rev F's `.q4r/land_mask.json` wording already carries the ISMN
+  exception, so the two sections currently disagree.
 
 If the aligned zarr shape or the `nearest_indices` algorithm
 changes, every downstream spec must be re-reviewed.
+
+**(rev C) Additional downstream work this revision implies:**
+
+- `specs/SPEC.md` — the `align` capability-map row now includes
+  spatial identity resolution, not "temporal matching only".
+  *(Done in this revision.)*
+- `docs/decisions/0036-align-spatial-identity-resolution.md` — the ADR
+  for the module-boundary decision (why `align` and not `convert`; why
+  `land_pixel_id`). *(Done in this revision.)*
+- `specs/SPEC-convert.md` § Objective — the universal shared-grid claim
+  is now scoped to the satellite readers. *(Done in this revision.)*
+- `specs/SPEC-analysis-reader.md` — only if Open Question 1 resolves
+  to option (B); otherwise record the ISMN-as-reference aggregation
+  limitation there. **(Outstanding.)**

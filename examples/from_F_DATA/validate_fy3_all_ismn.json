@@ -1,5 +1,4 @@
 {
-  "_note": "Structural smoke test for the multi-comparison JSON shape: pairs ISMN (reference) against FY-3B / FY-3C / FY-3D simultaneously. None of the per-dataset smoke zarrs (FY-3B 2010-11-11, FY-3C 2017-01-01, FY-3D 2018-01-01, ISMN 2010-07-22..23) overlap with the 2017-06-28 validate window, so this config will produce empty metric arrays as-is. To get a runnable end-to-end multi-comparison, re-run the four converts with a shared time_range (e.g. extend FY-3C/D and ISMN to cover FY-3B's 2010-11-11 day), then update this validate config's time_range to that shared window.",
   "version": 1,
   "reference": {
     "short_name": "ismn",

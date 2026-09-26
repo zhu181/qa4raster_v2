@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev E: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour)
+> Status: approved (rev F: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset)
 
 ## Objective
 
@@ -24,10 +24,22 @@ As of rev D (per
 `convert` is also responsible for re-gridding each input dataset
 onto a fixed target grid (SMAP 9 km EASE-Grid 2.0) and emitting a
 sparse land-pixel-only zarr by default. This is what makes
-cross-dataset validation possible: every convert output is on the
-same grid and indexed by the same land-pixel ordering, so `align`'s
-grid-equality check passes trivially and `rust-core` iterates
-over real data only.
+cross-dataset validation possible: the four **satellite** readers
+(SMAP / FY-3 / NSMC) all emit the same grid indexed by the same
+land-pixel ordering, so `align`'s grid-equality check passes
+trivially and `rust-core` iterates over real data only.
+
+**ISMN is the exception** (rev F, clarified per ADR-0036).
+`IsmnStmReader` is a point reader and emits **one row per station**,
+not one row per land pixel: `gpi` is the `stable_gpi` station hash,
+`lat`/`lon` are the station's own coordinates, and `land_pixel_id` is
+the M09 pixel the station snapped to. It is not sensible for it to do
+otherwise — several stations land on one 9 km pixel (56 COSMOS
+stations → 51 unique pixels), so a one-row-per-pixel ISMN store would
+collapse station × network × depth, which rev-D Resolved Decision #8
+forbids. Pairing a satellite store with an ISMN store is therefore
+`align`'s job, not a grid-equality check: see
+`SPEC-align.md` rev C § Spatial identity resolution.
 
 `convert` is **not** part of the runtime library. It is a one-off
 data-preparation tool. The library never imports it.
@@ -232,15 +244,15 @@ above (`time` single chunk of full T; `<variable>` chunked
 `(min(T, 365), min(N, chunk_hint_pixels))`; `land_pixel_id`,
 `lat`, `lon`, `gpi` single chunk of full length).
 
-#### `.q4r/land_mask.json` (NEW, per ADR-0031 #7)
+#### `.q4r/land_mask.json` (NEW, per ADR-0031 #7; rev F)
 
 ```json
 {
   "version": 1,
   "target_grid": "smap_9km_ease_grid_2",
   "n_full_pixels": 9634952,
-  "n_land_pixels": 2942681,
-  "land_pixel_ids": [0, 1, 2, 7, 12, ...]
+  "n_land_pixels": 1608531,
+  "land_pixel_ids": [31750, 31751, 31752, ...]
 }
 ```
 
@@ -250,6 +262,69 @@ above (`time` single chunk of full T; `<variable>` chunked
 - `rust-core` reads this to know the sparse→full mapping; the
   analysis layer (`SPEC-analysis-reader.md`) also reads it to
   map sparse N back to full-grid coordinates for plots.
+- `land_pixel_ids` must be **parallel to the store's own `gpi`
+  array** — same length, same order, so `land_pixel_ids[k]` is the
+  full-grid pixel of N-column `k`. For readers whose grid *is* the
+  rev-F shared destination grid the two arrays are additionally equal
+  (`gpi[k] == land_pixel_ids[k]`), which is why the writer can default
+  `land_pixel_ids` to `gpi`. ISMN is the one documented exception:
+  its `gpi` is the `stable_gpi(path)` station hash (stable identity
+  across runs and machines), so it overrides via
+  `ReadResult.meta["land_pixel_ids"]` with the snapped land pixels and
+  `gpi != land_pixel_id`. `rust-core` and the ref-tests already treat
+  `gpi != land_pixel_id` as the interesting case.
+
+#### The frozen land asset (rev F, per ADR-0035)
+
+The land set is **derived once from real SMAP L3 SPL3SMP_E granules and
+committed** at
+`tools/convert/src/next_qa4raster_convert/grids/assets/m09_land_pixels.npz`
+(+ a `m09_land_pixels.json` provenance sidecar):
+
+- `ids` — `int32`, the `EASE_row_index * 3856 + EASE_column_index`
+  values that are land, ascending and unique;
+- `lat` / `lon` — `float32`, SMAP's own coordinates for those cells.
+
+`grids/smap_grid.py` loads the asset at import and exposes
+`land_pixel_ids` / `land_pixel_lat_lon()` / `SMAP_LAND_PIXELS`; the
+count is read from the asset, never hard-coded, so a stale literal
+cannot drift from the data.
+
+Two properties matter and are the reason for freezing rather than
+deriving per run:
+
+1. **The id space is the real M09 flat index.** The previous
+   `arange(SMAP_LAND_PIXELS)` placeholder produced ids that are not
+   EASE indices at all, so nothing could map N back to a pixel.
+2. **Every dataset shares one N axis, in one order.** `align`'s
+   `_check_grid` requires *bit-identical* `lat`/`lon` arrays and
+   `write_aligned_pair` maps the comparison positionally
+   (`cmp_values[best]`), so a shared destination grid is what makes
+   the rev-D claim "the `align` grid-equality check passes
+   trivially" true.
+
+The asset's coordinate arrays are SMAP's, **not** the module's own
+`full_pixel_to_lat_lon` synthetic projection: that projection carries
+a ~0.5° latitude bias against SMAP's real grid (measured
+`max|dlat| = 0.60`, `mean = 0.50`) and is retained only for
+synthetic/no-I/O tests.
+
+Rebuild with `python tools/build_m09_land_asset.py` (defaults:
+`--year 2017 --per-month 2 --criterion valid --mode union`). The
+committed asset samples 25 granules; `--include-date` guarantees a
+named smoke day is covered.
+
+**Snapping onto the asset.** A point dataset (ISMN) is placed on the
+grid with `nearest_land_pixel(lat, lon, *, max_km=25.0)`, a KD-tree
+radius query over the asset's 3-D unit vectors. The radius is
+`reader_options.land_snap_radius_km` (default 25 km, just under three
+9 km pixels) and exists so deliberately synthetic fixtures can place a
+station in open ocean without weakening the default for real data. **A
+station with no asset pixel inside the radius is a hard `ReaderError`**,
+not a silent drop: inventing an id would defer the failure to an
+`align` grid mismatch, which is far harder to diagnose than
+`ISMN station 'X' at (lat, lon) is not within the snap radius …`.
+
 
 #### `.q4r/ismn_stations.json` (NEW, per ADR-0031 #8, only for ISMN)
 
@@ -623,12 +698,21 @@ Decisions resolved by user confirmation during draft review:
 
 7. **Sparse land-pixel-only is the new default output form (per
    ADR-0031).** The convert output zarr stores only the SMAP land
-   pixels (~30% of the full grid). The N axis is indexed by a
+   pixels (~26% of the full grid). The N axis is indexed by a
    sparse `land_pixel_id`. A sidecar `.q4r/land_mask.json`
    records the mapping back to full-grid pixel coordinates.
-   Storage shrinks by ~3.3× and the metric kernel iterates over
+   Storage shrinks by ~3.9× and the metric kernel iterates over
    real data only. Dense full-grid output is **not supported** in
    v1.
+
+   **rev F:** the land set is the frozen SMAP-derived asset
+   (§ The frozen land asset), not a synthetic placeholder, and the
+   sparse `land_pixel_id` written by the convert writer **defaults to
+   the store's own `gpi` array** — for every reader, because the
+   reader's grid *is* the destination grid. A reader may still
+   override it via `ReadResult.meta["land_pixel_ids"]` (ISMN
+   point-to-grid does, keeping its `stable_gpi` station hash as `gpi`),
+   but the override must be parallel to the N axis.
 
 8. **ISMN stays flat 2-D `(T, N)`, not multi-dimensional (per
    ADR-0031).** Every ISMN station × network × depth combination
@@ -703,6 +787,41 @@ Decisions resolved by user confirmation during draft review:
   `tools/convert/pyproject.toml`; three vendored readers already
   import it unconditionally, and the dependency was previously
   satisfied only by accident in the local venv.
+
+- **rev F (2026-09-26):** Freezes the shared regrid destination grid as
+  a committed, data-derived asset, and makes every convert output carry
+  the same N axis in the same order.
+  - **New:** `grids/assets/m09_land_pixels.npz` (+ `.json` provenance),
+    built by `tools/build_m09_land_asset.py` from 25 SMAP L3 SPL3SMP_E
+    granules: 1 608 531 land pixels with real M09 flat indices and
+    SMAP's own coordinates. `SMAP_LAND_PIXELS` is now *read from the
+    asset* instead of being the literal `2942681`, and
+    `land_pixel_ids` is no longer `arange(N)` — the old placeholder
+    produced ids that were not EASE indices, so no consumer could map
+    sparse N back to a pixel. The module's synthetic
+    `lat_lon_to_full_pixel` / `full_pixel_to_lat_lon` projection is
+    retained for synthetic tests only; it carries a ~0.5° latitude bias
+    against SMAP's real grid and must not place real pixels.
+  - **Changed:** `land_pixel_id` written by the sparse writer defaults
+    to the store's own `gpi` array rather than `arange(N)`, for every
+    reader. The invariant is that `land_pixel_ids` is parallel to the N
+    axis; for the shared destination grid it additionally equals `gpi`
+    (ISMN keeps `gpi` as its `stable_gpi` station hash and overrides).
+  - **Fixed:** `geo_raster_file._read_swath_var` built the FY-3 swath
+    coordinates from `self._grid`, which is the *destination* grid once
+    `regrid_target_grid` is armed — reshaping 1.6 M destination
+    coordinates to a swath's shape raised, and the composite silently
+    skipped every file. It now derives them from the configured source
+    grid spec. `_read_regrid` also paired the swath timestamps with the
+    decoded data dict instead of the file path, so `temporal_composite`
+    was handed mappings where it expected paths and skipped every file.
+  - **Performance:** `temporal_composite` replaces its
+    O(n_dst × n_swath) dense haversine block with a `cKDTree`
+    radius query on 3-D unit vectors (exactly equivalent to the
+    haversine-radius test, since chord distance is monotonic in great-
+    circle distance). The documented 10 km footprint threshold and
+    mean-over-overlapping-swath-pixels semantics are unchanged; the old
+    loop could not finish at 1.6 M destination pixels.
 
 ## Open Questions
 

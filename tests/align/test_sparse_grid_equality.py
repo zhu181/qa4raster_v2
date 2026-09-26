@@ -44,8 +44,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 from next_qa4raster.align import AlignedPair, reference_driven
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -120,7 +118,8 @@ def _convert_two_sparse_outputs(tmp_path: Path) -> tuple[Path, Path]:
     _write_smap_synthetic_convert_config(cfg_a, out_a, short_name="smap_a")
     proc_a = _invoke_convert_cli(cfg_a)
     assert proc_a.returncode == 0, (
-        f"convert A failed (rc={proc_a.returncode}):\nstdout={proc_a.stdout}\nstderr={proc_a.stderr}"
+        f"convert A failed (rc={proc_a.returncode}):\n"
+        f"stdout={proc_a.stdout}\nstderr={proc_a.stderr}"
     )
 
     cfg_b = tmp_path / "smap_b.json"
@@ -128,7 +127,8 @@ def _convert_two_sparse_outputs(tmp_path: Path) -> tuple[Path, Path]:
     _write_smap_synthetic_convert_config(cfg_b, out_b, short_name="smap_b")
     proc_b = _invoke_convert_cli(cfg_b)
     assert proc_b.returncode == 0, (
-        f"convert B failed (rc={proc_b.returncode}):\nstdout={proc_b.stdout}\nstderr={proc_b.stderr}"
+        f"convert B failed (rc={proc_b.returncode}):\n"
+        f"stdout={proc_b.stdout}\nstderr={proc_b.stderr}"
     )
     return out_a, out_b
 
@@ -173,11 +173,10 @@ def test_grid_equality_passes_on_two_convert_rev_d_outputs(tmp_path):
         "the code change Task 40 lands in align/writer.py."
     )
 
-    alignment = json.loads(
-        (aligned_path / ".q4r" / "alignment.json").read_text(encoding="utf-8")
-    )
-    assert alignment["n_matched_rows"] + alignment["n_unmatched_rows"] == (
-        alignment["n_reference_timesteps"]
+    alignment = json.loads((aligned_path / ".q4r" / "alignment.json").read_text(encoding="utf-8"))
+    assert (
+        alignment["n_matched_rows"] + alignment["n_unmatched_rows"]
+        == (alignment["n_reference_timesteps"])
     ), (
         "align invariant broken: n_matched_rows + n_unmatched_rows != "
         "n_reference_timesteps — SPEC-align.md § Aligned Zarr Shape."
@@ -202,9 +201,7 @@ def test_aligned_land_mask_mirrors_reference(tmp_path):
     )
     assert len(aligned) == 1, aligned
 
-    ref_mask = json.loads(
-        (out_a / ".q4r" / "land_mask.json").read_text(encoding="utf-8")
-    )
+    ref_mask = json.loads((out_a / ".q4r" / "land_mask.json").read_text(encoding="utf-8"))
     aligned_mask = json.loads(
         (aligned_path / ".q4r" / "land_mask.json").read_text(encoding="utf-8")
     )

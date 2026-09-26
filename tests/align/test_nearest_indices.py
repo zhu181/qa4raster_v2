@@ -334,12 +334,8 @@ EQUIVALENCE_CASES = [
 #       (oth=25h, diff=2h); argmin=1; diff=2h ≤ 12h → best=2.
 
 
-@pytest.mark.parametrize(
-    "ref_ns, oth_ns, win_hours, expected", EQUIVALENCE_CASES
-)
-def test_local_nearest_indices_matches_documented_expected(
-    ref_ns, oth_ns, win_hours, expected
-):
+@pytest.mark.parametrize("ref_ns, oth_ns, win_hours, expected", EQUIVALENCE_CASES)
+def test_local_nearest_indices_matches_documented_expected(ref_ns, oth_ns, win_hours, expected):
     """The local implementation must produce the documented
     expected output for every parametrized case (per ADR-0029).
 

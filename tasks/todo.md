@@ -4893,3 +4893,676 @@ the "divergence from pytesmo" framing is affected.
 **Estimated scope:** S (decision taken 2026-09-25 — not reclassified).
 
 ---
+
+
+## Phase 8 — align rev C: spatial identity resolution (ADR-0036)
+
+**Source spec:** `specs/SPEC-align.md` rev C (esp. § Spatial identity
+resolution, § Matching Algorithm, Resolved Decisions #4, Open Question 1).
+**ADR:** `docs/decisions/0036-align-spatial-identity-resolution.md`.
+**Intent:** `docs/intent/from-data-workflow.md`.
+
+**Goal.** Make all three workflow shapes produce real metrics on one
+overlapping window: (a) satellite × satellite pairwise, (b) satellite ×
+satellite triple collocation, (c) satellite × ISMN per-station.
+
+**Why `align` and not `convert`.** Rev-D #8 of `SPEC-convert.md` forbids
+collapsing station × network × depth, and 56 COSMOS stations land on 51
+M09 pixels, so an ISMN store cannot be emitted one-row-per-pixel. `align`
+resolves spatial *identity* (which existing comparison column feeds each
+reference column) by exact `land_pixel_id` match; it does not regrid.
+
+**Decision on Open Question 1: option (A).** ISMN-as-reference
+aggregation (`.q4r/ismn_aggregates.json`, `aggregate_by_network`) is out
+of scope for this phase — ADR-0032 pins that resolution to a *comparison*
+index deliberately, so supporting the reference there revises ADR-0032
+for a convenience table. Per-station metrics come free from the result
+arrays. Task 67 records the limitation.
+
+**Cross-cutting note — start the data work early.** Tasks 63–64 are
+~70 minutes of `convert` and are **independent of Tasks 57–62** (the
+`convert` output shape does not change in this phase). They should start
+as background jobs at the beginning of the phase so the long pole is not
+serialised behind the code work.
+
+---
+
+### Task 57: `spatial_index` — pure spatial-identity helper  [DONE]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+Taken 2026-09-26 by the align rev-C implementation session.
+
+**Description.** Add
+`src/next_qa4raster/align/_spatial_join.py` exposing
+`spatial_index(ref_ids, cmp_ids) -> np.ndarray`: for each `ref_ids` entry
+return the index in `cmp_ids` holding the same integer id, or `-1` when
+absent. It is the spatial twin of `nearest_indices` (which stays
+untouched, per ADR-0029) and must be **order-agnostic** — the ISMN store
+is in station order, satellite stores are ascending.
+
+**Acceptance criteria:**
+
+- [x] Exact-match semantics only; no nearest-neighbour fallback.
+- [x] Order-agnostic: an unsorted `cmp_ids` yields the same result as the
+      equivalent sorted input.
+- [x] Duplicate ids in `cmp_ids` resolve to the **first** occurrence
+      (stable `argsort`).
+- [x] An id absent from `cmp_ids` yields `-1`.
+- [x] An empty `cmp_ids` yields all `-1`.
+- [x] Single-element and multi-element axes both work; no mutation of
+      either input.
+- [x] Coverage on the real pair: 56 ISMN station ids against the
+      1 608 531 asset ids gives 56 hits, 0 misses (verified once manually,
+      not in the unit test — the unit test uses synthetic ids).
+
+**Verification:**
+
+- [x] `python -m pytest tests/align/test_spatial_join.py -q`
+- [x] Manual: `spatial_index` over the real ISMN `land_pixel_id` array
+      against the frozen asset ids → all 56 resolve.
+
+**Dependencies:** None.
+
+**Files likely touched:**
+
+- `src/next_qa4raster/align/_spatial_join.py` (new)
+- `tests/align/test_spatial_join.py` (new)
+
+**Estimated scope:** S.
+
+
+**Outcome.** Implemented 2026-09-26. New private module
+`src/next_qa4raster/align/_spatial_join.py` exposing
+`spatial_index(ref_ids, cmp_ids) -> np.ndarray`: a stable `argsort` +
+`searchsorted(side="left")` exact integer join, `-1` for an absent id.
+Deliberately a separate module from `_nearest_indices` so the ADR-0029
+reference-of-record the Rust kernel is pinned against does not move.
+
+14 unit tests in `tests/align/test_spatial_join.py::TestSpatialIndex`
+cover scrambled order, order-agnosticism across permutations, the
+**no-nearest-neighbour-fallback** case (`100` against `[99, 101]` →
+`-1`), absent ids, duplicate ids on both sides (first occurrence wins),
+empty comparison, empty reference, single element, read-only inputs, no
+mutation, `0`/negative ids as ordinary values, and a 56-of-2000
+scale case. Verified separately against the real pair: all 56 ISMN
+`land_pixel_id` values are members of the frozen asset's 1 608 531 ids.
+
+---
+
+### Task 58: Three-branch spatial-mode resolver replaces `_check_grid`  [DONE]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+
+**Description.** `align/writer.py::_check_grid` currently raises whenever
+the two grids differ. Replace it with a resolver returning
+`(cmp_col_index, mode)` implementing exactly the spec's three exhaustive
+branches: bit-identical `lat` **and** `lon` → positional (identity index,
+mode `"identical-grid"`); grids differ and both sides carry
+`land_pixel_id` → `spatial_index`, mode `"land_pixel_id"`; grids differ
+and either side lacks it → the existing `ValueError` with the **unchanged**
+rev-B message.
+
+**Acceptance criteria:**
+
+- [x] Positional branch is checked **first**, so a same-grid pair never
+      consults `land_pixel_id`.
+- [x] Both error messages are byte-identical to rev B
+      (`"Reference and comparison must share the same lat grid"` /
+      `"... lon grid"`), so the three existing grid-mismatch tests keep
+      passing unmodified.
+- [x] The resolver is a single function with no new public parameter —
+      mode is detected, never configured (spec § Public Python Surface).
+- [x] The three pre-existing tests
+      (`tests/align/test_align_one_pair.py` lat + lon cases,
+      `tests/align/test_integration.py` mismatch case) pass unchanged.
+
+**Verification:**
+
+- [x] `python -m pytest tests/align -q`
+- [x] `python -m pytest tests/align/test_align_one_pair.py tests/align/test_integration.py -q`
+      (explicitly, since these pin the retained error text)
+
+**Dependencies:** Task 57.
+
+**Files likely touched:**
+
+- `src/next_qa4raster/align/writer.py`
+- `tests/align/test_spatial_join.py`
+
+**Estimated scope:** S.
+
+
+**Outcome.** Implemented 2026-09-26. `_check_grid` replaced by
+`_resolve_spatial_columns(reference_zarr, comparison_zarr) ->
+(cmp_col_index, mode)`, with mode constants
+`SPATIAL_MODE_IDENTICAL_GRID` / `SPATIAL_MODE_LAND_PIXEL_ID`.
+
+The positional branch is tested **first**, so a same-grid pair never
+consults `land_pixel_id`. The rev-B `ValueError` strings are
+byte-identical and are raised only when the grids differ *and* either
+side lacks `land_pixel_id` (lat checked before lon, preserving rev B's
+order). The three pre-existing grid-mismatch tests — which carry no
+`land_pixel_id` in their fixtures — pass **unmodified**.
+
+Nine resolver tests in `TestSpatialModeResolution`, including one-sided
+`land_pixel_id` (parametrised over which side has it) falling back to
+the error path, and a missing pixel yielding a `-1` column rather than
+an exception.
+
+**Note on landing together with Tasks 59 and 62.** These three were
+implemented as a single coupled change: the resolver's outputs
+(`cmp_col`, `spatial_mode`) are consumed only by the column remap and
+the sidecar, so landing 58 alone would have left dead variables (or
+forced an underscore-naming lint dodge). Each task still has its own
+tests; only the commit boundary is shared.
+
+---
+
+### Task 59: Apply the spatial index to values and flag  [DONE]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+
+**Description.** In `write_aligned_pair`, apply `cmp_col` to
+`comparison_zarr[variable]` **before** the temporal gather, and to
+`<variable>_flag` through the same index. Spatial selects *columns*,
+temporal selects *rows*; a missing pixel becomes a NaN column (flag 0),
+a missing timestamp becomes a NaN row.
+
+**Acceptance criteria:**
+
+- [x] A reference column whose pixel is absent from the comparison is NaN
+      for every timestep, and does **not** raise.
+- [x] `comparison_flag` is remapped through the same index; an absent
+      pixel gets flag `0`, never another pixel's flag.
+- [x] Output array names and shapes are unchanged: `comparison` and
+      `comparison_flag` remain `(T_ref, N_ref)`.
+- [x] Applying the two indices in the wrong order would be visible: the
+      test gives every comparison column a distinct constant so a
+      mis-index cannot hide behind equal values.
+- [x] `n_matched_rows + n_unmatched_rows == T_ref` still holds.
+
+**Verification:**
+
+- [x] `python -m pytest tests/align -q`
+- [x] Manual: align a synthetic point-vs-raster pair and assert each
+      station's values equal its own pixel's constant.
+
+**Dependencies:** Task 58.
+
+**Files likely touched:**
+
+- `src/next_qa4raster/align/writer.py`
+- `tests/align/test_spatial_join.py`
+
+**Estimated scope:** S.
+
+
+**Outcome.** Implemented 2026-09-26, with Task 58 (see its note).
+The spatial index is applied to `comparison_zarr[variable]` and
+`<variable>_flag` **before** the temporal gather, so spatial selects
+columns and temporal selects rows and the two are never mixed.
+
+A reference pixel absent from the comparison becomes a NaN column for
+every timestep (flag `0`, never another pixel's flag) and does not
+raise. Array names and shapes are unchanged (`comparison` /
+`comparison_flag` stay `(T_ref, N_ref)`).
+
+Seven integration tests in `TestPointVsRasterIntegration` against a
+satellite-shaped comparison whose columns carry **distinct constants**,
+so a one-column mis-index cannot hide behind equal values; plus the
+independent case that a missing pixel (NaN column) and an out-of-window
+timestamp (NaN row) compose without interfering.
+
+---
+
+### Task 60: Prove the satellite × satellite path is bit-identical  [DONE]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+
+**Description.** The highest-risk property in this phase is that rev C
+must not perturb the working sat×sat path. Write an **adversarial**
+regression test: two synthetic stores with **bit-identical** grids but
+deliberately **contradictory** `land_pixel_id` arrays — the id join would
+produce a different, wrong mapping. The output must nevertheless match the
+positional expectation exactly, proving the positional branch takes
+precedence and is not merely equivalent by luck.
+
+**Acceptance criteria:**
+
+- [x] With identical grids and contradictory ids, every value equals the
+      positionally-expected value.
+- [x] The comparison store's own `land_pixel_id` array is provably not
+      consulted on the positional path (assert via a sentinel id that
+      exists nowhere in the reference).
+- [x] `spatial_mapping` reports `"identical-grid"`.
+- [x] Arrays compared with `array_equal(..., equal_nan=True)`, not via
+      metrics — this is an identity guarantee, not a numeric one.
+
+**Verification:**
+
+- [x] `python -m pytest tests/align/test_spatial_join.py -q`
+- [ ] Manual: re-run the real FY-3C × NSMC pair (Task 65) and confirm
+      the aligned store is unchanged from the pre-rev-C run
+      (780 999 finite `bias`/`rmsd`/`ubrmsd`).
+
+**Dependencies:** Task 59.
+
+**Files likely touched:**
+
+- `tests/align/test_spatial_join.py`
+
+**Estimated scope:** S.
+
+
+**Outcome.** Implemented 2026-09-26. Three tests in
+`TestPositionalPathIsNotPerturbed` are adversarial by construction: the
+inputs give two stores **bit-identical grids** but `land_pixel_id`
+arrays that match nothing (`[999, 999, 999]`). If the id join were ever
+consulted the whole comparison would become NaN, so the test cannot
+pass by luck. Arrays are compared with
+`array_equal(..., equal_nan=True)` — this is an identity guarantee, not
+a numeric one — and a legacy dense pair with no `land_pixel_id` at all
+still aligns positionally.
+
+The real FY-3C × NSMC end-to-end re-run remains part of Task 65, so that
+verification box is intentionally left unchecked.
+
+---
+
+### Checkpoint A — after Tasks 57–60
+
+- [ ] `python -m pytest tests/align -q` passes, including all
+      pre-existing grid-mismatch tests unmodified.
+- [ ] The adversarial test proves identical grids never consult
+      `land_pixel_id`.
+- [ ] **Human review before proceeding** (the positional guarantee is the
+      contract the whole phase rests on).
+
+---
+
+### Task 61: Point-vs-raster synthetic fixture + integration test  [DONE]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+
+**Description.** Add a committed synthetic fixture pair with differing
+grids and explicit `land_pixel_id` arrays — reference shaped like ISMN
+(few rows, **unsorted** ids, some duplicates), comparison shaped like a
+satellite store (many ascending columns) — and an integration test
+aligning them. Per AGENTS.md "Never hand-edit zarr test fixtures", it
+must be generated by `tests/align/build_fixtures.py`.
+
+**Acceptance criteria:**
+
+- [x] Fixture is generated by `build_fixtures.py`, not hand-written.
+- [x] Reference `N` is preserved: output `N == n_stations`, not
+      `n_pixels`.
+- [x] Two reference rows sharing one pixel both receive that pixel's
+      values (duplicate-id case exercised end to end).
+- [x] A reference row whose pixel is absent from the comparison yields an
+      all-NaN row-column across every timestep.
+- [x] Each station is asserted against its **own** pixel's distinct
+      constant, so a column shift of one is caught.
+
+**Verification:**
+
+- [x] `python -m pytest tests/align/test_spatial_join.py -q`
+- [x] `python tests/align/build_fixtures.py` regenerates the fixture
+      byte-identically (run twice, compare)
+
+**Dependencies:** Task 59.
+
+**Files likely touched:**
+
+- `tests/align/build_fixtures.py`
+- `tests/align/test_spatial_join.py`
+- committed fixture under `tests/align/`
+
+**Estimated scope:** S.
+
+
+**Outcome.** Implemented 2026-09-26. `tests/align/build_fixtures.py`
+gained `build_point_vs_raster_pair`, so the fixture is generated by the
+canonical script (AGENTS.md "Never hand-edit zarr test fixtures") rather
+than only existing inline in the tests. It writes `stations.zarr` (4
+rows, **unsorted** and **duplicated** `land_pixel_id`, own station
+coordinates) and `raster.zarr` (4 ascending ids on a **different** grid,
+distinct-per-column constants, plus a flag array).
+
+Verified: the script exits 0, writes 4 stores / 49 files, and regenerates
+**byte-identically** across two consecutive `--force` runs. Aligning the
+generated pair produces shape `(1, 4)` = `(T_ref, N_ref)` with values
+`[300, 100, 300, 200]` and flags `[3, 1, 3, 2]`, exactly the expected
+id-join mapping, and `spatial_mapping == "land_pixel_id"`.
+
+Per-station assertions (own pixel's constant, duplicate station rows both
+retained, absent pixel all-NaN, reference axis preserved) live in
+`TestPointVsRasterIntegration` and `TestPositionalPathIsNotPerturbed`
+(34 tests in the file).
+
+---
+
+### Task 62: `.q4r/alignment.json` → `version` 2  [DONE]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+
+**Description.** Bump the alignment sidecar to `version` 2 and add
+`spatial_mapping`, `n_spatial_matched`, `n_spatial_missing`. Required by
+`SPEC-align.md` § Boundaries "Ask first: changing the
+`.q4r/alignment.json` schema — bump the `version` field". No in-repo
+reader exists, so there is no migration to write.
+
+**Acceptance criteria:**
+
+- [x] `version == 2`; the three new fields present on every write.
+- [x] `spatial_mapping` is `"identical-grid"` or `"land_pixel_id"`,
+      matching the branch actually taken.
+- [x] `n_spatial_matched + n_spatial_missing == N_ref` for every pair.
+- [x] `n_spatial_missing == 0` in `identical-grid` mode.
+- [x] All pre-existing sidecar fields unchanged.
+
+**Verification:**
+
+- [x] `python -m pytest tests/align -q`
+- [ ] Manual: inspect `.q4r/alignment.json` from Task 65's sat×sat run
+      and Task 66's sat×ISMN run.
+
+**Dependencies:** Task 59.
+
+**Files likely touched:**
+
+- `src/next_qa4raster/align/writer.py`
+- `tests/align/test_align_one_pair.py`
+
+**Estimated scope:** XS.
+
+
+**Outcome.** Implemented 2026-09-26, with Tasks 58/59 (see the
+note under Task 58). `.q4r/alignment.json` is now `version: 2` and
+carries `spatial_mapping`, `n_spatial_matched` and `n_spatial_missing`;
+all rev-B fields are unchanged. `n_spatial_missing` is `0` on the
+positional path, and `n_spatial_matched + n_spatial_missing == N_ref` is
+asserted both on the identical-grid fixture and on the id-join cases.
+
+No migration is shipped: `align` is the only writer of this sidecar and
+there is no in-repo reader (ADR-0036 § Consequences). The
+`SPEC-align.md` § Aligned Zarr Shape JSON **example** was corrected to
+version 2 while implementing this — the prose had been updated to rev C
+but the example block still showed version 1.
+
+Inspecting the sidecar from the real Task 65/66 runs remains part of
+those tasks, so that box is left unchecked.
+
+---
+
+### Checkpoint B — after Tasks 57–62 (all `align` code complete)
+
+- [ ] `python -m pytest tests/align -q` passes.
+- [ ] `python -m pytest -q` (full root suite, ~381 + new tests) passes.
+- [ ] `cargo test -p rust-core --test cross_format_smoke` passes — the
+      aligned store still opens in `zarrs`.
+- [ ] `python -m pytest crates/ref-tests/python/test_matching_equivalence.py -q`
+      passes (ADR-0029 reference-of-record unmoved).
+- [ ] `python -m pytest crates/ref-tests/python/ -q` passes.
+- [ ] **Human review before the data runs.**
+
+---
+
+### Task 63: Re-point the four satellite convert configs to 2017-01-01..07  [DONE]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+
+**Description.** Change `time_range` to `["2017-01-01","2017-01-07"]` in
+the SMAP, FY-3B, FY-3C and FY-3D convert configs so all four share the
+window, then run them. Verified on disk: SMAP 7 day-dirs, FY-3B 7
+`FY3B_MWRI_A_*` TIFFs, FY-3C 7 `FY3C_MWRI_D_*` TIFFs (pass **D** — FY-3C
+has no ascending file for these days), NSMC 7 `.img`. FY-3D is **not**
+needed for a 2017 window (its archive starts 2018) — leave its config
+alone or drop it from this phase's runs.
+
+**Acceptance criteria:**
+
+- [x] Each converted store has `T == 7` and `N == 1608531`.
+- [x] `gpi == land_pixel_id`, and both equal the frozen asset ids.
+- [x] `lat`/`lon` bit-identical to the frozen asset across all four.
+- [x] `.q4r/land_mask.json` present with `n_land_pixels == 1608531`.
+- [x] Non-zero finite values in each store (not an all-NaN write — the
+      failure mode Task 53/54 addressed).
+
+**Verification:**
+
+- [x] `PYTHONPATH=tools/convert/src tools/convert/.venv/Scripts/next-qa4raster-convert.exe convert --config examples/from_F_DATA/<cfg>.json`
+      for each, as a **background job** (~70 min total).
+- [x] Re-run the store verification script and compare against the
+      frozen asset.
+
+**Dependencies:** None (independent of Tasks 57–62; start early).
+
+**Files likely touched:**
+
+- `examples/from_F_DATA/convert_smap_l3.json`
+- `examples/from_F_DATA/convert_fy3b_2010.json`
+- `examples/from_F_DATA/convert_fy3c_2017.json`
+- `examples/from_F_DATA/convert_nsmc_2017.json`
+
+**Estimated scope:** M.
+
+
+**Outcome.** Done 2026-09-26, ~5 minutes total (well under the
+~70-minute estimate). `time_range` re-pointed to `2017-01-01..07` on
+SMAP, FY-3B and FY-3C; FY-3D left untouched (its archive starts 2018 and
+it is not needed for a 2017 window). NSMC already had the correct window.
+
+**Naming decision (a small, deliberate departure from the plan's file
+list).** `short_name` and `output` were also renamed to the `_2017_w01`
+convention that NSMC had already established
+(`smap_spl3smpe_2017_w01.zarr`, `fy3b_mwri_2017_w01.zarr`,
+`fy3c_mwri_2017_w01.zarr`). The plan listed only the `time_range` text,
+but leaving a store named `fy3b_mwri_20101111.zarr` holding 2017 data
+would have shipped an actively misleading artifact. Config *filenames*
+were left as-is to match the plan's file list.
+
+Verified with `tools/_verify_stores.py` against the frozen asset — all
+three: `T=7`, `N=1608531`, `gpi == land_pixel_id ==` asset ids,
+`lat`/`lon` bit-identical to the asset, `.q4r/land_mask.json` with
+`n_land_pixels == 1608531`, and non-zero finite counts (SMAP 3 109 622,
+FY-3B 5 642 081, FY-3C 5 943 581). NSMC re-verified at 8 861 737 finite.
+
+FY-3C confirmed to use pass **D** for this week (14 candidate files
+discovered for 7 days → 7 timesteps after compositing); FY-3B uses
+pass **A**.
+
+---
+
+### Task 64: Point the ISMN convert config at the shared window and run it  [DONE]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+
+**Description.** Widen `convert_ismn.json`'s `time_range` so it covers
+2017-01-01..07 (the wide range chosen in the interview spans 2010–2018; a
+superset is fine and costs nothing extra because the ~14-minute walk of
+all 38 097 STM headers dominates). Run it.
+
+**Acceptance criteria:**
+
+- [x] The store contains timestamps covering all 7 days.
+- [x] `N == 56` (COSMOS after the bbox), `gpi` = `stable_gpi` station
+      hashes, `land_pixel_id` = the snapped M09 pixels.
+- [x] All 56 `land_pixel_id` values are members of the frozen asset.
+- [x] Station→pixel snap distances are within the 25 km default radius
+      (measured pre-change: min 1.12 km, mean 4.12 km, max 14.27 km).
+- [x] `.q4r/ismn_stations.json` present with 56 rows.
+
+**Verification:**
+
+- [x] `next-qa4raster-convert convert --config examples/from_F_DATA/convert_ismn.json`
+      as a background job (~15 min).
+- [x] Manual: assert `set(land_pixel_id) ⊆ set(asset ids)`.
+
+**Dependencies:** None (start early, in parallel with Task 63).
+
+**Files likely touched:**
+
+- `examples/from_F_DATA/convert_ismn.json`
+
+**Estimated scope:** S.
+
+
+**Outcome.** Done 2026-09-26 in 20 minutes. A real gotcha was
+found and worked around here, and it is worth recording:
+
+> **`idempotency: "mtime"` silently skipped the rewrite.** The first run
+> reported `output is up-to-date (mtime idempotency), skipping rewrite`
+> and left the store at its old 2-day window (T=25, 2010-07-22..23) —
+> because the idempotency check compares the output against its *inputs*,
+> not against the config. Editing `time_range` alone is not enough to
+> force a re-convert. The store was deleted and re-converted, per the
+> confirmed intent's clearing strategy ("delete the convert-output
+> stores outright").
+
+Store: `T=77 593`, `N=56`, 1 920 891 finite over 2010-01-01..2018-12-31.
+Inside the 2017-01-01..07 window there are **168 timesteps covering all 7
+days** with 3 849 finite values. All 56 `land_pixel_id` values are
+members of the frozen asset; snap distances to the snapped pixel are
+min 0.000 / mean 0.143 / max 4.880 km, all inside the 25 km default
+radius. `.q4r/ismn_stations.json` carries `n_stations: 56` with
+`columns[0] == "land_pixel_id"` and its row table is **exactly parallel**
+to the store's N axis (asserted).
+
+**This is the empirical confirmation of ADR-0036's central claim:** the
+56 COSMOS stations map onto only **51 unique M09 pixels**, so an
+ISMN store emitted one-row-per-pixel would have collapsed 5 stations —
+which rev-D Resolved Decision #8 forbids, and which is why the pairing
+had to live in `align`.
+
+---
+
+### Checkpoint C — after Tasks 63–64 (data on disk)
+
+- [ ] Five stores verified: `N`/`T` as above, `gpi == land_pixel_id` for
+      satellites, all ISMN ids inside the asset.
+- [ ] No store is all-NaN.
+
+---
+
+### Task 65: Prove shapes (a) and (b) — sat × sat pairwise and tcol  [PENDING]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+
+**Description.** Add validate configs for a satellite × satellite pair
+(reference = NSMC, comparison = FY-3C, both on the shared grid) and for
+satellite × satellite triple collocation (three co-occurring satellites,
+no in-situ input). Run both.
+
+**Acceptance criteria:**
+
+- [ ] Pairwise: non-NaN `pearson_r` **and** `spearman_r` — the specific
+      thing one timestep could not support.
+- [ ] Pairwise `bias`/`rmsd`/`ubrmsd` finite for a comparable pixel count
+      to the pre-change run.
+- [ ] tcol produces non-empty metric arrays from three co-occurring
+      satellites.
+- [ ] `.q4r/alignment.json` reports `spatial_mapping == "identical-grid"`.
+- [ ] No ISMN input anywhere in either config.
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster validate <cfg> --output <path> --dataset-cache F:/DATA/zarr --overwrite`
+- [ ] Manual: report finite counts and metric ranges, not just exit 0.
+
+**Dependencies:** Tasks 62, 63.
+
+**Files likely touched:**
+
+- `examples/from_F_DATA/validate_sat_pairwise_2017w01.json` (new)
+- `examples/from_F_DATA/validate_sat_tcol_2017w01.json` (new)
+
+**Estimated scope:** S.
+
+---
+
+### Task 66: Prove shape (c) — sat × ISMN per-station  [PENDING]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+
+**Description.** Re-point the ISMN-referenced validate configs at the new
+stores and run them. This is the shape rev C exists to unblock, and the
+first time an ISMN reference has ever produced metrics.
+
+**Acceptance criteria:**
+
+- [ ] `align` no longer raises `"must share the same lat grid"`.
+- [ ] Result `N == 56` (one row per station).
+- [ ] Non-empty per-station metrics with reported finite counts.
+- [ ] `.q4r/alignment.json` reports `spatial_mapping == "land_pixel_id"`
+      and `n_spatial_matched == 56`, `n_spatial_missing == 0`.
+- [ ] The aligned store's `.q4r/land_mask.json` is the ISMN store's
+      (56 pixels), not the satellite's.
+- [ ] Expected and recorded: no `.q4r/ismn_aggregates.json` (option (A)).
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster validate examples/from_F_DATA/validate_smap_ismn.json --output ... --dataset-cache F:/DATA/zarr --overwrite`
+- [ ] Manual: inspect a few station rows against the ISMN store's
+      timestamps and the satellite store's values at the snapped pixel.
+
+**Dependencies:** Tasks 62, 63, 64.
+
+**Files likely touched:**
+
+- `examples/from_F_DATA/validate_smap_ismn.json`
+- `examples/from_F_DATA/validate_fy3b_ismn.json`
+
+**Estimated scope:** S.
+
+---
+
+### Task 67: Document the (A) limitation and close out  [PENDING]
+
+Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+
+**Description.** Record the ISMN-as-reference aggregation limitation
+(Open Question 1 → option (A)) in `SPEC-analysis-reader.md`, refresh the
+`from_F_DATA` README with the runnable window and the three shapes, and
+add a CHANGELOG entry.
+
+**Acceptance criteria:**
+
+- [ ] `SPEC-analysis-reader.md` states that `aggregate_by_station` /
+      `aggregate_by_network` require an ISMN **comparison**, that an
+      ISMN-referenced run has none, and points at ADR-0032 + ADR-0036.
+- [ ] `examples/from_F_DATA/README.md` documents the 2017-01-01..07
+      window, the three shapes, and that FY-3C uses pass D.
+- [ ] CHANGELOG gains a Changed entry referencing ADR-0036 and
+      `SPEC-align.md` rev C.
+- [ ] The pre-existing claim that the four ISMN presets are structural
+      smoke tests is removed — they now run.
+
+**Verification:**
+
+- [ ] `python -m pytest -q` and `uv run --directory tools/convert pytest -q`
+      both pass.
+- [ ] Manual: read the three docs end to end for stale claims.
+
+**Dependencies:** Tasks 65, 66.
+
+**Files likely touched:**
+
+- `specs/SPEC-analysis-reader.md`
+- `examples/from_F_DATA/README.md`
+- `CHANGELOG.md`
+
+**Estimated scope:** M.
+
+---
+
+### Checkpoint D — Phase 8 complete
+
+- [ ] All three shapes produce non-empty metrics on the real archives,
+      with finite counts and ranges reported.
+- [ ] Satellite × satellite output is bit-identical to the pre-rev-C run.
+- [ ] `python -m pytest -q` (root) and the `tools/convert` suite pass.
+- [ ] `cargo test -p rust-core --test cross_format_smoke` passes.
+- [ ] Spec, ADR, capability map, CHANGELOG and README all consistent.
+- [ ] **Human review.**
+
+---

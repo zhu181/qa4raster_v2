@@ -199,7 +199,9 @@ def test_align_one_pair_writes_alignment_sidecar(build_tiny_synthetic, tmp_path)
     align_one_pair(g_ref, g_cmp, out, "soil_moisture", 12.0)
 
     payload = read_alignment_json(out)
-    assert payload["version"] == 1
+    # rev C (per ADR-0036) bumped the sidecar to version 2 and added the
+    # spatial keys. SPEC-align.md § Boundaries requires the bump.
+    assert payload["version"] == 2
     assert payload["variable"] == "soil_moisture"
     assert payload["window_hours"] == 12.0
     assert payload["n_reference_timesteps"] == 5
@@ -209,6 +211,15 @@ def test_align_one_pair_writes_alignment_sidecar(build_tiny_synthetic, tmp_path)
     assert payload["aligner_version"].startswith("next_qa4raster ")
     # ISO-format aligned_at: parsable as a string.
     assert isinstance(payload["aligned_at"], str)
+
+    # rev C spatial keys. This fixture is an identical-grid pair, so the
+    # positional branch is taken and nothing can be missing. The spatial
+    # counts describe the N (pixel) axis, not the T axis.
+    assert payload["spatial_mapping"] == "identical-grid"
+    assert payload["n_spatial_matched"] == 3
+    assert payload["n_spatial_missing"] == 0
+    n_pixels = zarr.open_group(str(out), mode="r")["lat"].shape[0]
+    assert payload["n_spatial_matched"] + payload["n_spatial_missing"] == n_pixels
 
 
 def test_align_one_pair_writes_inherits_from_provenance(build_tiny_synthetic, tmp_path):

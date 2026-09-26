@@ -35,6 +35,7 @@ import numpy as np
 import zarr
 
 from next_qa4raster.align._nearest_indices import nearest_indices
+from next_qa4raster.align._spatial_join import spatial_index
 
 #: Default chunk size along the time axis for the variable arrays
 #: (``reference``, ``comparison``, optional ``comparison_flag``).
@@ -55,18 +56,76 @@ VARIABLE_PIXEL_CHUNK = 256
 LAND_MASK_FILENAME = "land_mask.json"
 
 
-def _check_grid(reference_zarr: zarr.Group, comparison_zarr: zarr.Group) -> None:
-    """Raise ``ValueError`` if the two input grids differ. Pair
-    alignment only makes sense when the two datasets share the
-    same grid (SPEC-align.md § Code Style)."""
+#: ``.q4r/alignment.json`` ``spatial_mapping`` value for a pair whose
+#: grids are bit-identical (rev C, per ADR-0036). The positional path.
+SPATIAL_MODE_IDENTICAL_GRID = "identical-grid"
+
+#: ``.q4r/alignment.json`` ``spatial_mapping`` value for a pair resolved
+#: by exact ``land_pixel_id`` join (rev C, per ADR-0036).
+SPATIAL_MODE_LAND_PIXEL_ID = "land_pixel_id"
+
+#: The comparison-side key used for the spatial join.
+LAND_PIXEL_ID_ARRAY = "land_pixel_id"
+
+
+def _resolve_spatial_columns(
+    reference_zarr: zarr.Group,
+    comparison_zarr: zarr.Group,
+) -> tuple[np.ndarray, str]:
+    """Return ``(cmp_col_index, mode)`` mapping each **reference**
+    column to the **comparison** column that supplies its values.
+
+    Three exhaustive branches (``SPEC-align.md`` rev C § Spatial
+    identity resolution, per ADR-0036):
+
+    1. ``lat`` **and** ``lon`` bit-identical → positional: column *k*
+       ↔ column *k*. The satellite × satellite path, unchanged from
+       rev B and deliberately checked first so rev C cannot perturb it.
+    2. Grids differ **and** both sides carry ``land_pixel_id`` → exact
+       id join. Entry ``k`` is the comparison column whose pixel id
+       equals ``reference.land_pixel_id[k]``, or ``-1`` when the
+       reference has a pixel the comparison lacks (that column becomes
+       all-NaN; it is not an error).
+    3. Grids differ **and** either side lacks ``land_pixel_id`` → the
+       rev-B ``ValueError``, retained with byte-identical messages so a
+       genuinely incompatible pair stays a loud failure rather than
+       silently producing a NaN-filled store.
+
+    The mode is **detected, never configured**: every input pair lands
+    in exactly one branch, so there is no way for a caller to assert a
+    mode the data does not support.
+
+    Raises:
+        ValueError: in branch 3 only, with the same message rev B
+            raised.
+    """
     ref_lat = np.asarray(reference_zarr["lat"][:])
     cmp_lat = np.asarray(comparison_zarr["lat"][:])
     ref_lon = np.asarray(reference_zarr["lon"][:])
     cmp_lon = np.asarray(comparison_zarr["lon"][:])
-    if not np.array_equal(ref_lat, cmp_lat):
-        raise ValueError("Reference and comparison must share the same lat grid")
-    if not np.array_equal(ref_lon, cmp_lon):
+
+    # Branch 1 — positional. Checked first, on purpose.
+    if np.array_equal(ref_lat, cmp_lat) and np.array_equal(ref_lon, cmp_lon):
+        return np.arange(ref_lat.shape[0], dtype=np.int64), SPATIAL_MODE_IDENTICAL_GRID
+
+    # Branch 3 — no usable join key: keep rev B's loud failure, in the
+    # same lat-then-lon order, so existing callers and tests match.
+    can_join = LAND_PIXEL_ID_ARRAY in reference_zarr.array_keys() and (
+        LAND_PIXEL_ID_ARRAY in comparison_zarr.array_keys()
+    )
+    if not can_join:
+        if not np.array_equal(ref_lat, cmp_lat):
+            raise ValueError("Reference and comparison must share the same lat grid")
         raise ValueError("Reference and comparison must share the same lon grid")
+
+    # Branch 2 — exact land_pixel_id join.
+    return (
+        spatial_index(
+            np.asarray(reference_zarr[LAND_PIXEL_ID_ARRAY][:]),
+            np.asarray(comparison_zarr[LAND_PIXEL_ID_ARRAY][:]),
+        ),
+        SPATIAL_MODE_LAND_PIXEL_ID,
+    )
 
 
 def _pkg_version() -> str:
@@ -105,15 +164,29 @@ def _write_alignment_sidecar(
     n_cmp: int,
     n_matched: int,
     n_unmatched: int,
+    spatial_mode: str,
+    n_spatial_matched: int,
+    n_spatial_missing: int,
 ) -> None:
     """Write the ``.q4r/alignment.json`` and ``.q4r/inherits-from/``
     sidecars onto the freshly-published zarr group. The schema is
-    pinned in ``SPEC-align.md`` § Aligned Zarr Shape."""
+    pinned in ``SPEC-align.md`` § Aligned Zarr Shape.
+
+    ``version`` 2 (rev C, per ADR-0036) adds ``spatial_mapping``,
+    ``n_spatial_matched`` and ``n_spatial_missing`` so a result records
+    which pairing produced it. ``spatial_mapping`` is
+    ``"identical-grid"`` or ``"land_pixel_id"``.
+
+    The bump is a deliberate "Ask first" item in ``SPEC-align.md``
+    § Boundaries. No in-repo reader exists — ``align`` is the only
+    writer — so there is no migration to ship; an out-of-repo consumer
+    pinned to version 1 simply sees three extra keys.
+    """
     q4r = tmp / ".q4r"
     q4r.mkdir(parents=True, exist_ok=True)
 
     payload = {
-        "version": 1,
+        "version": 2,
         "reference": str(Path(reference_path).resolve()),
         "comparison": str(Path(comparison_path).resolve()),
         "variable": variable,
@@ -122,6 +195,9 @@ def _write_alignment_sidecar(
         "n_comparison_timesteps": int(n_cmp),
         "n_matched_rows": int(n_matched),
         "n_unmatched_rows": int(n_unmatched),
+        "spatial_mapping": spatial_mode,
+        "n_spatial_matched": int(n_spatial_matched),
+        "n_spatial_missing": int(n_spatial_missing),
         "aligned_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "aligner_version": "next_qa4raster " + _pkg_version(),
     }
@@ -208,28 +284,53 @@ def write_aligned_pair(
             Resolved Decisions OQ2).
 
     Returns:
-        A dict suitable for the ``.q4r/alignment.json`` sidecar:
-        ``{"n_reference_timesteps": ..., "n_comparison_timesteps":
-        ..., "n_matched_rows": ..., "n_unmatched_rows": ...}``.
+        A dict with the four row-count keys that the ``.q4r/alignment.json``
+        sidecar also carries (``n_reference_timesteps``,
+        ``n_comparison_timesteps``, ``n_matched_rows``,
+        ``n_unmatched_rows``). The sidecar additionally records
+        provenance (paths, timestamps, version) and the rev-C spatial
+        keys; this return value is the summary subset, and its key set
+        is pinned by ``tests/align/test_align_one_pair.py``.
 
     Raises:
-        ValueError: if the reference and comparison have
-            different lat / lon arrays (different grids).
+        ValueError: if the two inputs are on different grids **and**
+            at least one of them lacks ``land_pixel_id``, so no spatial
+            identity can be resolved. A pair whose grids differ but
+            which carries ``land_pixel_id`` on both sides is aligned by
+            exact id join instead (rev C, per ADR-0036).
     """
     ref_time_ns = np.asarray(reference_zarr["time"][:]).astype("int64")
     cmp_time_ns = np.asarray(comparison_zarr["time"][:]).astype("int64")
 
-    _check_grid(reference_zarr, comparison_zarr)
+    # Spatial identity resolution FIRST (rev C, per ADR-0036): decide
+    # which comparison column feeds each reference column. Spatial
+    # selects COLUMNS; the temporal step below selects ROWS. Applying
+    # them in the other order would silently mismatch without any shape
+    # check catching it.
+    cmp_col, spatial_mode = _resolve_spatial_columns(reference_zarr, comparison_zarr)
+    n_spatial_missing = int((cmp_col < 0).sum())
 
     win_ns = int(float(window_hours) * 3_600_000_000_000)
     best = nearest_indices(ref_time_ns, cmp_time_ns, win_ns)
 
-    cmp_values = np.asarray(comparison_zarr[variable][:])  # (T_cmp, N)
+    cmp_values = np.asarray(comparison_zarr[variable][:])  # (T_cmp, N_cmp)
     cmp_flag = (
         np.asarray(comparison_zarr[f"{variable}_flag"][:])
         if f"{variable}_flag" in comparison_zarr.array_keys()
         else None
     )
+
+    # Apply the spatial index to the comparison's columns. A reference
+    # pixel with no counterpart becomes a NaN column for every row;
+    # its flag is 0 (unmatched), never another pixel's flag.
+    safe_col = np.where(cmp_col >= 0, cmp_col, 0)
+    cmp_values = cmp_values[:, safe_col]
+    if n_spatial_missing:
+        cmp_values[:, cmp_col < 0] = np.nan
+    if cmp_flag is not None:
+        cmp_flag = cmp_flag[:, safe_col]
+        if n_spatial_missing:
+            cmp_flag[:, cmp_col < 0] = 0
 
     n_ref = ref_time_ns.shape[0]
     n_pix = reference_zarr["lat"].shape[0]
@@ -300,6 +401,9 @@ def write_aligned_pair(
             n_cmp=cmp_time_ns.shape[0],
             n_matched=n_matched,
             n_unmatched=n_unmatched,
+            spatial_mode=spatial_mode,
+            n_spatial_matched=n_pix - n_spatial_missing,
+            n_spatial_missing=n_spatial_missing,
         )
 
         # Sparse land-pixel form (rev B, per ADR-0031): carry the

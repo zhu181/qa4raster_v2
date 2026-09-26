@@ -13,7 +13,7 @@
       "network_filter": ["COSMOS"]
     }
   },
-  "time_range": ["2010-07-22", "2010-07-23"],
+  "time_range": ["2010-01-01", "2018-12-31"],
   "chunk_hint_pixels": 256,
   "idempotency": "mtime",
   "output": "F:/DATA/zarr/ismn_cosmos.zarr"

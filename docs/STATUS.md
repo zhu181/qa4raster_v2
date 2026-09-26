@@ -6,12 +6,29 @@
 > `docs/decisions/`.
 
 **Snapshot:** v1 is ready to ship. All **58** implementation tasks in
-`tasks/todo.md` are `[DONE]` — including the last two (Tasks 55 and 56),
-which were filed by the 2026-09-25 Phase 6 records reconciliation and
-closed the same day. Test suites pass locally on Windows; the Linux CI
-row is owned by the GitHub Actions matrix. The release workflow
-(`.github/workflows/release.yml`) is in place; the only manual owner-side
-step before the first tag is the PyPI trusted-publisher configuration.
+`tasks/todo.md` Phases 1–7 are `[DONE]` — including the last two (Tasks
+55 and 56), which were filed by the 2026-09-25 Phase 6 records
+reconciliation and closed the same day. Test suites pass locally on
+Windows; the Linux CI row is owned by the GitHub Actions matrix. The
+release workflow (`.github/workflows/release.yml`) is in place; the only
+manual owner-side step before the first tag is the PyPI trusted-publisher
+configuration.
+
+> **In flight — `tasks/todo.md` § Phase 8 (Tasks 57–67, `[PENDING]`).**
+> Not part of the v1 release; v1 is unaffected and still ready to ship.
+> `align` rev C adds **spatial identity resolution** so an ISMN point
+> reference (N = 56 stations) can pair with a satellite raster comparison
+> (N = 1 608 531 M09 land pixels) by exact `land_pixel_id` match. Today
+> all four `examples/from_F_DATA` validate presets fail at the first pair
+> with `ValueError: Reference and comparison must share the same lat
+> grid`; Phase 8 unblocks them, so the satellite × ISMN and
+> satellite × satellite triple-collocation workflow shapes can run on one
+> overlapping window (2017-01-01..07). Satellite × satellite pairwise
+> already works and is required to stay **bit-identical** (Task 60 is the
+> adversarial regression test). Design:
+> `specs/SPEC-align.md` rev C +
+> `docs/decisions/0036-align-spatial-identity-resolution.md`; intent:
+> `docs/intent/from-data-workflow.md`. Test counts below are pre-Phase-8.
 
 **Read this before trusting any test count below:** the per-metric
 reference package `crates/ref-tests/references/` (import name

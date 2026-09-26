@@ -1,6 +1,6 @@
 {
   "dataset": {
-    "short_name": "fy3c_mwri_20170101",
+    "short_name": "fy3c_mwri_2017_w01",
     "reader": "geo_raster_file",
     "storage_path": "F:/DATA/验证数据/卫星数据",
     "variable": "sm",
@@ -16,18 +16,19 @@
         "dy": 0.1,
         "crs": "EPSG:4326"
       },
+      "regrid_target_grid": "smap_9km_ease_grid_2",
       "path_template": "FY3{sat}/{year}/FY3{sat}_MWRI_{pass}_{date}.TIFF",
       "filename_glob": "*.TIFF",
       "date_regex": "(20\\d{2})(\\d{2})(\\d{2})",
       "date_groups": {"year": 1, "month": 2, "day": 3},
       "date_format": "%Y%m%d",
-      "template_vars": {"sat": "C", "pass": "A"},
+      "template_vars": {"sat": "C", "pass": "D"},
       "fill_value": null,
       "parallel_io": {"enabled": true, "max_workers": 4}
     }
   },
-  "time_range": ["2017-01-01", "2017-01-01"],
+  "time_range": ["2017-01-01", "2017-01-07"],
   "chunk_hint_pixels": 256,
   "idempotency": "mtime",
-  "output": "F:/DATA/zarr/fy3c_mwri_20170101.zarr"
+  "output": "F:/DATA/zarr/fy3c_mwri_2017_w01.zarr"
 }

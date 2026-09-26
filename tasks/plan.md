@@ -720,3 +720,195 @@ After this plan is approved:
    Python tasks) must pass before moving to the next task.
 5. Phase checkpoints in this document are explicit human-review
    gates. Do not skip them.
+
+---
+---
+
+# Phase 8 — align rev C: spatial identity resolution
+
+> **Filed 2026-09-26.** Follows the completed v1 plan above (Phases 1–7,
+> all 58 tasks `[DONE]`). Task numbering continues at **57** — the highest
+> plain number in `tasks/todo.md` is 56 (58 headings = 56 numbers + the
+> suffixed `24b` and `45a`, with 24 and 45 each appearing twice).
+>
+> Everything above this line describes shipped v1 work. Nothing in it is
+> replanned or superseded; Phase 8 only adds.
+
+## Overview
+
+The four `examples/from_F_DATA` validate presets all fail identically:
+
+```
+Pipeline error: align stage failed: reference_driven failed at pair 0
+writing ...\ismn_vs_smap.zarr: ValueError: Reference and comparison
+must share the same lat grid
+```
+
+Every preset uses ISMN as the **reference**, and `IsmnStmReader` emits
+one row per station (N = 56) while the satellite stores emit one row per
+SMAP M09 land pixel (N = 1 608 531). `align` rev B demanded bit-identical
+`lat`/`lon`, so the pair was rejected before any metric ran.
+
+Meanwhile the satellite × satellite path **already works** and is
+verified end-to-end: FY-3C × NSMC on 2017-01-01 aligned 1 pair with
+780 999 finite `bias`/`rmsd`/`ubrmsd`.
+
+Phase 8 makes `align` resolve **spatial identity** — which existing
+comparison column feeds each reference column — by exact `land_pixel_id`
+match, while leaving the satellite × satellite path bit-for-bit
+untouched. Source spec: `specs/SPEC-align.md` rev C. ADR:
+`docs/decisions/0036-align-spatial-identity-resolution.md`.
+
+**Deliverable:** all three workflow shapes from
+`docs/intent/from-data-workflow.md` produce real metrics on one
+overlapping window (2017-01-01..07): (a) sat × sat pairwise,
+(b) sat × sat triple collocation, (c) sat × ISMN per-station.
+
+## Architecture Decisions
+
+1. **The module is `align`, not `convert`.** Rev-D #8 of
+   `SPEC-convert.md` forbids collapsing station × network × depth, and 56
+   COSMOS stations land on 51 M09 pixels — so "emit ISMN on the full
+   1 608 531-row grid" is architecturally impossible. `align` is the
+   module that already pairs one store's axis against another's.
+2. **Keyed on `land_pixel_id`**, not coordinates and not a fresh
+   nearest-neighbour search. `convert` already resolved each station to
+   its M09 pixel via `nearest_land_pixel` and recorded it; joining on that
+   integer is exact, cheap, and reproducible. A second spatial search at
+   align time could disagree with the recorded one and nothing would flag
+   it.
+3. **Mode is detected, not configured.** Three exhaustive branches:
+   identical grids → positional; differing + `land_pixel_id` both sides →
+   id join; differing + missing it → the rev-B `ValueError`, retained.
+4. **`nearest_indices` is untouched.** Spatial identity lives in a
+   separate private helper so the ADR-0029 reference-of-record that
+   `ref-tests` pins the Rust kernel against does not move.
+5. **`.q4r/alignment.json` → `version` 2** with `spatial_mapping`,
+   `n_spatial_matched`, `n_spatial_missing`. No in-repo reader exists, so
+   there is no migration to write.
+6. **Open Question 1 → option (A).** ISMN-as-reference aggregation
+   (`.q4r/ismn_aggregates.json`, `aggregate_by_network`) is out of scope.
+   ADR-0032 pins that resolution to a *comparison* index deliberately, so
+   supporting the reference there revises ADR-0032 for a convenience
+   table. Per-station metrics come free from the result arrays. Recorded
+   in Task 67.
+
+## Dependency Graph
+
+```
+Task 57  spatial_index (pure helper)
+   │
+   ▼
+Task 58  three-branch mode resolver (replaces _check_grid)
+   │
+   ▼
+Task 59  apply spatial index to values + flag
+   │
+   ├──────────────────┐
+   ▼                  ▼
+Task 60  sat×sat    Task 61  point-vs-raster
+  no-regression       fixture + integration
+  (adversarial)          │
+   │                     │
+   └────────┬────────────┘
+            ▼
+        Task 62  alignment.json → version 2
+            │
+     [Checkpoint B: all align code complete]
+
+Task 63  satellite convert configs ──┐   (independent of 57–62;
+Task 64  ISMN convert config ────────┤    start EARLY, ~70 min)
+                                     │
+     [Checkpoint C: data on disk]    │
+                        ┌────────────┘
+                        ▼
+                  Task 65  shapes (a) + (b)
+                        │
+                  Task 66  shape (c)
+                        │
+                  Task 67  docs + CHANGELOG
+                        │
+                  [Checkpoint D: phase complete]
+```
+
+Implementation order is bottom-up: the pure helper first (task 57 is
+testable in isolation with synthetic ids and no I/O), then the resolver,
+then the write path. Tasks 63–64 form a second, independent track.
+
+## Task List
+
+| # | Task | Deps | Scope |
+|---|---|---|---|
+| 57 | `spatial_index` pure helper + unit tests | — | S |
+| 58 | Three-branch mode resolver replaces `_check_grid` | 57 | S |
+| 59 | Apply spatial index to values + flag | 58 | S |
+| 60 | Prove sat × sat bit-identical (adversarial) | 59 | S |
+| — | **Checkpoint A** — human review of the positional guarantee | 57–60 | — |
+| 61 | Point-vs-raster fixture + integration test | 59 | S |
+| 62 | `.q4r/alignment.json` → `version` 2 | 59 | XS |
+| — | **Checkpoint B** — all align code complete, full suites green | 57–62 | — |
+| 63 | Satellite convert configs → 2017-01-01..07, run | — | M |
+| 64 | ISMN convert config, run | — | S |
+| — | **Checkpoint C** — five stores verified on disk | 63–64 | — |
+| 65 | Shapes (a) sat × sat pairwise + (b) tcol | 62, 63 | S |
+| 66 | Shape (c) sat × ISMN per-station | 62, 63, 64 | S |
+| 67 | Document the (A) limitation + CHANGELOG + README | 65, 66 | M |
+| — | **Checkpoint D** — phase complete | all | — |
+
+Full acceptance criteria, verification steps, dependencies, and files
+live in `tasks/todo.md` § Phase 8.
+
+## Risks and Mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| The id-join silently changes sat × sat results | **High** — would invalidate the working path | Task 60 is adversarial by construction: identical grids with *deliberately contradictory* `land_pixel_id` arrays. If the positional branch were skipped the output would be wrong, so the test cannot pass by luck. |
+| Spatial and temporal indices applied in the wrong order | **High** — silent transposed mismatch no shape check catches | Task 59 gives every comparison column a distinct constant, so a column shift is visible. Spec § Code Style carries an explicit note. |
+| A missing pixel silently becomes a borrowed value | Medium | Task 59 asserts a NaN column with flag 0; spec distinguishes `nearest_indices == -1` (NaN **row**) from `spatial_index == -1` (NaN **column**). |
+| The rev-B error text drifts, breaking 3 pinned tests | Medium | Task 58 requires byte-identical messages and names the three tests explicitly. |
+| `.q4r/alignment.json` schema change breaks a consumer | Low | No in-repo reader exists. Version bumped to 2 and documented in the ADR. |
+| A convert run produces an all-NaN store | Medium | Happened twice already (Tasks 53/54 — unreachable HDF5 branch, `loaded` unpacking). Task 63 asserts non-zero finite counts, not just exit 0. |
+| FY-3C pass letter differs in 2017 | Medium | Verified: FY-3C has only pass **D** in 2017-01 (`FY3C_MWRI_D_2017010{1..7}.TIFF`); FY-3B has pass **A**. FY-3D starts 2018 and is not needed. |
+| The ISMN header walk (~14 min) is serialised behind code work | Medium | Task 64 is a background job started at the phase's start, not inline. |
+| Align reads full `(7, 1 608 531)` arrays | Low | float64 is ~90 MB per array — comfortably in memory. Not optimised, deliberately. |
+| (B) turns out to be needed for network aggregates after all | Low | Recorded as Open Question 1 + ADR-0036 consequence; a clean follow-up, not a blocker. |
+
+## Parallelization Opportunities
+
+- **Track 1 (align code):** Tasks 57 → 58 → 59 → {60, 61} → 62. Strictly
+  sequential through 59; 60 and 61 are independent of each other.
+- **Track 2 (data):** Tasks 63 and 64 are **independent of Track 1** —
+  this phase does not change `convert`'s output shape. They are ~70
+  minutes of compute and should start as background jobs at the beginning
+  of the phase so the long pole runs behind the code work.
+- **After Checkpoint B and C**, Tasks 65 and 66 are independent of each
+  other and can run concurrently.
+- Task 67 depends on both 65 and 66.
+
+## Open Questions
+
+1. **(Resolved as (A), pending user confirmation.)** Should the ISMN
+   aggregation path support ISMN as the *reference*? Recommended and
+   planned as **out of scope**: ADR-0032 § Decision items 2–3 key that
+   resolution to a comparison index deliberately, and the existing
+   `KeyError` message already names the workaround
+   (`aggregate_by_pixel`). Option (B) — also follow `reference.txt` —
+   remains a clean follow-up if network-level tables are needed for the
+   write-up.
+2. **Deferred by design:** whether to widen the window from 7 days to the
+   full month once all three shapes are green. Not planned; the 7-day
+   window is the confirmed intent, and widening multiplies convert cost
+   by ~4×.
+
+## Handoff
+
+1. `tasks/todo.md` § Phase 8 is the canonical task list for this phase.
+2. Implementation proceeds via `incremental-implementation` +
+   `test-driven-development`, one thin slice per task. Task 57 is pure
+   and I/O-free — start there.
+3. Every commit message references `SPEC-align.md` rev C and ADR-0036,
+   per AGENTS.md "Always".
+4. Checkpoints A–D are explicit human-review gates. Do not skip them.
+5. Before touching `writer.py`, re-read `SPEC-align.md` § Spatial identity
+   resolution and § Matching Algorithm — the index-order note is the
+   easiest thing in this phase to get wrong.

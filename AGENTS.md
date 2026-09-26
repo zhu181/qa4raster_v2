@@ -36,7 +36,7 @@ next_qa4raster/
 │   ├── SPEC-rust-core.md      ← build order 2/8 — Rust metric kernel + streaming (APPROVED, OQ3 revised v2; rev per ADR-0031)
 │   ├── SPEC-pyo3-bindings.md  ← build order 3/8 — Python FFI surface (APPROVED)
 │   ├── SPEC-convert.md        ← build order 1/8 — per-dataset zarr converter (APPROVED, rev E per ADR-0031)
-│   ├── SPEC-align.md          ← build order 4/8 — pair-aligned zarr producer (APPROVED, rev B per ADR-0031)
+│   ├── SPEC-align.md          ← build order 4/8 — pair-aligned zarr producer (APPROVED, rev C per ADR-0036)
 │   ├── SPEC-preprocess.md     ← build order 5/8 — optional CDF / anomaly transforms (APPROVED, rev C per ADR-0031)
 │   ├── SPEC-ref-tests.md      ← build order 6/8 — integration gate (APPROVED)
 │   ├── SPEC-analysis-reader.md← build order 7/8 — user-facing Python surface (APPROVED, rev per ADR-0031)
@@ -46,13 +46,27 @@ next_qa4raster/
 
 The crate workspace (`crates/rust-core/`, `crates/pyo3-bindings/`,
 `crates/ref-tests/`) **exists and is implemented**. All **58** tasks in
-`tasks/todo.md` are `[DONE]`. The last two were filed by the 2026-09-25
-records reconciliation and closed the same day: **Task 55** wired the
-per-metric reference package `crates/ref-tests/references/` into the
-dependency graph and CI (its 65 tests had been collected by nothing, and
-two were silently failing), and **Task 56** settled ADR-0030's pytesmo
-premise. v1 is shippable pending the manual PyPI trusted-publisher
-configuration + first tagged release. See
+`tasks/todo.md` Phases 1–7 are `[DONE]`. The last two were filed by the
+2026-09-25 records reconciliation and closed the same day: **Task 55**
+wired the per-metric reference package
+`crates/ref-tests/references/` into the dependency graph and CI (its 65
+tests had been collected by nothing, and two were silently failing), and
+**Task 56** settled ADR-0030's pytesmo premise. v1 is shippable pending
+the manual PyPI trusted-publisher configuration + first tagged release.
+
+> **In flight: `tasks/todo.md` § Phase 8 (Tasks 57–67, `[PENDING]`).**
+> `align` rev C adds **spatial identity resolution** so a point
+> reference (ISMN, N = 56 stations) can pair with a raster comparison
+> (N = 1 608 531 M09 land pixels) by exact `land_pixel_id` match. All
+> four `examples/from_F_DATA` validate presets fail today with
+> `ValueError: Reference and comparison must share the same lat grid`;
+> Phase 8 unblocks them. Read `specs/SPEC-align.md` rev C and
+> `docs/decisions/0036-align-spatial-identity-resolution.md` before
+> touching `src/next_qa4raster/align/`. The satellite × satellite path
+> works and must stay **bit-identical** (Task 60 is the adversarial
+> regression test that pins this).
+
+See
 [`docs/STATUS.md`](docs/STATUS.md) for the current state and
 [`CHANGELOG.md`](CHANGELOG.md) for the release notes. Any new code
 under `crates/` should still be checked against
