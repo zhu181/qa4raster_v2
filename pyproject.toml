@@ -137,7 +137,20 @@ package = true
 # dependency, not a runtime surface of `next_qa4raster`: only the `dev`
 # extra pulls it in, and `crates/ref-tests/python/` — which is what CI
 # exercises as the ref-tests suite — does not import it.
-next_qa4raster_refs = { path = "crates/ref-tests/references" }
+#
+# `editable = true` is load-bearing, not a convenience. Without it uv
+# installs a *copy* into site-packages, so editing a reference under
+# `crates/ref-tests/references/next_qa4raster_refs/` changes nothing
+# until the environment is re-synced — `pytest
+# crates/ref-tests/references/tests/` silently keeps exercising the
+# previous implementation. That bit during the ADR-0038 work: three
+# new tcol tests "passed against" a stale `tcol.py` and appeared to
+# prove the wrong thing. CI happens to be immune (every job runs
+# `uv sync` from scratch), which is exactly what makes the local
+# failure mode so easy to trust. Editable keeps source and the
+# tested code identical, and for a pure-Python test-only package
+# there is no build step to make that costly.
+next_qa4raster_refs = { path = "crates/ref-tests/references", editable = true }
 
 [tool.pytest.ini_options]
 # Test discovery: pytest collects from `tests/` and from each

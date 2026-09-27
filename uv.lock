@@ -622,7 +622,7 @@ requires-dist = [
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.100" },
     { name = "maturin", marker = "extra == 'dev'", specifier = ">=1.7" },
     { name = "netcdf4", specifier = ">=1.6" },
-    { name = "next-qa4raster-refs", marker = "extra == 'dev'", directory = "crates/ref-tests/references" },
+    { name = "next-qa4raster-refs", marker = "extra == 'dev'", editable = "crates/ref-tests/references" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "numpy", marker = "extra == 'dev'", specifier = ">=2.0" },
     { name = "pandas", specifier = ">=2.2" },
@@ -640,7 +640,7 @@ provides-extras = ["dev"]
 [[package]]
 name = "next-qa4raster-refs"
 version = "0.1.0.dev0"
-source = { directory = "crates/ref-tests/references" }
+source = { editable = "crates/ref-tests/references" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple/" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple/" }, marker = "python_full_version >= '3.12'" },
