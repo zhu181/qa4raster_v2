@@ -26,12 +26,28 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import zarr
+
+from next_qa4raster_convert import writer
 from next_qa4raster_convert.errors import ConvertError
 
 #: The only merge config envelope this version understands. A versioned
 #: envelope makes a future shape change detectable rather than silently
 #: misread (SPEC-convert.md rev I #11).
 MERGE_CONFIG_VERSION = 1
+
+#: Coordinate arrays every convert store carries.
+COORD_ARRAYS = ("time", "lat", "lon", "gpi")
+
+#: Present only in the sparse land-pixel form; its presence is what
+#: distinguishes the two output forms (SPEC-convert.md rev D #7).
+SPARSE_INDEX_ARRAY = "land_pixel_id"
+
+#: The rest of the spatial identity. A differing `lat`/`lon`/`gpi` (or
+#: sparse index) means the caller mixed datasets, so it is an error
+#: rather than a reindex (SPEC-convert.md rev I #11).
+SPATIAL_ARRAYS = ("lat", "lon", "gpi")
 
 
 @dataclass
@@ -157,3 +173,316 @@ def _check_output_is_separate(
                 "merge output must not be nested inside an input",
                 context={**src_note, "output": str(output), "input": str(inp)},
             )
+
+
+@dataclass
+class MergeInput:
+    """One resolved input store: its identity, axes and data arrays.
+
+    ``chunk_hint_pixels`` is ``None`` when the store has no
+    ``.q4r/chunk_hint.json`` — tolerated only when the envelope supplied
+    an explicit value.
+    """
+
+    path: Path
+    form: str  # "dense" | "sparse"
+    short_name: str
+    time_ns: np.ndarray
+    lat: np.ndarray
+    lon: np.ndarray
+    gpi: np.ndarray
+    land_pixel_ids: np.ndarray | None
+    data_names: tuple[str, ...]
+    dtypes: dict[str, str]
+    chunk_hint_pixels: int | None
+
+    @property
+    def n_pixels(self) -> int:
+        return int(self.lat.shape[0])
+
+    @property
+    def n_timesteps(self) -> int:
+        return int(self.time_ns.shape[0])
+
+
+@dataclass
+class MergePlan:
+    """A validated merge: the merged axis plus how to gather it.
+
+    ``owner``/``local`` map each merged time row back to the input it
+    came from and the row index within that input. They exist because
+    input list order is not significant and the slices need not be
+    time-contiguous: the merged axis is the *sorted* concatenation of
+    timestamps (SPEC-convert.md rev I #11), so a caller may list slices
+    in any order, or interleave them, and still get one store.
+    """
+
+    config: MergeConfig
+    inputs: tuple[MergeInput, ...]  # canonical order: by first timestamp
+    time_ns: np.ndarray  # (n_t,) merged, strictly increasing
+    owner: np.ndarray  # (n_t,) intp — index into `inputs`
+    local: np.ndarray  # (n_t,) intp — row index within that input
+    n_pixels: int
+    form: str
+    data_names: tuple[str, ...]
+    dtypes: dict[str, str]
+    chunk_hint_pixels: int
+    var_chunks: tuple[int, int]
+
+    @property
+    def n_timesteps(self) -> int:
+        return int(self.time_ns.shape[0])
+
+    @property
+    def time_windows(self) -> tuple[tuple[int, int], ...]:
+        """``(first_ns, last_ns)`` of each input, in canonical order."""
+        return tuple((int(inp.time_ns[0]), int(inp.time_ns[-1])) for inp in self.inputs)
+
+
+def resolve_merge(config: MergeConfig) -> MergePlan:
+    """Resolve, validate and plan a merge without writing anything.
+
+    Every precondition from ``SPEC-convert.md`` rev I #11 § Contract is
+    enforced here, each as a :class:`ConvertError` rather than a silent
+    repair. This is also what a future ``--dry-run`` reports from, so it
+    must not touch the output path at all.
+    """
+    inputs = [_read_input(Path(p)) for p in config.inputs]
+    _check_one_dataset(inputs)
+    _check_one_form(inputs)
+    _check_spatial_axes(inputs)
+    _check_variables_and_dtypes(inputs)
+    _check_time_axes(inputs)
+
+    # Canonical order is by first timestamp, so the plan — and therefore
+    # the written store and its provenance — cannot depend on the order
+    # the caller happened to list the slices in.
+    inputs.sort(key=lambda inp: (int(inp.time_ns[0]), inp.path.name))
+
+    n_pixels = inputs[0].n_pixels
+    chunk_hint_pixels = _resolve_chunk_hint(config, inputs)
+
+    offsets = np.cumsum([0] + [inp.n_timesteps for inp in inputs[:-1]], dtype=np.int64)
+    all_times = np.concatenate([inp.time_ns for inp in inputs])
+    all_owner = np.concatenate(
+        [np.full(inp.n_timesteps, i, dtype=np.int64) for i, inp in enumerate(inputs)]
+    )
+    order = np.argsort(all_times, kind="stable")
+    time_ns = all_times[order]
+    owner = all_owner[order]
+    local = order - offsets[owner]
+
+    var_chunks = (
+        min(int(time_ns.shape[0]), writer.VARIABLE_TIME_CHUNK),
+        min(n_pixels, chunk_hint_pixels),
+    )
+    return MergePlan(
+        config=config,
+        inputs=tuple(inputs),
+        time_ns=time_ns,
+        owner=owner,
+        local=local,
+        n_pixels=n_pixels,
+        form=inputs[0].form,
+        data_names=inputs[0].data_names,
+        dtypes=inputs[0].dtypes,
+        chunk_hint_pixels=chunk_hint_pixels,
+        var_chunks=var_chunks,
+    )
+
+
+def _read_input(path: Path) -> MergeInput:
+    """Open one input store and read its identity, axes and array names."""
+    if not path.exists() or not path.is_dir():
+        raise ConvertError("merge input store not found", context={"path": str(path)})
+    try:
+        group = zarr.open_group(path, mode="r")
+    except Exception as exc:  # noqa: BLE001 — any open failure is the same caller error
+        raise ConvertError(
+            "merge input is not a readable zarr store",
+            context={"path": str(path), "detail": str(exc)},
+        ) from exc
+
+    keys = set(group.array_keys())
+    missing = [name for name in COORD_ARRAYS if name not in keys]
+    if missing:
+        raise ConvertError(
+            "merge input is not a convert store (missing coordinate arrays)",
+            context={"path": str(path), "missing": missing},
+        )
+    form = "sparse" if SPARSE_INDEX_ARRAY in keys else "dense"
+
+    time_ns = np.asarray(group["time"][:], dtype=np.int64)
+    lat = np.asarray(group["lat"][:], dtype=np.float64)
+    lon = np.asarray(group["lon"][:], dtype=np.float64)
+    gpi = np.asarray(group["gpi"][:], dtype=np.int64)
+    land_pixel_ids = (
+        np.asarray(group[SPARSE_INDEX_ARRAY][:], dtype=np.int64) if form == "sparse" else None
+    )
+
+    if time_ns.size == 0:
+        raise ConvertError("merge input has an empty time axis", context={"path": str(path)})
+
+    data_names = tuple(sorted(keys - set(COORD_ARRAYS) - {SPARSE_INDEX_ARRAY}))
+    return MergeInput(
+        path=path,
+        form=form,
+        short_name=_read_short_name(path),
+        time_ns=time_ns,
+        lat=lat,
+        lon=lon,
+        gpi=gpi,
+        land_pixel_ids=land_pixel_ids,
+        data_names=data_names,
+        dtypes={name: str(group[name].dtype) for name in data_names},
+        chunk_hint_pixels=_read_chunk_hint(path),
+    )
+
+
+def _read_short_name(path: Path) -> str:
+    """Read `dataset.short_name` from the input's `.q4r/source.json`."""
+    sidecar = path / ".q4r" / "source.json"
+    if not sidecar.exists():
+        raise ConvertError(
+            "merge input has no .q4r/source.json, so its dataset is unknown",
+            context={"path": str(path)},
+        )
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        raise ConvertError(
+            "merge input has an unreadable .q4r/source.json",
+            context={"path": str(path), "detail": str(exc)},
+        ) from exc
+    short_name = payload.get("short_name")
+    if not short_name:
+        raise ConvertError(
+            "merge input's .q4r/source.json has no short_name",
+            context={"path": str(path)},
+        )
+    return str(short_name)
+
+
+def _read_chunk_hint(path: Path) -> int | None:
+    """Read the store's `.q4r/chunk_hint.json` pixel hint, if present."""
+    sidecar = path / ".q4r" / "chunk_hint.json"
+    if not sidecar.exists():
+        return None
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        value = int(payload["pixels_per_chunk"])
+    except (json.JSONDecodeError, OSError, KeyError, TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _check_one_dataset(inputs: list[MergeInput]) -> None:
+    names = {inp.short_name for inp in inputs}
+    if len(names) != 1:
+        raise ConvertError(
+            "merge inputs belong to different datasets",
+            context={
+                "datasets": [
+                    {"path": str(inp.path), "short_name": inp.short_name} for inp in inputs
+                ]
+            },
+        )
+
+
+def _check_one_form(inputs: list[MergeInput]) -> None:
+    forms = {inp.form for inp in inputs}
+    if len(forms) != 1:
+        raise ConvertError(
+            "merge cannot mix dense and sparse stores; every input to one merge "
+            "must be the same output form",
+            context={"forms": [{"path": str(inp.path), "form": inp.form} for inp in inputs]},
+        )
+
+
+def _check_spatial_axes(inputs: list[MergeInput]) -> None:
+    """Every input's spatial axis must be element-wise equal to the first's."""
+    first = inputs[0]
+    names = list(SPATIAL_ARRAYS)
+    if first.form == "sparse":
+        names.insert(0, SPARSE_INDEX_ARRAY)
+    for other in inputs[1:]:
+        for name in names:
+            mine = first.land_pixel_ids if name == SPARSE_INDEX_ARRAY else getattr(first, name)
+            theirs = other.land_pixel_ids if name == SPARSE_INDEX_ARRAY else getattr(other, name)
+            if mine.shape != theirs.shape or not np.array_equal(mine, theirs):
+                raise ConvertError(
+                    f"merge inputs have differing spatial axes ({name} differs); "
+                    "they are slices of one dataset, so this is an error and not a reindex",
+                    context={"array": name, "input_a": str(first.path), "input_b": str(other.path)},
+                )
+
+
+def _check_variables_and_dtypes(inputs: list[MergeInput]) -> None:
+    first = inputs[0]
+    for other in inputs[1:]:
+        missing = sorted(set(first.data_names) - set(other.data_names))
+        extra = sorted(set(other.data_names) - set(first.data_names))
+        if missing or extra:
+            raise ConvertError(
+                "merge inputs carry different variables",
+                context={
+                    "input_a": str(first.path),
+                    "input_b": str(other.path),
+                    "missing_in_b": missing,
+                    "extra_in_b": extra,
+                },
+            )
+        for name in first.data_names:
+            if first.dtypes[name] != other.dtypes[name]:
+                raise ConvertError(
+                    f"merge inputs have differing dtype for {name!r}",
+                    context={
+                        "array": name,
+                        "input_a": first.dtypes[name],
+                        "input_b": other.dtypes[name],
+                    },
+                )
+
+
+def _check_time_axes(inputs: list[MergeInput]) -> None:
+    """Each input sorted internally; no timestamp in two inputs."""
+    for inp in inputs:
+        diffs = np.diff(inp.time_ns)
+        if diffs.size and not bool(np.all(diffs > 0)):
+            raise ConvertError(
+                "merge input's time axis is not strictly increasing",
+                context={"path": str(inp.path)},
+            )
+
+    all_times = np.concatenate([inp.time_ns for inp in inputs])
+    uniq, counts = np.unique(all_times, return_counts=True)
+    if uniq.size != all_times.size:
+        duplicated = int(uniq[counts > 1][0])
+        raise ConvertError(
+            "merge inputs overlap in time: a timestamp appears in two inputs, "
+            "so their windows were not disjoint",
+            context={"timestamp_ns": duplicated},
+        )
+
+
+def _resolve_chunk_hint(config: MergeConfig, inputs: list[MergeInput]) -> int:
+    """The envelope's value, else the inputs' common sidecar value.
+
+    A disagreement (or a missing sidecar) with no explicit value is an
+    error rather than a guess (SPEC-convert.md rev I #11).
+    """
+    if config.chunk_hint_pixels is not None:
+        return int(config.chunk_hint_pixels)
+    hints = [inp.chunk_hint_pixels for inp in inputs]
+    if any(hint is None for hint in hints) or len(set(hints)) != 1:
+        raise ConvertError(
+            "merge inputs disagree on chunk_hint_pixels and the config set none; "
+            "pass chunk_hint_pixels explicitly",
+            context={
+                "chunk_hints": [
+                    {"path": str(inp.path), "pixels_per_chunk": inp.chunk_hint_pixels}
+                    for inp in inputs
+                ]
+            },
+        )
+    return int(hints[0])
