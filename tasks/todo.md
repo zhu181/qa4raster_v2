@@ -5682,6 +5682,15 @@ Two caveats worth carrying forward, both filed rather than fixed:
 **Follow-ups filed:** Task 72 (the available-case change itself, done
 alongside this), Task 74 (the window end-bound semantics).
 
+The satellite × satellite shape was re-measured under ADR-0039 for
+contrast (`sat_pairwise_2017w01`, 818.05 s, exit 0): **543 623** pixels
+with at least one metric (4 043 fully scorable), against 42 430 with any
+metric and **0** fully scorable under propagate. FY-3C contributes
+539 034 and SMAP 8 711, but the total is deliberately *not* their sum
+(547 745): available-case lets a pixel with pairs from both comparisons
+be scored for both, so the two sets overlap by 4 122 where propagate made
+them disjoint.
+
 **Verification:**
 
 - [x] `python -m next_qa4raster validate examples/from_F_DATA/validate_smap_ismn.json --output ... --dataset-cache F:/DATA/zarr --overwrite`
@@ -5699,32 +5708,98 @@ alongside this), Task 74 (the window end-bound semantics).
 
 ---
 
-### Task 67: Document the (A) limitation and close out  [PENDING]
+### Task 67: Document the (A) limitation and close out  [DONE]
 
-Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
+**Completed 2026-09-26.**
 
-**Description.** Record the ISMN-as-reference aggregation limitation
-(Open Question 1 → option (A)) in `SPEC-analysis-reader.md`, refresh the
-`from_F_DATA` README with the runnable window and the three shapes, and
-add a CHANGELOG entry.
+`SPEC-analysis-reader.md` gained a new section, *Limitation: ISMN must be
+a comparison, not the reference (option (A))*, stating that
+`ismn_aggregate_by`, `aggregate_by_station`, `aggregate_by_network` and
+the `.q4r/ismn_aggregates.json` sidecar all key off an ISMN-derived
+**comparison** (ADR-0032), that an ISMN-referenced run therefore has none
+and writes no sidecar, and pointing at ADR-0036 for why the result `N`
+axis is already one row per station. It also records *why* this is
+deliberate rather than missing: in a reference-referenced run every
+aggregate group would have exactly one member, so `std` would always be
+`0.0` and `count`/`n_nan` always `1`/`0` — a no-op dressed as a summary,
+and one that invites misreading a `std` of `0.0`. The two
+`aggregate_by_*` docstrings now cross-reference the section.
+
+`examples/from_F_DATA/README.md` was rewritten from scratch. It had
+become actively misleading: it documented the old single-day smoke
+targets (`2017-06-28`, `2010-11-11`), carried a boxed claim that the
+ISMN-referenced configs "do not run to completion yet" with the rev-B
+`ValueError`, and presented NSMC × FY-3C on one day as the only working
+pair. It now documents the shared 2017-01-01..07 window, the **three
+shapes** (raster × raster; point reference × raster; raster reference ×
+point) with which configs realise each, that FY-3C reads pass **D** while
+FY-3B/D read **A** (and that this lives in
+`reader_options.template_vars.pass`, not a top-level key), the 56→51
+duplicate-pixel snap, FY-3C's ±55–58° latitude ceiling, and the
+`--overwrite` trap below.
+
+Two further defects were found and fixed while making the README's claims
+true:
+
+- `validate_smap_fy3b_ismn.json` and `validate_fy3_all_ismn.json` still
+  named stores that no longer exist (`smap_spl3smpe_20170628.zarr`,
+  `fy3b_mwri_20101111.zarr`, `fy3c_mwri_20170101.zarr`) and a
+  2017-06-28 window. Both are repointed. The latter spans
+  `["2017-01-01", "2018-01-01"]` because FY-3D's only converted extract
+  is 2018-01-01 while FY-3B/C are 2017 week 1 — the wide `time_range` is
+  what lets all three comparisons match their own data in one run.
+- `--overwrite` does not clear an existing result store; it is passed
+  only to `align.reference_driven`. Re-running without deleting first
+  fails with exit 3. This is now called out in the README, and is the
+  reason Task 66's verification command needs the output removed first.
+
+`CHANGELOG.md` gained a **Changed** entry describing align's spatial
+identity resolution (`SPEC-align.md` rev C, ADR-0036) in full — the
+detected-not-configured mode, the `version: 2` sidecar fields, and the
+reference-owned `N` axis — which had not been written up when the rev-C
+code landed.
+
+**All four ISMN presets now run**, which is what this task existed to
+make true:
+
+| Config | Result |
+|---|---|
+| `validate_smap_ismn.json` | 13 / 56 stations fully scorable, 17 with any metric |
+| `validate_fy3b_ismn.json` | 24 / 56 stations fully scorable, 25 with any metric |
+| `validate_smap_fy3b_ismn.json` | tcol: 5 / 56 fully scorable, 5 with any metric |
+| `validate_fy3_all_ismn.json` | 3 comparisons; 26 / 56 with any metric (FY-3B 25, FY-3C 25, FY-3D 10); 0 fully scorable |
+
+All three comparison indices resolve `spatial_mapping ==
+"land_pixel_id"` with `n_spatial_matched == 56`, `n_spatial_missing == 0`
+— including FY-3D, whose aligned store matched only 49 rows because its
+one day sits outside FY-3B/C's window.
+
+**Verification:** `python -m pytest -q` **420 passed**; references suite
+69 passed; `cargo clippy --workspace --all-targets -D warnings` and
+`cargo fmt --check` clean. Every config was executed, not just read.
+
+**Deferred, deliberately:** the `convert_fy3b_2010.json` /
+`convert_fy3c_2017.json` filenames are now historical (both target 2017
+week 1). Renaming them would break external references for no functional
+gain, so the README documents the mismatch instead.
 
 **Acceptance criteria:**
 
-- [ ] `SPEC-analysis-reader.md` states that `aggregate_by_station` /
+- [x] `SPEC-analysis-reader.md` states that `aggregate_by_station` /
       `aggregate_by_network` require an ISMN **comparison**, that an
       ISMN-referenced run has none, and points at ADR-0032 + ADR-0036.
-- [ ] `examples/from_F_DATA/README.md` documents the 2017-01-01..07
+- [x] `examples/from_F_DATA/README.md` documents the 2017-01-01..07
       window, the three shapes, and that FY-3C uses pass D.
-- [ ] CHANGELOG gains a Changed entry referencing ADR-0036 and
+- [x] CHANGELOG gains a Changed entry referencing ADR-0036 and
       `SPEC-align.md` rev C.
-- [ ] The pre-existing claim that the four ISMN presets are structural
+- [x] The pre-existing claim that the four ISMN presets are structural
       smoke tests is removed — they now run.
 
 **Verification:**
 
-- [ ] `python -m pytest -q` and `uv run --directory tools/convert pytest -q`
+- [x] `python -m pytest -q` and `uv run --directory tools/convert pytest -q`
       both pass.
-- [ ] Manual: read the three docs end to end for stale claims.
+- [x] Manual: read the three docs end to end for stale claims.
 
 **Dependencies:** Tasks 65, 66.
 

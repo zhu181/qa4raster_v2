@@ -736,8 +736,8 @@ follows its own spec approval.
   metric functions keep their propagate guards as a defensive contract.
   No pinned reference value moves — every ref-test fixture is complete,
   where the two rules coincide. Yield on the satellite × satellite window
-  rises from 41 232 to 1 229 380 pixels (`n >= 3`; 539 034 at
-  `n >= 5`). The stability family is explicitly
+  rises from 42 430 pixels with any metric (and 0 fully scorable) to
+  543 623 (4 043 fully scorable) — measured, not projected. The stability family is explicitly
   **not** covered and is left un-audited under this policy.
 - Task 70 (2026-09-26): **`tcol` drops NaN triples and requires a
   minimum sample (`TCOL_MIN_SAMPLES = 4`).** Task 68's propagate policy

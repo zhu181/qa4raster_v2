@@ -81,6 +81,25 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **`align`: spatial identity resolution — a point reference can now pair
+  with a raster comparison** (`SPEC-align.md` rev C, per
+  [ADR-0036](docs/decisions/0036-align-spatial-identity-resolution.md)).
+  `align` previously required the reference and comparison to have
+  bit-identical `lat`/`lon` and mapped the comparison **positionally**, so
+  an ISMN reference (N = 56 stations) against a satellite store
+  (N = 1 608 531 land pixels) failed with
+  `ValueError: Reference and comparison must share the same lat grid`,
+  and every ISMN-referenced preset in `examples/from_F_DATA/` was
+  unrunnable. The mode is now **detected, not configured**: identical
+  grids still map positionally and stay bit-identical, while differing
+  grids with `land_pixel_id` present on both sides are joined by exact
+  `land_pixel_id`. Anything else is still the rev-B `ValueError`, so the
+  failure is loud rather than silently wrong.
+  `.q4r/alignment.json` moved to `version: 2`, adding `spatial_mapping`
+  (`"identical-grid"` / `"land_pixel_id"`), `n_spatial_matched` and
+  `n_spatial_missing`; the result `N` axis is the **reference's**, so an
+  ISMN-referenced run yields one row per station and its land mask is the
+  reference's 56 pixels rather than the satellite's 1 608 531.
 - **`convert`: the sparse land grid is now a frozen, SMAP-derived
   committed asset** (`grids/assets/m09_land_pixels.npz`, 1 608 531
   pixels) instead of the synthetic `arange(2942681)` placeholder, and
@@ -128,7 +147,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   10 new per-metric references for what is really a pair-*selection*
   decision. No pinned reference value moved — every ref-test fixture is
   complete, where the two rules coincide. Yield on the satellite ×
-  satellite window rises from 41 232 pixels to 539 034; SMAP × ISMN now
+  satellite window rises from 42 430 pixels with any metric (and 0 fully
+  scorable) to 543 623 (4 043 fully scorable) — deliberately not the sum
+  of its comparisons (FY-3C 539 034 + SMAP 8 711), because available-case
+  lets a pixel be scored for both, so the sets overlap by 4 122 where
+  propagate made them disjoint. SMAP × ISMN now
   scores 13 of 56 stations and FY-3B × ISMN 24 of 56, where both were
   previously **0**.
 - **`rust-core`: `tcol` computed a confident result from no data.**

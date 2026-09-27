@@ -11,7 +11,7 @@ source-of-truth: specs/SPEC-rust-core.md § Missing-data (NaN) policy
 ADR-0037 pinned **propagate** for the pairwise family: any NaN in either
 operand yields NaN. At the time the aligned axis looked like a short,
 mostly-complete `(T, N)` tensor — on the satellite × satellite window
-`T = 7` and 41 232 of 1 608 531 land pixels were fully covered — so
+`T = 7` and 41 232 of 1 608 531 land pixels carried metrics — so
 "score a pixel only where both products observed it at every timestep"
 read as a defensible, conservative rule. ADR-0037 explicitly rejected the
 alternative, "omit", giving four reasons: that it silently changes what a
@@ -65,14 +65,20 @@ The cost of the status quo is now measured on every shape:
 
 | shape | under propagate | under available-case (`n >= 5`) |
 |---|---|---|
-| sat × sat pairwise | 41 232 px (2.6 %) | 1 229 380 px |
+| sat × sat pairwise | 42 430 px with any metric (2.6 %), **0** fully scorable | **543 623** px with any metric, 4 043 fully scorable |
 | SMAP × ISMN pairwise | **0** px | **13** of 56 stations |
 | FY-3B × ISMN pairwise | **0** px | **24** of 56 stations |
 | sat × sat tcol | **0** px (fixed by ADR-0038) | 13 580 px |
 
-The two ISMN rows are the acceptance evidence for Task 66 and are
-measured, not projected. (The satellite × satellite figure is the
-`n >= 3` yield; at `n >= 5` it is 539 034.)
+Every figure above is **measured**, not projected. The two ISMN rows
+are the acceptance evidence for Task 66. On the satellite × satellite
+run the per-comparison counts are FY-3C 539 034 and SMAP 8 711 while the
+run total is 543 623 — deliberately *not* the sum, because under
+available-case a pixel with pairs from both comparisons is scored for
+both, so the two sets overlap by 4 122. Under propagate they were
+disjoint and the total was the sum. Only 4 043 pixels are fully
+scorable, because that requires all five metrics finite and the
+correlations are `0/0` on a constant series.
 
 ## Decision
 
@@ -129,7 +135,7 @@ if at least `MIN_VALID_TIMESTEPS = 5` pairs survive.**
 
 ### Floor of 2 (the old `n >= 2` degenerate guard)
 
-- Pros: maximum yield (1 229 380 at `n >= 3`, and more at 2).
+- Pros: maximum yield—roughly 1.2 M pixels at `n >= 3`, and more at 2.
 - Cons: `n = 2` defines a correlation but says nothing; and for the
   subset of metrics with a variance denominator it is near-degenerate.
   Reporting it as a metric invites exactly the over-reading that the
@@ -160,8 +166,9 @@ if at least `MIN_VALID_TIMESTEPS = 5` pairs survive.**
 ## Consequences
 
 - Positive: shape (c) can produce metrics at all, and the satellite ×
-  satellite yield rises from 41 232 pixels to 539 034 at the chosen
-  `n >= 5` floor (13×), or 1 229 380 at `n >= 3`.
+  satellite yield rises from 42 430 pixels with any metric (and 0 fully
+  scorable) to **543 623** with any metric (4 043 fully scorable) — a
+  12.8× increase at the chosen `n >= 5` floor.
 - Positive: all 13 metrics share one observation set per pixel, so their
   finite counts agree **by construction** rather than merely being
   "comparable". The one legitimate exception is degenerate variance — a

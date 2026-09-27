@@ -237,6 +237,9 @@ class ResultReader:
         `.q4r/inherits-from/` chain (ADR-0032; see § Station-table
         resolution below) — it is not copied into the result zarr.
         Raises `KeyError` if the comparison is not ISMN-derived.
+        Note that an ISMN-*referenced* run has no ISMN comparison and
+        so cannot use this — see § Limitation: ISMN must be a
+        comparison, not the reference (option (A)).
         """
 
     def aggregate_by_network(
@@ -443,6 +446,45 @@ The payload is a JSON object:
   `NaN` / `Infinity` token).
 - The file is written with `sort_keys=True`, so two runs with the
   same inputs produce byte-identical sidecars.
+
+#### Limitation: ISMN must be a comparison, not the reference (option (A))
+
+Every ISMN-specific feature in this module — `ismn_aggregate_by`,
+`aggregate_by_station`, `aggregate_by_network`, and the
+`.q4r/ismn_aggregates.json` sidecar — keys off an ISMN-derived
+**comparison**. ADR-0032 fixed that deliberately: the aggregation
+re-buckets the *comparison* index onto
+`(land_pixel_id, network, depth_m, station_id)`, which is what makes the
+per-station and per-network tables meaningful.
+
+An **ISMN-referenced** run therefore has none of them. In
+
+```json
+{"reference": {"short_name": "ismn", ...},
+ "comparisons": [{"short_name": "smap", ...}]}
+```
+
+ISMN occupies the reference slot, the comparison is the satellite, and
+`ismn_aggregate_by` is inert — the run writes **no**
+`.q4r/ismn_aggregates.json`, and the log says so explicitly. This is
+expected, not a defect.
+
+The reason is structural, not a missing feature. In a reference-referenced
+run the result's `N` axis is already one row per ISMN station
+(`SPEC-align.md` rev C resolves the join spatially by exact
+`land_pixel_id`, ADR-0036), so the aggregates would be a table whose
+every group has exactly one member: the per-station mean would equal the
+value it came from, `std` would always be `0.0`, and `count`/`n_nan`
+would be `1`/`0` or `0`/`1`. Aggregating that is a no-op dressed up as a
+summary, and emitting it would invite reading a `std` of `0.0` as
+"this station agrees with itself" rather than "this group has one row".
+
+Consequently, **if you want per-station aggregates, make ISMN the
+comparison**, i.e. run `reference: <satellite>` with
+`comparisons: [ismn]`. If you want one row per station *without*
+aggregation, make ISMN the reference and read the result's `N` axis
+directly — `lat` / `lon` / `gpi` are already indexed by station. The two
+shapes answer different questions and both are supported.
 
 #### Station-table resolution (rev per ADR-0032)
 
