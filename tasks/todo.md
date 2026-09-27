@@ -6604,7 +6604,9 @@ tmp-then-rename discipline so a failed merge leaves no partial store.
 
 ---
 
-### Task 77: Prove a merged store ≡ a one-shot convert
+### Task 77: Prove a merged store ≡ a one-shot convert  [DONE]
+
+> Owner: dsh-agent (specs/SPEC-convert.md rev I #11, ADR-0043)
 
 **Description:** The load-bearing guarantee of `SPEC-convert.md` #11 is
 that a merged store is *indistinguishable to `align`/`validate`* from one
@@ -6613,42 +6615,161 @@ inspection: shape, values, chunking and sidecars.
 
 **Acceptance criteria:**
 
-- [ ] For a synthetic dataset, converting a full window in one pass and
+- [x] For a synthetic dataset, converting a full window in one pass and
       merging two halves of the same window produce **bit-identical**
       `time`, `lat`, `lon`, `gpi`, `land_pixel_id` and every data array.
-- [ ] The two stores' `var_chunks` are identical, and
+- [x] The two stores' `var_chunks` are identical, and
       `chunk_hint.json` matches.
-- [ ] An `align` + `validate` run against the merged store produces a
+- [x] An `align` + `validate` run against the merged store produces a
       result identical to the same run against the one-shot store.
-- [ ] A negative control **fails**: a store merged from windows with a
+- [x] A negative control **fails**: a store merged from windows with a
       genuine gap is *not* equal to the one-shot store, so the test cannot
       pass by comparing nothing.
-- [ ] Input list order reversed still yields the identical store.
+- [x] Input list order reversed still yields the identical store.
 
 **Verification:**
 
-- [ ] `python -m pytest tools/convert/tests/test_merge.py -q`
-- [ ] `python -m pytest -q` (root — the align/validate equivalence leg)
-- [ ] Manual: inspect both stores' `.q4r/` sidecars side by side.
+- [x] `python -m pytest tools/convert/tests/test_merge.py -q` (64 tests).
+- [x] `python -m pytest -q` (root — the align/validate equivalence leg:
+      425 tests, up from 422).
+- [x] Manual: inspect both stores' `.q4r/` sidecars side by side — done
+      through the **CLIs** (real `convert` ×4 + real `merge`), not the
+      in-process writers. Both stores have 16 files; no file is present
+      on one side only; `chunk_hint.json` (`0e613379…`, 140 B) and
+      `land_mask.json` (`27be2b68…`, 160 B) hash identically; the only
+      differing file is `.q4r/source.json` (701 B convert-shaped vs
+      916 B merge-shaped, and the merge's `inputs[]` is in canonical
+      chronological order despite the config listing the halves newest
+      first).
 
 **Dependencies:** 76.
 
-**Files likely touched:**
+**Files touched:**
 - `tools/convert/tests/test_merge.py`
-- `tests/` (equivalence leg)
+- `tests/test_merge_equivalence.py` (new)
 
-**Estimated scope:** S (1–2 files).
+**Estimated scope:** S (actual).
+
+**Implementation notes:**
+
+- **The comparison is file-for-file, not array-for-array.** #11's AC
+  names the arrays, the chunk shapes and `chunk_hint.json`; walking both
+  store trees and hashing every file covers all of those at once *plus*
+  each array's `zarr.json` (dtype, `fill_value`, chunk shape, attributes)
+  and the root attributes that `align`/`validate` read. Measured result:
+  **every file is byte-identical except `.q4r/source.json`** — including
+  the `zarr.json` metadata and the carried `land_mask.json`. The one
+  expected difference is asserted explicitly (a merge writes a
+  merge-shaped provenance record, #11 § Sidecars) rather than tolerated
+  silently, so a future change that makes a *second* file differ still
+  fails the test. Both output forms are proven (`sparse` and `dense`).
+
+- **The negative control holds `T`, `N`, dtypes, chunk shapes and the
+  file set identical** and differs only in the timestamps and values: the
+  control halves skip one day and append another, so a structural
+  comparison sees a perfect match and only a value-level one refuses it.
+  That is the strongest available proof that the equivalence assertion is
+  not vacuous — a length-only difference would have been caught by the
+  file-set check for free. The comparator is reused as the assertion
+  (`pytest.raises(AssertionError, match="differ")`), so the test proves
+  the *shipped* comparison can fail.
+
+- **AC 3 needed the root tree, and needed a CSV.** Two constraints shaped
+  it. First, the convert package is deliberately **not** importable from
+  the root suite: `pyproject.toml` declares no dependency on
+  `tools/convert` (no workspace member, no `[tool.uv.sources]` entry), and
+  CI runs the convert suite in an isolated `uv run --directory
+  tools/convert`. So the align/validate leg cannot use the in-process
+  writer the way the convert-tree leg does; it drives the **real CLIs in
+  subprocesses** with `PYTHONPATH=tools/convert/src`, exactly as
+  `tests/align/test_sparse_grid_equality.py` and the ref-tests e2e suite
+  already do. Second, the `synthetic` reader generates each window
+  *relative to its own length* (`np.linspace(0, 4*pi, t_len)`), so two
+  halves of a window do **not** reproduce a one-shot convert's values and
+  the equivalence claim is untestable through it. The leg therefore
+  converts a CSV fixture, whose values are a function of the absolute
+  timestamp — which is also the property every real campaign product
+  (NSMC, SMAP, FY-3x, ISMN) has, so this is a sharper test than the
+  synthetic reader would have given. **Worth remembering for Task 78:
+  `merge`'s bit-identity holds for absolute-time-valued products, and
+  the synthetic reader is not one.**
+
+- **The pipeline leg compares the result store *and* the aligned store.**
+  The result store covers every metric array (kernel naming:
+  `pairwise_<cmp>_<metric>`) plus the aux `gpi`/`lat`/`lon`; the aligned
+  store covers the paired arrays and the `.q4r/land_mask.json` that
+  `align` copies from the reference — which is how a sidecar carried
+  forward by a merge actually reaches the pipeline. It has its own
+  negative control (``test_the_pipeline_result_depends_on_the_store_it_reads``):
+  dropping a day from the merged window must change at least one metric
+  array, so "the two runs agree" cannot be satisfied by a pipeline that
+  ignores its input. A vacuity guard also asserts the metric arrays are
+  non-empty and not entirely non-finite.
+
+- **Placement deviates from the task's file plan in one respect.** The
+  plan said `tools/convert/tests/test_merge.py` + `tests/`
+  ("equivalence leg"), which is how it ended up — but the split is by
+  *tree*, not by acceptance criterion: the store-level proof (AC 1, 2, 4
+  and the order half of 5) is in the convert tree because that is where
+  the real writers and `merge_stores` are importable, and only the
+  pipeline leg (AC 3) is in the root tree because that is where
+  `align`/`validate` and `_native` are. The root-tree leg additionally
+  re-establishes the store equality through the two CLIs, so AC 3 is
+  genuinely comparing a merge output against a one-shot output.
+
+- **One precondition test was strengthened while proving AC 2.** ADR-0043
+  requires `land_pixel_id`, `lat`, `lon` and `gpi` to be element-wise
+  equal across inputs; Task 75's test only perturbed `lat`. It is now
+  parametrized over all four arrays with a *reversal* as the
+  perturbation, so a permutation of the same values is rejected too. The
+  implementation already checked all four (``_check_spatial_axes``); this
+  pins it.
+
+- **Redundancy noted, not removed:**
+  ``test_merge_is_identical_whatever_the_input_order`` (Task 75) already
+  asserts array equality under input reversal. The Task 77 test
+  supersedes it (file-level comparison plus canonical `inputs[]` order
+  and the relation to the one-shot store); the older test is left in
+  place rather than deleting a previous task's committed check.
 
 ---
 
 ### Checkpoint A — merge contract proven
 
-- [ ] Tasks 75–77 green; the equivalence proof is in CI.
-- [ ] `merge` writes nothing on `--dry-run` and cannot clobber without
+- [x] Tasks 75–77 green; the equivalence proof is in CI. (Convert suite
+      172 tests, root suite 425; `ci.yml`'s `python-test` job runs the
+      root suite and its convert step runs `tools/convert/tests/`, so
+      both halves of the proof run in CI.)
+- [x] `merge` writes nothing on `--dry-run` and cannot clobber without
       `--overwrite`.
-- [ ] ADR-0043's preconditions are all enforced by a test, each with its
-      own failing case.
+- [x] ADR-0043's preconditions are all enforced by a test, each with its
+      own failing case — one dataset, one output form, all four spatial
+      arrays (parametrized), disjoint / individually sorted / duplicate-
+      free time axes, identical variables and dtypes, plus the chunk-hint
+      disagreement, a missing input, a store that is not a convert
+      output, a store without dataset identity, and `output` equal to or
+      nested in an input.
 - [ ] **Human review before spending compute on shape ③.**
+
+> **Ready for human review (dsh-agent, 2026-09-27).** Tasks 75–77 are
+> `[DONE]` and committed; the next task (78) starts the real-campaign
+> compute on `F:` (quarterly NSMC/SMAP converts, ~66 GiB of output), so
+> it should not start without a human reading the merge contract first.
+> Points worth a reviewer's attention:
+>
+> 1. **The merged `source.json` is a merge record, not a convert record**
+>    (`merged: true` + `inputs[]`; no `source_path` / `reader` /
+>    `source_file_hashes`). Pinned in SPEC-convert rev I #11 § Sidecars
+>    before the code. `align`/`validate` read neither sidecar, so this is
+>    an audit surface.
+> 2. **`--overwrite` guard lives in `merge_stores(overwrite=False)`**
+>    (library), not only in the CLI. It is an extension of Task 75's
+>    signature, and there is no caller outside these tests.
+> 3. **`format_time_ns` was added to `timeaxis.py`** as the inverse of
+>    the existing `to_time_ns`; `merge.py` and `cli.py` both use it.
+> 4. **Equivalence is proven for absolute-time-valued products** (see
+>    Task 77 notes) — true of NSMC/SMAP/FY-3x/ISMN, not of the
+>    window-relative `synthetic` reader.
 
 ---
 

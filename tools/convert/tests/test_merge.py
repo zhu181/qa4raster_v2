@@ -16,7 +16,11 @@ The contract under test, in the order the module enforces it:
   recomputed from the merged `n_t` exactly as a direct convert would.
 
 Task 75 is the library surface only; the CLI, sidecars and atomic
-publish land in Task 76.
+publish land in Task 76. Task 77 adds the adversarial one-shot
+equivalence proof at the end of this file (`§ One-shot equivalence`),
+which reuses the same real writers and compares two stores file by file.
+`tests/test_merge_equivalence.py` carries the root-tree half of that
+proof — an `align` + `validate` run over both stores.
 """
 
 from __future__ import annotations
@@ -77,6 +81,7 @@ def _build_store(
     with_flag: bool = False,
     with_source: bool = True,
     var_value: float = 1.5,
+    var_values: np.ndarray | None = None,
     land_mask_tag: str = "test",
     ismn_rows: list[list] | None = None,
 ) -> Path:
@@ -87,13 +92,25 @@ def _build_store(
     precondition case is produced. ``land_mask_tag`` varies only the
     sidecar payload (never the arrays), for the carry-over
     disagreement case; ``ismn_rows`` writes `.q4r/ismn_stations.json`.
+
+    ``var_values`` supplies explicit ``(T, N)`` values instead of a
+    constant fill. The one-shot-equivalence tests slice one array across
+    the halves, so a row landing in the wrong place shows up as a value
+    difference rather than being masked by a constant.
     """
     t = int(times_ns.shape[0])
     lat = np.linspace(10.0, 20.0, n_p, dtype=np.float64) + lat_offset
     lon = np.linspace(110.0, 120.0, n_p, dtype=np.float64)
     gpi = np.arange(n_p, dtype=np.int64)
     land_pixel_ids = np.arange(1000, 1000 + n_p, dtype=np.int64)
-    values = {"soil_moisture": np.full((t, n_p), var_value, dtype=var_dtype)}
+    if var_values is None:
+        values = {"soil_moisture": np.full((t, n_p), var_value, dtype=var_dtype)}
+    else:
+        supplied = np.asarray(var_values, dtype=var_dtype)
+        assert supplied.shape == (t, n_p), (
+            f"var_values shape {supplied.shape} does not match the store's (T, N)=({t}, {n_p})"
+        )
+        values = {"soil_moisture": supplied}
     for name in extra_vars:
         values[name] = np.zeros((t, n_p), dtype=np.float64)
     if with_flag:
@@ -406,12 +423,24 @@ def test_resolve_rejects_two_datasets_in_one_merge(tmp_path):
         resolve_merge(_merge_config_for(tmp_path, [a, b]))
 
 
-def test_resolve_rejects_a_differing_spatial_axis(tmp_path):
+@pytest.mark.parametrize("axis", ["lat", "lon", "gpi", "land_pixel_id"])
+def test_resolve_rejects_a_differing_spatial_axis(tmp_path, axis):
+    """Every spatial array is checked, not just ``lat`` (ADR-0043).
+
+    The perturbation is a *reversal*, so the two stores hold the same
+    set of values in a different order — element-wise equality is the
+    contract, and a permutation must not pass.
+    """
+    import zarr
+
     from next_qa4raster_convert.merge import resolve_merge
 
     a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1))
-    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3), lat_offset=0.5)
-    with pytest.raises(ConvertError):
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3))
+    group = zarr.open_group(b, mode="a")
+    group[axis][:] = np.asarray(group[axis][:])[::-1]
+
+    with pytest.raises(ConvertError, match="spatial"):
         resolve_merge(_merge_config_for(tmp_path, [a, b]))
 
 
@@ -978,3 +1007,239 @@ def test_cli_merge_reports_a_precondition_failure_as_exit_1(tmp_path, capsys):
     assert "error:" in captured.err
     assert "Traceback" not in captured.err
     assert not (tmp_path / "merged.zarr").exists()
+
+
+# ---------------------------------------------------------------------------
+# One-shot equivalence (SPEC-convert.md rev I #11, Task 77)
+# ---------------------------------------------------------------------------
+#
+# #11's load-bearing claim is that a merged store is indistinguishable to
+# `align`/`validate` from one written in a single pass. These tests prove
+# it by construction rather than by inspection: the same data is written
+# twice — once over the whole window, once as two halves that are then
+# merged — and the two stores are compared **file by file**.
+#
+# The comparison is deliberately harsher than the acceptance criterion
+# asks for. The AC names the arrays (time, lat, lon, gpi, land_pixel_id,
+# every data array), the chunk shapes and `chunk_hint.json`; comparing
+# every file in the store covers all of them at once *and* the per-array
+# `zarr.json` metadata (dtype, fill_value, chunk shape, attributes) and
+# the root attributes that `align`/`validate` actually read.
+#
+# Exactly one file is expected to differ: `.q4r/source.json`, because a
+# merge writes a *merge*-shaped provenance record (#11 § Sidecars) and a
+# convert writes a convert-shaped one. That is asserted explicitly rather
+# than assumed, and `test_a_gapped_merge_is_detected_as_different` shows
+# the comparison can fail — so these tests cannot pass by comparing
+# nothing.
+
+#: The one file a merge is expected to differ on, for a documented reason.
+_PROVENANCE_SIDECAR = ".q4r/source.json"
+
+
+def _store_files(path: Path) -> dict[str, bytes]:
+    """Every file in a zarr store, keyed by its store-relative posix path."""
+    return {
+        f.relative_to(path).as_posix(): f.read_bytes()
+        for f in sorted(path.rglob("*"))
+        if f.is_file()
+    }
+
+
+def _assert_data_files_identical(one_shot: Path, merged: Path, *, note: str = "") -> None:
+    """Assert two stores agree file-for-file apart from the provenance record.
+
+    Raises ``AssertionError`` naming every disagreeing file, so a failure
+    says *what* diverged (a value tile, a chunk shape, a sidecar) instead
+    of only that the stores differ.
+    """
+    left, right = _store_files(one_shot), _store_files(merged)
+    prefix = f"{note}: " if note else ""
+    assert set(left) == set(right), (
+        f"{prefix}store file sets differ: only in {one_shot}: "
+        f"{sorted(set(left) - set(right))}; only in {merged}: "
+        f"{sorted(set(right) - set(left))}"
+    )
+    differing = sorted(name for name, blob in left.items() if right[name] != blob)
+    assert differing == [_PROVENANCE_SIDECAR], (
+        f"{prefix}expected only {_PROVENANCE_SIDECAR} to differ between a one-shot "
+        f"convert and a merge of the same window, but these files differ: {differing}"
+    )
+
+
+def _absolute_values(times_ns: np.ndarray, n_p: int) -> np.ndarray:
+    """``(T, N)`` values that vary along both axes.
+
+    A function of the *absolute* timestamp and the pixel index, which is
+    what makes "two halves merged" a meaningful comparison against "one
+    pass": every row is uniquely identifiable, so a mis-ordered or
+    duplicated row cannot hide behind a constant or a repeating pattern.
+    """
+    rows = ((times_ns - EPOCH_2020) // DAY_NS).astype(np.float64)[:, None]
+    cols = np.arange(n_p, dtype=np.float64)[None, :]
+    return (0.3 + 0.01 * rows + 0.001 * cols).astype(np.float64)
+
+
+def _equivalence_pair(tmp_path: Path, *, form: str = "sparse", split: int = 17):
+    """Build a one-shot store and the halves that should merge into it.
+
+    Returns ``(one_shot_path, [half_a, half_b], full_values)``. The
+    halves are written by the *same* real writers as the one-shot, so the
+    only thing that differs between the two sides is how the window was
+    split.
+    """
+    times = _days(*range(40))
+    n_p = 3
+    full = _absolute_values(times, n_p)
+
+    shared = {
+        "n_p": n_p,
+        "form": form,
+        "extra_vars": ("soil_moisture_std",),
+        "with_flag": True,
+    }
+    one_shot = _build_store(tmp_path / "one_shot.zarr", times_ns=times, var_values=full, **shared)
+    half_a = _build_store(
+        tmp_path / "half_a.zarr",
+        times_ns=times[:split],
+        var_values=full[:split],
+        **shared,
+    )
+    half_b = _build_store(
+        tmp_path / "half_b.zarr",
+        times_ns=times[split:],
+        var_values=full[split:],
+        **shared,
+    )
+    return one_shot, [half_a, half_b], full
+
+
+@pytest.mark.parametrize("form", ["sparse", "dense"])
+def test_a_merged_store_is_file_for_file_a_one_shot_convert(tmp_path, form):
+    """AC 1 + 2: one pass and two merged halves are the same store.
+
+    Both forms are proven because both are supported output forms; the
+    campaign path is sparse (`land_pixel_id` + `.q4r/land_mask.json`),
+    and the legacy dense form must not drift.
+    """
+    from next_qa4raster_convert.merge import merge_stores
+
+    one_shot, halves, full = _equivalence_pair(tmp_path, form=form)
+    merged = tmp_path / "merged.zarr"
+    merge_stores(_merge_config_for(tmp_path, halves, output=str(merged)))
+
+    _assert_data_files_identical(one_shot, merged, note=form)
+
+    # Spelled out on top of the file-level check, because these are the
+    # exact things #11 names and a reader should not have to infer them
+    # from "the bytes match".
+    import zarr
+
+    left = zarr.open_group(one_shot, mode="r")
+    right = zarr.open_group(merged, mode="r")
+    assert sorted(left.array_keys()) == sorted(right.array_keys())
+    names = ["time", "lat", "lon", "gpi"] + (["land_pixel_id"] if form == "sparse" else [])
+    names += ["soil_moisture", "soil_moisture_std", "soil_moisture_flag"]
+    for name in names:
+        a, b = left[name], right[name]
+        assert a.metadata.chunks == b.metadata.chunks, f"{name}: chunk shapes differ"
+        assert a.metadata.dtype == b.metadata.dtype, f"{name}: dtypes differ"
+        np.testing.assert_array_equal(np.asarray(a[:]), np.asarray(b[:]), err_msg=f"{name} differs")
+    # The values are time-varying, so "the arrays match" is a real claim.
+    assert not np.allclose(full, full[0, 0]), "fixture values are constant — weak test"
+
+    # The declared chunk hint agrees too (AC 2), both with the one-shot
+    # store and with the merged shape.
+    assert (one_shot / ".q4r" / "chunk_hint.json").read_bytes() == (
+        merged / ".q4r" / "chunk_hint.json"
+    ).read_bytes()
+
+    # ...and the single intended difference is the provenance record: a
+    # merge did not read raw files, so it must not claim a source.
+    assert (one_shot / _PROVENANCE_SIDECAR).read_bytes() != (
+        merged / _PROVENANCE_SIDECAR
+    ).read_bytes()
+    provenance = json.loads((merged / _PROVENANCE_SIDECAR).read_text(encoding="utf-8"))
+    assert provenance["merged"] is True
+    assert "source_path" not in provenance and "source_file_hashes" not in provenance
+
+
+def test_a_gapped_merge_is_detected_as_different(tmp_path):
+    """AC 4: the comparison has discriminating power.
+
+    The negative control keeps ``T``, ``N``, the dtypes, the chunk shapes
+    and the file *set* identical to the one-shot store — everything a
+    structural comparison would look at — and differs only in the
+    timestamps and values, because one day was dropped and another
+    appended. If the equivalence assertion above were vacuous, this test
+    would fail.
+    """
+    from next_qa4raster_convert.merge import merge_stores
+
+    full_times = _days(*range(40))
+    n_p = 3
+    full = _absolute_values(full_times, n_p)
+    one_shot = _build_store(tmp_path / "one_shot.zarr", times_ns=full_times, var_values=full)
+
+    # 17 days + 23 days, but the halves skip day 17 and end on day 40, so
+    # the merged T is still 40. The window has a genuine hole.
+    left_times = _days(*range(0, 17))
+    right_times = _days(*range(18, 41))
+    left = _build_store(
+        tmp_path / "gap_a.zarr", times_ns=left_times, var_values=_absolute_values(left_times, n_p)
+    )
+    right = _build_store(
+        tmp_path / "gap_b.zarr",
+        times_ns=right_times,
+        var_values=_absolute_values(right_times, n_p),
+    )
+    gapped = tmp_path / "gapped.zarr"
+    merge_stores(_merge_config_for(tmp_path, [left, right], output=str(gapped)))
+
+    import zarr
+
+    merged_times = np.asarray(zarr.open_group(gapped, mode="r")["time"][:])
+    merged_values = np.asarray(zarr.open_group(gapped, mode="r")["soil_moisture"][:])
+    assert merged_times.shape == full_times.shape, "control must keep T identical"
+    assert not np.array_equal(merged_times, full_times), (
+        "the gapped merge has the one-shot time axis — the control proves nothing"
+    )
+    assert not np.array_equal(merged_values, full)
+
+    # And the equivalence comparator rejects it, naming what diverged.
+    with pytest.raises(AssertionError, match="differ"):
+        _assert_data_files_identical(one_shot, gapped, note="gapped control")
+
+
+def test_merge_input_order_does_not_change_the_store(tmp_path):
+    """AC 5: the same slices in either order produce the same store.
+
+    Resolution canonicalises inputs by their first timestamp, so the
+    merged arrays, chunking and sidecars are order-independent. The only
+    permitted difference is the provenance record's ``created_at``.
+    """
+    from next_qa4raster_convert.merge import merge_stores
+
+    one_shot, halves, _ = _equivalence_pair(tmp_path)
+    forward = tmp_path / "forward.zarr"
+    reverse = tmp_path / "reverse.zarr"
+    merge_stores(_merge_config_for(tmp_path, halves, output=str(forward)))
+    merge_stores(_merge_config_for(tmp_path, list(reversed(halves)), output=str(reverse)))
+
+    left, right = _store_files(forward), _store_files(reverse)
+    assert set(left) == set(right)
+    differing = sorted(name for name, blob in left.items() if right[name] != blob)
+    # `created_at` is wall-clock, so the provenance record may differ
+    # byte-wise; everything else — including its `inputs` list, which is
+    # canonicalised — must not.
+    assert differing in ([], [_PROVENANCE_SIDECAR]), differing
+    forward_prov = json.loads(left[_PROVENANCE_SIDECAR].decode("utf-8"))
+    reverse_prov = json.loads(right[_PROVENANCE_SIDECAR].decode("utf-8"))
+    assert forward_prov["inputs"] == reverse_prov["inputs"], (
+        "reversing the input list changed the canonical input order"
+    )
+    assert [i["path"] for i in reverse_prov["inputs"]] == [str(p) for p in halves]
+
+    # Reversing the order must not have changed the data relative to the
+    # one-shot store either.
+    _assert_data_files_identical(one_shot, reverse, note="reversed order")
