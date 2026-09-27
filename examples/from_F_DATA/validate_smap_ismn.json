@@ -8,7 +8,7 @@
   "comparisons": [
     {
       "short_name": "smap",
-      "dataset_zarr": "F:/DATA/zarr/smap_spl3smpe_20170628.zarr",
+      "dataset_zarr": "F:/DATA/zarr/smap_spl3smpe_2017_w01.zarr",
       "variable": "sm",
       "window_hours": 24.0
     }
@@ -17,6 +17,6 @@
     "scope": "pairwise",
     "pairwise": ["pearson_r", "spearman_r", "rmsd", "bias", "ubrmsd"]
   },
-  "time_range": ["2017-06-28", "2017-06-28"],
+  "time_range": ["2017-01-01", "2017-01-07"],
   "output": "F:/DATA/zarr/results/smap_vs_ismn.zarr"
 }

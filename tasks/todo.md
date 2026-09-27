@@ -5606,7 +5606,7 @@ interpretable. Re-run both after Task 68/69.
 
 ---
 
-### Task 66: Prove shape (c) — sat × ISMN per-station  [PENDING]
+### Task 66: Prove shape (c) — sat × ISMN per-station  [BLOCKED]
 
 Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
 
@@ -5624,6 +5624,81 @@ first time an ISMN reference has ever produced metrics.
 - [ ] The aligned store's `.q4r/land_mask.json` is the ISMN store's
       (56 pixels), not the satellite's.
 - [ ] Expected and recorded: no `.q4r/ismn_aggregates.json` (option (A)).
+
+**Attempted 2026-09-26 — shape (c) is structurally unblocked, but no
+metric can be produced under the current pairwise NaN rule. Needs a
+decision (see below).**
+
+Both configs were re-pointed at the current stores —
+`smap_spl3smpe_2017_w01.zarr` / `fy3b_mwri_2017_w01.zarr` (the old
+`..._20170628` / `..._20101111` paths are gone) and the window moved to
+2017-01-01..07 to match their T=7 axes. `ismn_cosmos.zarr` was already
+the correct wide-range store (T=77 593, N=56).
+
+**The `align` half passes completely.** `smap_vs_ismn` ran with no
+`ValueError: Reference and comparison must share the same lat grid`, and
+`.q4r/alignment.json` reads exactly as ADR-0036 predicts:
+
+- `spatial_mapping == "land_pixel_id"` ✔
+- `n_spatial_matched == 56`, `n_spatial_missing == 0` ✔
+- result `N == 56` — one row per station ✔
+- `n_reference_timesteps == 77 593`, `n_comparison_timesteps == 7`,
+  `n_matched_rows == 193`, `n_unmatched_rows == 77 400`
+- aligned `land_mask.json` is the ISMN's 56 pixels ✔
+- no `.q4r/ismn_aggregates.json` (option (A), expected) ✔
+
+So the point-reference × raster-comparison join now works. This is the
+first time an ISMN reference has got this far.
+
+**But the metric half yields 0, and the cause is the propagate rule.**
+Restricting the aligned store to the configured window gives T = 168
+rows; the per-pixel co-valid count is:
+
+| co-valid rows | 0 | 14 | 20 | 24 | 37 | 38 | 47 | 48 | 61 | 83 | 107 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| pixels | 39 | 1 | 1 | 2 | 2 | 1 | 1 | 4 | 1 | 2 | 2 |
+
+874 co-valid pairs in total. **No pixel comes close to 168**, so under
+`specs/SPEC-rust-core.md`'s propagate policy — which requires every
+timestep in the window to be finite — nothing scores and
+`n_pixels_with_any_metric == 0`. The best-covered station has 107 of 168
+rows, i.e. genuinely good data that is discarded entirely.
+
+The mechanism is structural, not a defect. `align` is reference-driven
+and keeps the **whole** ISMN time axis, so the aligned T is 77 593 (168
+in-window) while the satellite contributes 7 daily values. ISMN reports
+roughly hourly and the satellite once a day, so demanding that *every*
+ISMN timestep also have a satellite observation cannot be satisfied by
+any station, on any window. Making the window longer makes it strictly
+worse, exactly as with `tcol` before ADR-0038.
+
+**The decision this needs.** ADR-0038 already accepted this argument for
+`tcol` and switched it to available-case with a minimum sample
+(`TCOL_MIN_SAMPLES = 4`), noting that "if a fourth family is added, do
+not assume either policy applies to it". The pairwise family is the same
+situation: it is being asked to complete-case a NaN-padded union axis
+built from sources with different sampling rates. The options are:
+
+- **(A) Available-case for the pairwise family too**, with a
+  `min_valid_timesteps` floor (the Task 71 lever). This would make the
+  kernel internally consistent, and it moves no pinned reference value,
+  because every ref-test fixture is complete so the two rules coincide
+  there. On the sat × sat window it also lifts the yield from 41 232 to
+  539 034 (`n >= 5`) or 1 229 380 (`n >= 3`).
+- **(B) Keep propagate for pairwise**, accept that sat × ISMN produces
+  nothing, and record the shape as "structurally verified, metrically
+  unavailable".
+- **(C) Subset the aligned axis to matched rows before the kernel.**
+  This does not fix it: the matched-row set differs per station, so a
+  shared T axis cannot be reduced without a per-pixel rule anyway.
+
+This is a metric-semantics change to the pairwise family, so it needs a
+spec update plus an ADR before implementation — the same treatment
+ADR-0038 got. Task 66 cannot close until it is decided.
+
+**Not yet attempted:** `validate_fy3b_ismn.json` (same blocker) and the
+stale `validate_smap_fy3b_ismn.json` / `validate_fy3_all_ismn.json`,
+which still name removed stores.
 
 **Verification:**
 
