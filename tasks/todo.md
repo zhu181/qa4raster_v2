@@ -6344,7 +6344,9 @@ hourly reference and a daily comparison, which remains Task 71.
 
 ---
 
-### Task 75: `merge` core — config schema, preconditions, streaming concat
+### Task 75: `merge` core — config schema, preconditions, streaming concat  [IN-PROGRESS]
+
+> Owner: dsh-agent (specs/SPEC-convert.md rev I, #11)
 
 **Description:** Add a `merge` module to `next_qa4raster_convert`
 implementing the `SPEC-convert.md` § Resolved Decisions #11 contract:
