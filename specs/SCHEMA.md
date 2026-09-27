@@ -100,17 +100,29 @@ These are reflected in the tables below. Every other metric's
 **Reference** is `pytesmo`.
 
 Independently of those divergences, **NaN handling is uniform across
-every metric in the pairwise family**: any NaN in either operand yields
-NaN, and the guard runs before any ranking (ADR-0037). This matches
-scipy's `nan_policy='propagate'` default for `spearmanr` / `kendalltau`,
-so the pairwise family introduces no divergence and is deliberately
-absent from the list above.
+every metric in the pairwise family**, and it is a *runner-level*
+available-case rule: the streaming kernel compacts each `(reference,
+comparison)` pixel pair to its mutually-finite timesteps and requires at
+least 5 surviving pairs, else every pairwise metric on that pixel is NaN
+(ADR-0039, which amends ADR-0037's propagate policy). The metric
+functions themselves still return NaN when handed a NaN, so that no
+direct caller — and in particular no rank helper — can manufacture a
+finite correlation from missing data (ADR-0037; Task 68).
 
-The **tcol family is a real divergence**: it drops the timesteps where
-any of the three operands is NaN and requires at least 4 surviving
-triples, where pytesmo's `tcol` runs `np.cov` and therefore propagates
-NaN (ADR-0038). Treat the tcol rows' Reference as the per-metric
-simpler-Python ref, not pytesmo.
+This does **not** move the pairwise rows off `pytesmo` as their Reference:
+the metric functions remain bit-exact to pytesmo/scipy on the pairs they
+are given, and the divergence is in *which pairs the runner supplies*.
+Every ref-test fixture is complete, where available-case and propagate
+coincide, so no pinned reference value moves and no new per-metric
+reference is required. Reproducing a `next_qa4raster` number with
+pytesmo directly therefore requires applying the same finite-pair filter
+first.
+
+The **tcol family is a real divergence at the metric level**: it drops the
+timesteps where any of the three operands is non-finite and requires at
+least 4 surviving triples, where pytesmo's `tcol` runs `np.cov` and
+therefore propagates NaN (ADR-0038). Treat the tcol rows' Reference as
+the per-metric simpler-Python ref, not pytesmo.
 
 ## Pairwise metrics
 
@@ -125,9 +137,9 @@ value column byte-for-byte.
 | Name                 | Shape tag | Pixel-batch shape | Reference                                        | Notes |
 |----------------------|-----------|-------------------|--------------------------------------------------|-------|
 | `pearson_r`          | `scalar`  | `(N,)`            | pytesmo                                         |       |
-| `spearman_r`         | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: scipy-style average ranks; `neo_qa4raster`'s PyTorch path uses ordinal ranks and diverges from pytesmo on tied data. NaN: **propagate** (any NaN → NaN) per ADR-0037. |
-| `kendall_tau`        | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: scipy-style τ-b; `neo_qa4raster` uses hand-rolled O(N²) concordance that diverges on tied ranks. NaN: **propagate** per ADR-0037 (it previously dropped NaN pairs). |
-| `bias`               | `scalar`  | `(N,)`            | pytesmo                                         | Mean error (comparison − reference). NaN: propagate per ADR-0037. |
+| `spearman_r`         | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: scipy-style average ranks; `neo_qa4raster`'s PyTorch path uses ordinal ranks and diverges from pytesmo on tied data. NaN: **available-case, min 5 pairs** (runner) per ADR-0039; propagate inside the metric per ADR-0037. |
+| `kendall_tau`        | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: scipy-style τ-b; `neo_qa4raster` uses hand-rolled O(N²) concordance that diverges on tied ranks. NaN: **available-case, min 5 pairs** (runner) per ADR-0039; propagate inside the metric per ADR-0037, which this metric previously got wrong by dropping NaN pairs itself. |
+| `bias`               | `scalar`  | `(N,)`            | pytesmo                                         | Mean error (comparison − reference). NaN: **available-case, min 5 pairs** (runner) per ADR-0039. |
 | `rmsd`               | `scalar`  | `(N,)`            | pytesmo                                         | Root-mean-square deviation. |
 | `ubrmsd`             | `scalar`  | `(N,)`            | pytesmo                                         | Unbiased RMSD (after bias removal). |
 | `mse_decomposition`  | `tuple4`  | `(N, 4)`          | pytesmo                                         | The 4-tuple is `(mse, mse_corr, mse_bias, mse_var)` — pytesmo's **documented return order** (ADR-0033). The only pairwise metric that is not a scalar. Index 0 is the MSE itself; index 0 is also the only component the result zarr stores (the streaming runner reads slot 0 only). |

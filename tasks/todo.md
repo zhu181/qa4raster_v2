@@ -5606,7 +5606,7 @@ interpretable. Re-run both after Task 68/69.
 
 ---
 
-### Task 66: Prove shape (c) — sat × ISMN per-station  [BLOCKED]
+### Task 66: Prove shape (c) — sat × ISMN per-station  [DONE]
 
 Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
 
@@ -5616,94 +5616,76 @@ first time an ISMN reference has ever produced metrics.
 
 **Acceptance criteria:**
 
-- [ ] `align` no longer raises `"must share the same lat grid"`.
-- [ ] Result `N == 56` (one row per station).
-- [ ] Non-empty per-station metrics with reported finite counts.
-- [ ] `.q4r/alignment.json` reports `spatial_mapping == "land_pixel_id"`
+- [x] `align` no longer raises `"must share the same lat grid"`.
+- [x] Result `N == 56` (one row per station).
+- [x] Non-empty per-station metrics with reported finite counts.
+- [x] `.q4r/alignment.json` reports `spatial_mapping == "land_pixel_id"`
       and `n_spatial_matched == 56`, `n_spatial_missing == 0`.
-- [ ] The aligned store's `.q4r/land_mask.json` is the ISMN store's
+- [x] The aligned store's `.q4r/land_mask.json` is the ISMN store's
       (56 pixels), not the satellite's.
-- [ ] Expected and recorded: no `.q4r/ismn_aggregates.json` (option (A)).
+- [x] Expected and recorded: no `.q4r/ismn_aggregates.json` (option (A)).
 
-**Attempted 2026-09-26 — shape (c) is structurally unblocked, but no
-metric can be produced under the current pairwise NaN rule. Needs a
-decision (see below).**
+**Completed 2026-09-26.** Both configs were re-pointed at the current
+stores — `smap_spl3smpe_2017_w01.zarr` / `fy3b_mwri_2017_w01.zarr` (the
+old `..._20170628` / `..._20101111` paths no longer exist) with the
+window moved to 2017-01-01..07 to match their T=7 axes;
+`ismn_cosmos.zarr` was already the correct wide-range store (T=77 593,
+N=56).
 
-Both configs were re-pointed at the current stores —
-`smap_spl3smpe_2017_w01.zarr` / `fy3b_mwri_2017_w01.zarr` (the old
-`..._20170628` / `..._20101111` paths are gone) and the window moved to
-2017-01-01..07 to match their T=7 axes. `ismn_cosmos.zarr` was already
-the correct wide-range store (T=77 593, N=56).
+This first attempt **failed metrically** and exposed the real blocker:
+under the then-current propagate rule a pixel needed both products
+present at *every* timestep in the window, which no station can satisfy
+when `align` keeps the whole 77 593-row ISMN axis against 7 daily
+satellite values. The best-covered station held 84 of 145 valid rows and
+the run produced **0** pixels from 771 co-valid pairs. That was escalated
+as a decision rather than patched, and **ADR-0039** switched the pairwise
+family to available-case with `MIN_VALID_TIMESTEPS = 5`.
 
-**The `align` half passes completely.** `smap_vs_ismn` ran with no
-`ValueError: Reference and comparison must share the same lat grid`, and
-`.q4r/alignment.json` reads exactly as ADR-0036 predicts:
+Measured outcome under ADR-0039 (`--log-level WARNING`, exit 0):
 
-- `spatial_mapping == "land_pixel_id"` ✔
-- `n_spatial_matched == 56`, `n_spatial_missing == 0` ✔
-- result `N == 56` — one row per station ✔
-- `n_reference_timesteps == 77 593`, `n_comparison_timesteps == 7`,
-  `n_matched_rows == 193`, `n_unmatched_rows == 77 400`
-- aligned `land_mask.json` is the ISMN's 56 pixels ✔
-- no `.q4r/ismn_aggregates.json` (option (A), expected) ✔
+| run | fully scorable | with any metric | `pearson_r` finite | `rmsd` finite |
+|---|---|---|---|---|
+| SMAP × ISMN | **13 / 56** | 17 / 56 | 13 | 17 |
+| FY-3B × ISMN | **24 / 56** | 25 / 56 | 24 | 25 |
 
-So the point-reference × raster-comparison join now works. This is the
-first time an ISMN reference has got this far.
+The 4-station gap between `pearson_r` and `rmsd` on SMAP (and 1 on FY-3B)
+is **degenerate variance, not a defect**: those stations have a constant
+comparison series over their available pairs, so the correlation is `0/0`
+while the deviation metrics remain defined. The kernel's own output was
+independently reproduced with NumPy: applying the kernel's window
+semantics (`time_range` inclusive at both ends, so 145 rows) and the same
+compacted pairs reproduces the stored `pearson_r` on **56/56** stations.
 
-**But the metric half yields 0, and the cause is the propagate rule.**
-Restricting the aligned store to the configured window gives T = 168
-rows; the per-pixel co-valid count is:
+What this proves, against the acceptance criteria:
 
-| co-valid rows | 0 | 14 | 20 | 24 | 37 | 38 | 47 | 48 | 61 | 83 | 107 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| pixels | 39 | 1 | 1 | 2 | 2 | 1 | 1 | 4 | 1 | 2 | 2 |
+- `align` no longer raises `"must share the same lat grid"` — it resolves
+  the join spatially.
+- Result `N == 56`, one row per station (`lat`, `lon`, `gpi` all `(56,)`).
+- Non-empty per-station metrics with reported finite counts (table above).
+- `.q4r/alignment.json`: `spatial_mapping == "land_pixel_id"`,
+  `n_spatial_matched == 56`, `n_spatial_missing == 0`.
+- The aligned store's `.q4r/land_mask.json` is **byte-identical** to the
+  ISMN store's — the 56-point mask, not the satellite's 1 608 531.
+- No `.q4r/ismn_aggregates.json` is written (option (A), ADR-0032), and
+  the run log says so explicitly.
 
-874 co-valid pairs in total. **No pixel comes close to 168**, so under
-`specs/SPEC-rust-core.md`'s propagate policy — which requires every
-timestep in the window to be finite — nothing scores and
-`n_pixels_with_any_metric == 0`. The best-covered station has 107 of 168
-rows, i.e. genuinely good data that is discarded entirely.
+Two caveats worth carrying forward, both filed rather than fixed:
 
-The mechanism is structural, not a defect. `align` is reference-driven
-and keeps the **whole** ISMN time axis, so the aligned T is 77 593 (168
-in-window) while the satellite contributes 7 daily values. ISMN reports
-roughly hourly and the satellite once a day, so demanding that *every*
-ISMN timestep also have a satellite observation cannot be satisfied by
-any station, on any window. Making the window longer makes it strictly
-worse, exactly as with `tcol` before ADR-0038.
+- `--overwrite` does **not** clear an existing result store. It is passed
+  only to `align.reference_driven` (`run_validation.py:136`: rust-core
+  rejects overwriting). The verification command below therefore needs
+  the output directory removed first, or it fails with exit 3
+  (`output path already exists`).
+- The result store carries no `land_mask.json`; only `run.json` and
+  `inherits-from`. The mask lives on the aligned store.
 
-**The decision this needs.** ADR-0038 already accepted this argument for
-`tcol` and switched it to available-case with a minimum sample
-(`TCOL_MIN_SAMPLES = 4`), noting that "if a fourth family is added, do
-not assume either policy applies to it". The pairwise family is the same
-situation: it is being asked to complete-case a NaN-padded union axis
-built from sources with different sampling rates. The options are:
-
-- **(A) Available-case for the pairwise family too**, with a
-  `min_valid_timesteps` floor (the Task 71 lever). This would make the
-  kernel internally consistent, and it moves no pinned reference value,
-  because every ref-test fixture is complete so the two rules coincide
-  there. On the sat × sat window it also lifts the yield from 41 232 to
-  539 034 (`n >= 5`) or 1 229 380 (`n >= 3`).
-- **(B) Keep propagate for pairwise**, accept that sat × ISMN produces
-  nothing, and record the shape as "structurally verified, metrically
-  unavailable".
-- **(C) Subset the aligned axis to matched rows before the kernel.**
-  This does not fix it: the matched-row set differs per station, so a
-  shared T axis cannot be reduced without a per-pixel rule anyway.
-
-This is a metric-semantics change to the pairwise family, so it needs a
-spec update plus an ADR before implementation — the same treatment
-ADR-0038 got. Task 66 cannot close until it is decided.
-
-**Not yet attempted:** `validate_fy3b_ismn.json` (same blocker) and the
-stale `validate_smap_fy3b_ismn.json` / `validate_fy3_all_ismn.json`,
-which still name removed stores.
+**Follow-ups filed:** Task 72 (the available-case change itself, done
+alongside this), Task 74 (the window end-bound semantics).
 
 **Verification:**
 
-- [ ] `python -m next_qa4raster validate examples/from_F_DATA/validate_smap_ismn.json --output ... --dataset-cache F:/DATA/zarr --overwrite`
-- [ ] Manual: inspect a few station rows against the ISMN store's
+- [x] `python -m next_qa4raster validate examples/from_F_DATA/validate_smap_ismn.json --output ... --dataset-cache F:/DATA/zarr --overwrite`
+- [x] Manual: inspect a few station rows against the ISMN store's
       timestamps and the satellite store's values at the snapped pixel.
 
 **Dependencies:** Tasks 62, 63, 64.
@@ -6067,6 +6049,88 @@ bug hunt.
 whether the yield is *useful*, which is a different question with a
 different owner. Filing it separately follows the repo rule against
 letting scope drift inside a task in flight.
+
+---
+
+### Task 72: Pairwise available-case with a five-pair floor  [DONE]
+
+Owner: filed and completed 2026-09-26 by the Task 66 attempt.
+
+**Description.** Implement ADR-0039. The pairwise family scored nothing on
+satellite × ISMN because propagate required complete coverage of a
+NaN-padded union axis built from sources with different sampling rates.
+The runner now compacts each `(reference, comparison)` pixel pair to its
+mutually-finite timesteps and requires `MIN_VALID_TIMESTEPS = 5`.
+
+**Acceptance criteria:**
+
+- [x] `MIN_VALID_TIMESTEPS = 5` is a documented constant, not a per-run
+      option, so two runs cannot be silently incomparable.
+- [x] The compaction happens **once per pixel × comparison**, in the
+      streaming runner, and the compacted pair is reused for both the
+      metric and its bootstrap CI.
+- [x] All 13 pairwise metrics share the compaction; it is explicitly not
+      per-metric (the reason decision #12 rejected per-metric policies).
+- [x] The metric functions keep their propagate guards as a defensive
+      contract for direct callers, and the Task 68 tests still pass — the
+      kernel can never rank a NaN.
+- [x] The `tcol` drop is widened from `is_nan` to `is_finite` so the two
+      families agree on what counts as an observation (no measured count
+      moves: the real stores contain no infinities).
+- [x] No pinned reference value moves — every ref-test fixture is
+      complete, where the two rules coincide.
+- [x] An end-to-end test pins the distinction: 6 co-valid pairs → scored
+      with the value of the compacted pairs, 4 pairs → NaN, all-NaN →
+      NaN. This is the assertion that fails if the policy regresses.
+- [x] Rust unit tests cover the compaction (drop NaN and ±inf on either
+      side, preserve pairing, handle empty) and the floor (counts
+      survivors, not raw length).
+
+**Verification:** `cargo test -p rust-core` (65 lib tests), `cargo clippy
+--workspace --all-targets -D warnings` clean, `cargo fmt --check` clean,
+`pytest` **420 passed** (unchanged), references suite 69 passed.
+
+**Files touched:** `crates/rust-core/src/stream/mod.rs`,
+`crates/rust-core/src/metrics/tcol.rs`,
+`crates/ref-tests/references/next_qa4raster_refs/tcol.py`,
+`crates/ref-tests/python/test_pipeline_e2e.py`,
+`specs/SPEC-rust-core.md`, `docs/decisions/0037-*.md`,
+`docs/decisions/0039-*.md`, `docs/decisions/README.md`.
+
+**Estimated scope:** M (grew from S: what began as a config re-point
+became a metric-semantics change requiring an ADR).
+
+---
+
+### Task 74: Decide the `time_range` end-bound semantics  [PENDING]
+
+Owner: filed 2026-09-26 by the Task 66 verification.
+
+**Description.** `time_range` is inclusive at **both** ends and the end
+bound is midnight, so `["2017-01-01", "2017-01-07"]` admits timesteps up
+to and including `2017-01-07T00:00:00`. On a midnight-stamped satellite
+axis that is harmless (7 stamps, 7 rows), but on an hourly point
+reference the last day contributes only its first instant: the window
+holds **145** ISMN rows, not the 168 a half-open reading implies. This
+was found by being unable to reproduce a stored metric value, and then
+confirmed by reproducing the kernel's output 56/56 under the inclusive
+filter versus 51/56 under the half-open one.
+
+Decide whether the end bound should be end-of-day (`2017-01-07T23:59:59`)
+so that a date range means the days named, or whether inclusive-midnight
+is intended and should simply be documented loudly in
+`SPEC-rust-core.md` and the CLI help. Note that changing it would move
+every satellite × satellite pinned value that depends on window width.
+
+**Acceptance criteria:**
+
+- [ ] The intended semantics are recorded, with the rationale, in
+      `SPEC-rust-core.md` (and an ADR if the bound changes).
+- [ ] The chosen behaviour is pinned by a test using both a
+      midnight-stamped and an hourly axis.
+- [ ] `--help` and the examples' `README.md` state the semantics.
+
+**Estimated scope:** S (documentation) or M (if the bound changes).
 
 ---
 

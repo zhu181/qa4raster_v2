@@ -58,6 +58,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 import zarr
 
 from _helpers import (
@@ -276,20 +277,29 @@ def test_full_pipeline_on_committed_fixture(tmp_path):
     print(f"ref-tests e2e pipeline: {duration:.2f}s")
 
 
-def test_nan_policy_is_propagate_end_to_end(tmp_path):
-    """Task 68 integration pin: the kernel must not manufacture a
-    correlation from missing data.
+def test_pairwise_is_available_case_end_to_end(tmp_path):
+    """ADR-0039 integration pin: a pixel is scored on the timesteps where
+    both products are present, and only if at least 5 of them survive.
 
-    This is the test that *would* have caught the `spearman_r` defect.
-    Every other ref-test fixture is NaN-free, so propagate and omit are
-    indistinguishable on them; here two of the four pixels are entirely
-    NaN on both sides. Before the fix `spearman_r` ranked each NaN as its
-    own singleton tie group, ranked an all-NaN column to `[1, .., n]` on
-    both operands, and returned exactly `1.0` — a perfect correlation
-    from no data at all.
+    This is the test that distinguishes the two NaN policies, which every
+    other ref-test fixture cannot do because they are NaN-free and the
+    policies coincide there. Under the earlier propagate rule a single
+    NaN anywhere made a pixel unscoreable; under available-case it is
+    scored on whatever pairs exist.
 
-    Also pins the Task 69 `ok` / `error` partition and the
-    `n_pixels_with_any_metric` diagnostic on a genuinely sparse store.
+    It also still pins the Task 68 regression: an all-NaN pixel must be
+    NaN, never a manufactured `1.0`. The `spearman_r` defect ranked each
+    NaN as its own singleton tie group, so an all-NaN column ranked to
+    `[1, .., n]` on both operands and returned exactly `1.0`. Compaction
+    makes that unreachable from the runner, and the metric's own guard
+    makes it unreachable from a direct caller.
+
+    Pixel layout (T = 30, 4 pixels):
+
+    - pixel 0: all-NaN  -> below the floor, NaN
+    - pixel 1: 6 valid pairs -> **scored**, value = metric on those 6
+    - pixel 2: 4 valid pairs -> below the floor, NaN
+    - pixel 3: complete -> scored
     """
     fixture_g = zarr.open_group(str(FIXTURES / "tiny_synthetic.zarr"), mode="r")
     ref_arr = np.asarray(fixture_g["reference"][:], dtype=np.float64)
@@ -298,15 +308,34 @@ def test_nan_policy_is_propagate_end_to_end(tmp_path):
     lat = np.asarray(fixture_g["lat"][:], dtype=np.float64)
     lon = np.asarray(fixture_g["lon"][:], dtype=np.float64)
     gpi = np.asarray(fixture_g["gpi"][:], dtype=np.int64)
+    assert ref_arr.shape == (30, 4)
 
-    # Pixels 0 and 1 are entirely missing on both sides; 2 and 3 are
-    # complete. The committed fixture has 4 pixels and is fully finite.
     ref_sparse = ref_arr.copy()
     cmp_sparse = cmp_arr.copy()
-    ref_sparse[:, :2] = np.nan
-    cmp_sparse[:, :2] = np.nan
-    assert np.isnan(ref_sparse[:, 0]).all()
-    assert np.isfinite(ref_sparse[:, 2:]).all()
+    # pixel 0: entirely missing on both sides.
+    ref_sparse[:, 0] = np.nan
+    cmp_sparse[:, 0] = np.nan
+    # pixel 1: exactly 6 co-valid pairs (rows 0..5). Rows 6..9 are present
+    # on the reference side and missing on the comparison side, so this
+    # also exercises one-sided gaps rather than only rows missing on
+    # both sides (rows 10..29).
+    cmp_sparse[6:, 1] = np.nan
+    ref_sparse[10:, 1] = np.nan
+    # pixel 2: exactly 4 co-valid pairs (rows 0..3) — one short of the floor.
+    ref_sparse[4:, 2] = np.nan
+    cmp_sparse[4:, 2] = np.nan
+    # pixel 3 is left complete.
+
+    for px, expected_pairs in ((0, 0), (1, 6), (2, 4), (3, 30)):
+        got = int(
+            (
+                np.isfinite(ref_sparse[:, px]) & np.isfinite(cmp_sparse[:, px])
+            ).sum()
+        )
+        assert got == expected_pairs, f"fixture pixel {px}: {got} != {expected_pairs}"
+    # Guard the two cases the assertions below depend on.
+    assert (np.isfinite(ref_sparse[:, 1]) & np.isfinite(cmp_sparse[:, 1])).sum() >= 5
+    assert (np.isfinite(ref_sparse[:, 2]) & np.isfinite(cmp_sparse[:, 2])).sum() < 5
 
     ref_path = write_zarr(
         tmp_path / "ref_nan.zarr",
@@ -351,23 +380,44 @@ def test_nan_policy_is_propagate_end_to_end(tmp_path):
     pear = np.asarray(result_g["pairwise_cmp0_pearson_r"][:], dtype=np.float64)
     spear = np.asarray(result_g["pairwise_cmp0_spearman_r"][:], dtype=np.float64)
 
-    # The regression proper: no finite rank correlation on empty columns.
-    assert np.isnan(spear[:2]).all(), (
-        "spearman_r must be NaN where both operands are entirely missing; "
-        f"got {spear[:2].tolist()} (1.0 here is the Task 68 defect)"
+    # The Task 68 regression: no manufactured correlation from no data.
+    assert np.isnan(spear[0]), (
+        "an all-NaN pixel must be NaN; got "
+        f"{spear[0]!r} (1.0 here is the Task 68 defect)"
     )
-    assert np.isnan(pear[:2]).all()
+    assert np.isnan(pear[0])
 
-    # ...and the guard must not have broken the pixels that do have data.
-    assert np.isfinite(pear[2:]).all()
-    assert np.isfinite(spear[2:]).all()
+    # ADR-0039: 6 pairs is above the floor, so pixel 1 IS scored — this is
+    # the assertion that fails if the policy regresses to propagate.
+    assert np.isfinite(pear[1]), (
+        "pixel 1 has 6 co-valid pairs and must be scored under "
+        f"available-case; got {pear[1]!r} (NaN here means propagate is back)"
+    )
+    assert np.isfinite(spear[1])
+    # And the value must be that of the metric on exactly those 6 pairs.
+    m = np.isfinite(ref_sparse[:, 1]) & np.isfinite(cmp_sparse[:, 1])
+    expected = np.corrcoef(ref_sparse[m, 1], cmp_sparse[m, 1])[0, 1]
+    assert pear[1] == pytest.approx(expected, rel=1e-12), (
+        "the score must come from the compacted pairs only; "
+        f"got {pear[1]!r}, expected {expected!r}"
+    )
+
+    # One short of the floor: unscored.
+    assert np.isnan(pear[2]), (
+        "pixel 2 has only 4 co-valid pairs, one below MIN_VALID_TIMESTEPS"
+    )
+    assert np.isnan(spear[2])
+
+    # A complete pixel is unaffected by the rule.
+    assert np.isfinite(pear[3])
+    assert np.isfinite(spear[3])
 
     # Task 69: ok/error partition `n_pixels`, and neither field alone
     # reveals whether the run was healthy — `n_pixels_with_any_metric` does.
     assert summary.n_pixels == 4
     assert summary.ok_pixels + summary.error_pixels == summary.n_pixels
     assert summary.ok_pixels == 2, (
-        "only the two complete pixels are fully scorable; "
+        "pixels 1 and 3 are fully scorable; "
         f"got ok={summary.ok_pixels} error={summary.error_pixels}"
     )
     assert summary.error_pixels == 2

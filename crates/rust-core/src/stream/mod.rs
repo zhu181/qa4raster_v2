@@ -51,6 +51,51 @@ use crate::error::{CoreError, CoreResult};
 use crate::metrics::pairwise as pairwise_kernels;
 use crate::metrics::stats::theil_sen_per_decade;
 
+/// Minimum number of co-valid `(reference, comparison)` pairs a pixel needs
+/// before any pairwise metric is emitted for it.
+///
+/// The runner is **available-case** (ADR-0039): the aligned axis is a
+/// NaN-padded union of sources that sample at different rates, so a pixel
+/// is scored on the timesteps where both sides are actually present, and
+/// that count is what this floor bounds. Below it the pixel is unscored
+/// (`NaN`), which is the honest answer rather than a correlation computed
+/// from one or two points.
+///
+/// A correlation is *defined* at `n = 2`, so this is a judgement about
+/// trustworthiness rather than an algebraic requirement — contrast
+/// `metrics::tcol::TCOL_MIN_SAMPLES`, which is forced by the rank of a
+/// 3×3 covariance. It is deliberately a constant and not a per-run
+/// option: two runs of the same config must not be silently
+/// incomparable.
+///
+/// See `specs/SPEC-rust-core.md` § Missing-data (NaN) policy.
+pub const MIN_VALID_TIMESTEPS: usize = 5;
+
+/// Compact a `(reference, comparison)` pixel pair down to the timesteps
+/// where **both** sides are finite — the available-case observation set
+/// of ADR-0039.
+///
+/// Deliberately a free function over the raw columns rather than a change
+/// to the metric kernels: keeping the compaction here means the metric
+/// functions stay bit-exact to pytesmo/scipy on the pairs they are given,
+/// so no metric moves off its pytesmo reference target and no per-metric
+/// simpler-Python reference is needed for a divergence that is about pair
+/// *selection* rather than metric semantics.
+///
+/// `len()` assumes the caller has already checked that the two columns
+/// are equal length, which the reader guarantees for a `(T, N)` store.
+fn compact_finite_pairs(reference: &[f64], comparison: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let mut xs = Vec::with_capacity(reference.len().min(comparison.len()));
+    let mut ys = Vec::with_capacity(xs.capacity());
+    for (a, b) in reference.iter().zip(comparison.iter()) {
+        if a.is_finite() && b.is_finite() {
+            xs.push(*a);
+            ys.push(*b);
+        }
+    }
+    (xs, ys)
+}
+
 /// All metric outputs in row-major (pixel-major) flat arrays.
 ///
 /// Indexing:
@@ -389,8 +434,23 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                 if n_pairwise > 0 && n_comparisons > 0 {
                     for (ci, comp_cols) in cmp_columns.iter().enumerate().take(n_comparisons) {
                         let comp_col = &comp_cols[p_in_batch];
+                        // Available-case (ADR-0039): compact this pixel's
+                        // (reference, comparison) pair to the timesteps
+                        // where BOTH sides are finite, once, and reuse it
+                        // for every metric and for every bootstrap CI.
+                        // Compacting here rather than inside each metric
+                        // keeps the metric functions bit-exact to
+                        // pytesmo/scipy on the pairs they are handed, and
+                        // guarantees a metric and its CI can never disagree
+                        // about which observations exist.
+                        let (pw_x, pw_y) = compact_finite_pairs(ref_col, comp_col);
+                        let pw_scored = pw_x.len() >= MIN_VALID_TIMESTEPS;
                         for (mi, m) in pairwise_metrics.iter().enumerate() {
-                            let v = pairwise_kernel(*m, ref_col, comp_col);
+                            let v = if pw_scored {
+                                pairwise_kernel(*m, &pw_x, &pw_y)
+                            } else {
+                                f64::NAN
+                            };
                             res.pairwise[ci * n_pairwise + mi] = v;
                             if v.is_finite() {
                                 res.any_ok = true;
@@ -398,12 +458,12 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
                                 res.any_err = true;
                             }
                             // Bootstrap CI for this (ci, mi).
-                            if wants_bootstrap {
+                            if wants_bootstrap && pw_scored {
                                 let fn_ptr = metric_fn_for(*m);
                                 let pw_ci = crate::metrics::bootstrap::bootstrap_ci_pairwise(
                                     fn_ptr,
-                                    ref_col,
-                                    comp_col,
+                                    &pw_x,
+                                    &pw_y,
                                     n_resamples,
                                     0.05,
                                     ci_method,
@@ -771,5 +831,54 @@ mod tests {
         // is at least the fully-scorable count.
         assert!(clean.n_pixels_with_any_metric <= clean.summary.n_pixels);
         assert!(clean.n_pixels_with_any_metric >= clean.summary.ok_pixels);
+    }
+
+    /// ADR-0039: the compaction keeps exactly the co-valid timesteps, in
+    /// order, and pairs each surviving `x` with its own `y`.
+    #[test]
+    fn compact_finite_pairs_keeps_only_mutual_observations() {
+        let nan = f64::NAN;
+        let inf = f64::INFINITY;
+
+        // All four kinds of "not an observation": NaN on either side, and
+        // +/-inf, which `is_finite` also rejects.
+        let x = [1.0, nan, 3.0, 4.0, inf, 6.0, 7.0];
+        let y = [10.0, 20.0, nan, 40.0, 50.0, inf, 70.0];
+        let (xs, ys) = compact_finite_pairs(&x, &y);
+        assert_eq!(xs, vec![1.0, 4.0, 7.0]);
+        assert_eq!(ys, vec![10.0, 40.0, 70.0]);
+
+        // Pairing must not shift: the survivor's y is the y from the same
+        // timestep, not from the survivor's index.
+        for (a, b) in xs.iter().zip(ys.iter()) {
+            assert_eq!(*b, *a * 10.0, "pairing drifted for {a}");
+        }
+
+        // Fully empty, and empty input, both compact to nothing — which is
+        // what puts a pixel below the floor.
+        let (xs, ys) = compact_finite_pairs(&[nan, nan], &[nan, nan]);
+        assert!(xs.is_empty() && ys.is_empty());
+        let (xs, ys) = compact_finite_pairs(&[], &[]);
+        assert!(xs.is_empty() && ys.is_empty());
+    }
+
+    /// The floor is `>=`, and it counts survivors rather than raw length.
+    #[test]
+    fn min_valid_timesteps_is_a_floor_on_survivors() {
+        let nan = f64::NAN;
+        // Raw length 10, but only 4 survivors: below the floor.
+        let mut x = [1.0; 10];
+        x[4..].fill(nan);
+        let y = [2.0; 10];
+        let (xs, _) = compact_finite_pairs(&x, &y);
+        assert_eq!(xs.len(), 4);
+        assert!(xs.len() < MIN_VALID_TIMESTEPS);
+        assert_eq!(MIN_VALID_TIMESTEPS, 5);
+
+        // 5 survivors qualifies.
+        let mut x = [1.0; 10];
+        x[5..].fill(nan);
+        let (xs, _) = compact_finite_pairs(&x, &y);
+        assert_eq!(xs.len(), MIN_VALID_TIMESTEPS);
     }
 }

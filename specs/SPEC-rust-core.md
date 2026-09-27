@@ -54,57 +54,91 @@ ADR-0031 #8), not multi-dimensional.
 
 ### Missing-data (NaN) policy
 
-**Every metric propagates NaN — with one carve-out for triple
-collocation.** For the pairwise family, if any element of either operand
-is NaN the metric returns `NaN`. This is a hard contract, not an
-implementation detail: it applies to the rank-based metrics exactly as it
-does to the arithmetic ones.
+`convert` and `align` use `NaN` for "no observation at this timestep"
+(see `SPEC-align.md` § Aligned Zarr Shape). The kernel's rule for what to
+do with those gaps depends on the layer, and the two layers are
+deliberately different:
 
-`tcol` is the exception, because it is a *covariance estimator* rather
-than a correlation: it drops the timesteps where any of the three
-operands is NaN and computes on the surviving triples, requiring at least
-`TCOL_MIN_SAMPLES = 4` of them. Below that it returns NaN. The reason is
-structural, not cosmetic — the 3×3 sample covariance with `ddof = 1` has
-rank at most `m − 1`, so a full-rank (and therefore well-posed) matrix
-needs `m ≥ 4`. Propagating instead would demand that all three satellites
-be valid at *every* timestep, which on real data yields nothing at all:
-on the 2017-01-01..07 window the per-pixel triple co-valid count tops out
-at 6 of 7 and **no** pixel reaches 7, so `tcol` returned zero finite
-values for all 1 608 531 land pixels. This is a deliberate, documented
-divergence from pytesmo (whose `tcol` runs `np.cov` and so propagates
-NaN); it is recorded in the `specs/SCHEMA.md` tcol rows and in
-ADR-0038.
+- **The streaming runner is available-case for the pairwise family.**
+  For each pixel and each comparison it first compacts the
+  `(reference, comparison)` pair down to the timesteps where **both**
+  sides are finite, then requires at least `MIN_VALID_TIMESTEPS = 5`
+  surviving pairs. Fewer than 5, or a raw column that is not even long
+  enough, and every pairwise metric for that pixel/comparison is `NaN`.
+  The compaction happens **once per pixel × comparison**, and the same
+  compacted pair is handed to both the metric and its bootstrap CI, so
+  the two can never disagree about which observations exist.
+- **The pairwise metric functions themselves propagate.** Handed a `NaN`,
+  every function in `metrics::pairwise` returns `NaN`. This is now a
+  *defensive* contract rather than the product policy: under the runner
+  no NaN ever reaches them, but a direct caller (the ref-tests do this)
+  must not be able to get a bogus finite value, and in particular the
+  rank metrics must never rank a NaN. That is the Task 68 fix, and it
+  stays load-bearing even though production input is now gap-free.
+- **`tcol` is available-case inside the metric**, with
+  `TCOL_MIN_SAMPLES = 4`. It is a covariance estimator over a sample and
+  cannot be expressed as a runner-level pair compaction, so its drop and
+  floor live in `metrics::tcol::tcol` (ADR-0038).
 
-- **Rationale.** `convert` and `align` use NaN for "no observation at
-  this timestep" (see `SPEC-align.md` § Aligned Zarr Shape). A metric that
-  silently reinterprets those gaps is reporting on data that does not
-  exist. NaN is therefore contagious by design, and a pixel is scored only
-  where **every** operand is valid at **every** timestep in the window.
-  The streaming runner passes raw aligned columns to the kernels, so a
-  pixel with no data arrives as a full-length all-NaN column: length
-  checks alone (`n < 2`) do **not** catch it, which is how both Task 68
-  defects (pairwise and tcol) survived. For `tcol` the equivalent guard is
-  on the *surviving* sample count after the NaN drop (`TCOL_MIN_SAMPLES`),
-  not on the raw column length.
-- **scipy agreement.** `scipy.stats.spearmanr` and
-  `scipy.stats.kendalltau` both default to `nan_policy='propagate'`, under
-  which an all-NaN input returns `NaN` (verified against scipy 1.17.1).
-  Propagate is consequently the pytesmo/scipy-consistent choice and adds
-  no new divergence to record in `specs/SCHEMA.md`.
+- **Window semantics caveat.** `time_range` is inclusive at **both**
+  ends, and the end bound is midnight: `["2017-01-01", "2017-01-07"]`
+  admits timesteps up to and including `2017-01-07T00:00:00`, so on an
+  hourly point reference the last day contributes only its first instant
+  (145 ISMN rows, not the 168 a half-open reading implies). Satellite
+  axes are all midnight-stamped, so they are unaffected. This is
+  surprising enough to be worth a decision of its own and is filed as
+  Task 74.
+- **Why available-case.** The aligned axis is a NaN-padded union of
+  sources that sample at different rates. `align` is reference-driven and
+  keeps the **whole** reference time axis, so on a satellite × ISMN run
+  the axis is 77 593 rows (145 in-window) while the satellite contributes
+  7 daily values, and ISMN reports roughly hourly. Requiring every
+  timestep to be finite therefore cannot be satisfied by *any* station on
+  *any* window, and lengthening the window makes it strictly worse. Under
+  propagate, shape (c) produced 0 pixels from 771 co-valid pairs, with
+  the best-covered station holding 84 of 145 valid rows — good data
+  discarded entirely. On satellite × satellite it produced 2.6 % of land
+  pixels. Available-case is also what pytesmo/pandas use for
+  pairwise-complete statistics.
+- **Why the floor is 5, not 2.** A correlation is *defined* at `n = 2`
+  but has no inferential value; 5 is the smallest sample worth reporting
+  as a metric. This is a judgement call, not an algebraic requirement
+  (contrast `TCOL_MIN_SAMPLES = 4`, which is forced by the rank of a 3×3
+  covariance). It is a constant, not a per-run option, so that two runs
+  can never be silently incomparable.
+- **Where the divergence from pytesmo lives.** `specs/SCHEMA.md` still
+  names pytesmo as the reference target for the 10 metrics it always
+  did. That stays true, because the metric functions are bit-exact to
+  pytesmo/scipy **on the pairs they are given** — the divergence is in
+  *which pairs the runner supplies*, which is data preparation, not
+  metric semantics. Concretely: no pinned reference value moves, since
+  every ref-test fixture is complete and the two rules coincide there.
 - **Rank metrics must never rank NaN.** `NaN` compares neither equal nor
   ordered to anything, so a rank helper that detects ties with `==` or
   orders with `partial_cmp(..).unwrap_or(Equal)` will assign NaNs
   *distinct, arbitrary ranks* and manufacture a correlation from missing
   data. The guard must run **before** ranking. This defect is recorded as
   Task 68 and was live in `spearman_r`.
-- **Not "omit".** Scoring on the available (NaN-dropped) pairs is a
-  rejected alternative — see § Resolved Decisions #12. It is deliberately
-  not implemented anywhere in the kernel, so that no two metrics can
-  disagree about whether a pixel was scored.
+- **Stability is not covered by this section.** The stability family
+  consumes the reference column and a year axis rather than
+  `(reference, comparison)` pairs, so it is not addressed by the
+  runner-level compaction, and its NaN behaviour has not been audited
+  against this policy. Treat `scope: "stability"` on gappy data as
+  unverified until that audit is done.
 
-Because the policy is uniform, per-metric finite counts on a sparse store
-are expected to be *comparable* rather than differing by orders of
-magnitude. A grossly larger count for one metric is the signature of a
+Because the rule is uniform across the pairwise family, every metric on a
+pixel is computed from the **same** observation set, so the only thing
+that can make one metric `NaN` while another is finite is a property of
+the *data* or of the metric's own definition — never a difference in
+which pairs were used. The one case that actually occurs is **degenerate
+variance**: a correlation is `0/0` when either operand is constant over
+the available pairs, while `bias` / `rmsd` / `ubrmsd` stay well defined.
+On SMAP × ISMN that is exactly the gap observed — `pearson_r` /
+`spearman_r` finite on 13 of 56 stations against `bias` / `rmsd` /
+`ubrmsd` on 17 (24 vs 25 on FY-3B × ISMN), with every one of the extra
+pixels having a constant comparison series. Per-metric counts on a
+sparse store should therefore be read as equal *up to degeneracy*: a
+difference not explained by a zero variance is the signature of a
 NaN-handling defect, not of a better metric.
 
 ### Out of scope (for this module)
@@ -576,33 +610,61 @@ resolved by user confirmation:
     not learn a new tensor rank and the public API
     (`ValidationConfig`, `DatasetRef`) is unchanged.
 
-12. **NaN handling: (A) propagate, uniformly.** Any NaN in either operand
-    makes the metric `NaN` (§ Missing-data (NaN) policy), with the guard
-    applied *before* any ranking. Decided 2026-09-26 while fixing Task 68.
-    This is appended rather than inserted so that the existing
-    `decision #N` cross-references in this spec and in
+12. **NaN handling: (A) propagate at the metric, available-case at the
+    runner.** *Amended 2026-09-26 by ADR-0039; the original text of this
+    decision is preserved below because its reasoning is what the
+    amendment answers.* The final rule is the one in § Missing-data (NaN)
+    policy: the streaming runner compacts each `(reference, comparison)`
+    pair to its finite timesteps and requires `MIN_VALID_TIMESTEPS = 5`,
+    while the pairwise metric functions still return `NaN` when handed a
+    `NaN` so that no direct caller can obtain a bogus finite value. `tcol`
+    keeps its own in-metric drop with `TCOL_MIN_SAMPLES = 4`. This is
+    appended rather than inserted so that the existing `decision #N`
+    cross-references in this spec and in
     `crates/rust-core/src/stream/mod.rs` keep pointing at the same
     decisions — the numbering is effectively append-only.
-    - **(B) "omit" — drop NaN pairs, then require ≥2 — was rejected.**
-      It is standard practice in some tooling and the sibling
-      `kendall_tau` had been doing it, and it would have raised the
-      scored-pixel count on the Task 65 satellite × satellite run from
-      41 230 to roughly 1.6 M. It was rejected anyway because (i) it
-      silently changes what a pixel *means* — no longer "both products
-      observed at the same times" but "whatever pairs happened to
-      survive" — so a highly gappy pixel would score as confidently as a
-      complete one; (ii) it contradicts scipy's `'propagate'` default for
-      `spearmanr` / `kendalltau`; (iii) it would have to be applied to
-      `pearson_r` / `bias` / `rmsd` / `ubrmsd` as well, moving every
-      metric's values and finite count in one step; and (iv) the yield
-      problem it solves is better addressed by improving window /
-      compositing coverage in `convert` than by scoring on thinner data.
-      If omit is ever wanted it belongs behind an explicit per-run
-      option with its own ADR — never as an implicit per-metric accident,
-      which is exactly how Task 68 arose.
+    - **Amendment rationale.** Option (B) below was rejected on the
+    grounds that omit "silently changes what a pixel means" and that the
+    yield problem "is better addressed by improving window / compositing
+    coverage in `convert`". Two further runs falsified both halves.
+    *First*, availability is not a property `convert` can supply: on
+    satellite × ISMN the aligned axis is 77 593 rows (145 in-window)
+    against 7 daily satellite values, so requiring complete coverage
+    cannot be met by **any** station on **any** window, and extending the
+    window makes it strictly worse. Compositing therefore cannot rescue
+    the rule — it can only help the satellite × satellite case.
+    *Second*, "what a pixel means" under available-case is not vague: the
+    runner compacts **once** per pixel × comparison and hands the same
+    pairs to the metric and its bootstrap CI, so every metric on a pixel
+    is computed from an identical, well-defined observation set, and the
+    finite counts agree up to the one legitimate exception — a
+    correlation is `0/0` on a constant series while the deviation
+    metrics are not (measured: 13 vs 17 of 56 stations).
+    The measured effect is decisive: shape (c) produced 0 pixels from 771
+    co-valid pairs, with the best-covered station holding 84 of 145 valid
+    rows; available-case yields 13 of 56 SMAP stations and 24 of 56 FY-3B
+    stations. The point about the *metric* diverging from scipy (old reason
+    (ii)) is also now moot, because the divergence sits in the runner's
+    pair selection rather than in the metric functions — they stay
+    bit-exact to pytesmo/scipy on the pairs they are given.
+    - **(B) "omit" — drop NaN pairs, then require ≥2 — was rejected at the
+    time, and is what the amendment above now adopts** in the modified
+    form of a runner-level compaction with a floor of 5 (ADR-0039). The
+    original rejection reasons are preserved here for the record: (i) it
+    silently changes what a pixel *means*; (ii) it contradicts scipy's
+    `'propagate'` default for `spearmanr` / `kendalltau`; (iii) it would
+    have to be applied to `pearson_r` / `bias` / `rmsd` / `ubrmsd` as
+    well, moving every metric's values and finite count in one step; and
+    (iv) the yield problem is better addressed by improving window /
+    compositing coverage in `convert`. Reasons (i), (ii) and (iv) are
+    answered in the amendment; reason (iii) is the one that held — which
+    is why the compaction is applied once, centrally, at the runner, to
+    all 13 metrics together rather than per metric.
     - **Per-metric NaN policies were rejected outright.** Letting each
       metric decide produced the defect this decision resolves: four
       metrics propagated, one dropped NaN pairs, and one did neither.
+      This rejection stands unchanged under the amendment — the
+      compaction is explicitly *not* per-metric.
 
 ## Handoff
 
@@ -654,6 +716,29 @@ follows its own spec approval.
   `DatasetRef`, `MetricSpec`) is unchanged. The per-pixel-batch
   streaming model (decision #4) and the metric catalog
   (`specs/SCHEMA.md` / ADR-0029) are unchanged.
+- Task 72 (2026-09-26): **the pairwise runner is now available-case with
+  `MIN_VALID_TIMESTEPS = 5`** (ADR-0039), amending Resolved Decision #12.
+  Propagate demanded that both products be observed at *every* timestep,
+  which the satellite × ISMN shape cannot satisfy by construction:
+  `align` keeps the whole reference axis (77 593 rows, 168 in-window)
+  while the satellite supplies 7 daily values and ISMN reports hourly, so
+  no station on any window qualifies — the best-covered station held 84
+  of 145 rows and the run produced 0 pixels from 771 co-valid pairs. The
+  shape now yields 13 of 56 SMAP stations and 24 of 56 FY-3B stations. The
+  compaction is applied **once per pixel × comparison** in the streaming
+  runner, before the metric is dispatched, and the same compacted pair is
+  reused for the bootstrap CI, so every metric on a pixel shares one
+  observation set and their finite counts are equal by construction.
+  Deliberately *not* implemented inside the metric functions: doing it
+  there would diverge all 10 pytesmo-target metrics from pytesmo on
+  NaN-bearing input and require 10 new per-metric references for a
+  divergence that is about pair selection, not metric semantics. The
+  metric functions keep their propagate guards as a defensive contract.
+  No pinned reference value moves — every ref-test fixture is complete,
+  where the two rules coincide. Yield on the satellite × satellite window
+  rises from 41 232 to 1 229 380 pixels (`n >= 3`; 539 034 at
+  `n >= 5`). The stability family is explicitly
+  **not** covered and is left un-audited under this policy.
 - Task 70 (2026-09-26): **`tcol` drops NaN triples and requires a
   minimum sample (`TCOL_MIN_SAMPLES = 4`).** Task 68's propagate policy
   was applied to `tcol` for uniformity and made it return NaN for every

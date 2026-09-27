@@ -106,6 +106,31 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **`rust-core`: the pairwise family scored nothing on a point reference,
+  and only 2.6 % of a satellite pair (ADR-0039).** The propagate rule
+  required both products to be present at *every* timestep in the window.
+  Because `align` is reference-driven and keeps the whole reference time
+  axis, the SMAP × ISMN run aligned to 77 593 rows (145 in-window)
+  against 7 daily satellite values — and since ISMN reports roughly
+  hourly, a satellite observation at every ISMN timestep is impossible
+  for **any** station on **any** window, with longer windows strictly
+  worse. The run produced **0** of 56 stations from 771 co-valid pairs,
+  the best-covered station holding 84 of 145 valid rows. The streaming
+  runner is now **available-case**: it compacts each
+  `(reference, comparison)` pixel pair to its mutually-finite timesteps,
+  once per pixel × comparison, and requires `MIN_VALID_TIMESTEPS = 5`,
+  reusing the compacted pair for the metric *and* its bootstrap CI so the
+  two can never disagree about which observations exist. The metric
+  functions keep their propagate guards as a defensive contract, so
+  nothing can rank a NaN. Deliberately implemented in the runner rather
+  than in each metric: doing it per metric would have diverged all 10
+  `pytesmo`-target metrics from `pytesmo` on NaN-bearing input and needed
+  10 new per-metric references for what is really a pair-*selection*
+  decision. No pinned reference value moved — every ref-test fixture is
+  complete, where the two rules coincide. Yield on the satellite ×
+  satellite window rises from 41 232 pixels to 539 034; SMAP × ISMN now
+  scores 13 of 56 stations and FY-3B × ISMN 24 of 56, where both were
+  previously **0**.
 - **`rust-core`: `tcol` computed a confident result from no data.**
   `tcol()`'s guard was `n < 2 || ref_ind > 2` with **no** NaN check, and
   the runner passes raw aligned columns — so a pixel with no data
@@ -130,7 +155,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   from pytesmo, whose `tcol` propagates NaN via `np.cov`; the divergence
   is carried by the per-metric simpler-Python reference per ADR-0029 and
   recorded in `specs/SCHEMA.md`. The pairwise family's propagate policy is
-  unchanged. The `+inf` SNR branch for a genuinely answered but
+  superseded by ADR-0039's runner-level available-case rule (above),
+  which is the same argument applied to `(reference, comparison)` pairs;
+  the propagate guards remain in the metric functions as a defensive
+  contract. The `+inf` SNR branch for a genuinely answered but
   degenerate input (constant series) is also unchanged — that is
   pytesmo's 0/0 contract about *values*, not missing data (ADR-0030).
 - **`rust-core`: `spearman_r` invented a correlation from missing

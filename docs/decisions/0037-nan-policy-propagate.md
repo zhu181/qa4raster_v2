@@ -6,10 +6,15 @@ source-of-truth: specs/SPEC-rust-core.md § Missing-data (NaN) policy
 
 # ADR-0037: NaN propagates through every pairwise metric
 
-> **Refined by [ADR-0038](0038-tcol-omits-incomplete-triples.md).** The
-> policy below stands for the pairwise family. Applying it to `tcol` was
-> wrong — `tcol` is a covariance estimator and now omits incomplete
-> triples with a minimum-sample floor instead.
+> **Refined by [ADR-0038](0038-tcol-omits-incomplete-triples.md) and
+> [ADR-0039](0039-pairwise-available-case-min-five.md).** This ADR's
+> reasoning fixed the `spearman_r` defect and established that **no
+> metric may ever rank a NaN**, which stands. Its propagate *policy* is no
+> longer the product behaviour for either family: `tcol` omits incomplete
+> triples with a minimum sample (ADR-0038), and the pairwise runner now
+> compacts to finite pairs with a five-pair floor (ADR-0039). The
+> propagate guards in the metric functions remain as a defensive contract
+> for direct callers.
 
 ## Context
 

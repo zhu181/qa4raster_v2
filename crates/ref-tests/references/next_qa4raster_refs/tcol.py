@@ -139,12 +139,15 @@ def compute(
     if n < 2 or cmp1.size != n or cmp2.size != n:
         return (float("nan"), float("nan"), float("nan"))
 
-    # ADR-0038: drop every timestep where ANY operand is NaN, then
+    # ADR-0038: drop every timestep where ANY operand is non-finite, then
     # require _MIN_SAMPLES survivors. `np.isfinite` also rejects +/-inf,
-    # which the Rust kernel's `any_nan` does not (it tests `is_nan`
-    # only); a propagated inf is a different, already-well-defined case
-    # and is deliberately left to the arithmetic below.
-    keep = ~(np.isnan(reference) | np.isnan(cmp1) | np.isnan(cmp2))
+    # matching the Rust kernel's `is_finite` test — an infinite value is
+    # not an observation either. (The real satellite/ISMN stores contain
+    # no infinities, so this changes no measured count; it only closes the
+    # gap where an `inf` would have entered the covariance as if it were
+    # data.) This also keeps the rule identical to the pairwise
+    # compaction in `stream::compact_finite_pairs` (ADR-0039).
+    keep = np.isfinite(reference) & np.isfinite(cmp1) & np.isfinite(cmp2)
     m = int(np.count_nonzero(keep))
     if m < _MIN_SAMPLES:
         return (float("nan"), float("nan"), float("nan"))

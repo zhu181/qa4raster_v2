@@ -110,6 +110,8 @@ references and supersedes the old one (use the `Supersedes` /
 
 | 0038 | [`tcol` omits incomplete triples; a covariance estimator cannot propagate NaN](0038-tcol-omits-incomplete-triples.md) | `specs/SPEC-rust-core.md` § Missing-data (NaN) policy (`TCOL_MIN_SAMPLES`); `specs/SCHEMA.md` tcol rows; refines ADR-0037 |
 
+| 0039 | [the pairwise runner is available-case with a five-pair floor](0039-pairwise-available-case-min-five.md) | `specs/SPEC-rust-core.md` § Missing-data (NaN) policy (`MIN_VALID_TIMESTEPS`) + Resolved Decisions #12; refines ADR-0037 |
+
 > **Note — ADR numbering.** `0034` was assigned to the vendoring decision
 > above, which was originally written as a second `0030` by a different
 > workstream. The tcol `err_std * beta` ADR keeps `0030`: it is the more

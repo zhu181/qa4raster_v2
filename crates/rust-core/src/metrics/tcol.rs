@@ -82,11 +82,18 @@ pub fn tcol(x: &[f64], y: &[f64], z: &[f64], ref_ind: usize) -> TcolResult {
     // aligned columns, so a pixel with no data arrives as a full-length
     // all-NaN triple — the raw length says nothing about the usable
     // sample size.
+    //
+    // The test is `is_finite`, not `is_nan`: an infinite value is not an
+    // observation either, and dropping it keeps this consistent with the
+    // pairwise compaction in `stream::compact_finite_pairs` (ADR-0039).
+    // The real satellite/ISMN stores contain no infinities, so this does
+    // not move any measured count — it only closes the gap where an `inf`
+    // would have flowed into the covariance as if it were data.
     let mut xs = Vec::with_capacity(n);
     let mut ys = Vec::with_capacity(n);
     let mut zs = Vec::with_capacity(n);
     for ((a, b), c) in x.iter().zip(y.iter()).zip(z.iter()) {
-        if !a.is_nan() && !b.is_nan() && !c.is_nan() {
+        if a.is_finite() && b.is_finite() && c.is_finite() {
             xs.push(*a);
             ys.push(*b);
             zs.push(*c);
