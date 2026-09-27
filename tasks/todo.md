@@ -6334,3 +6334,628 @@ hourly reference and a daily comparison, which remains Task 71.
 - [ ] **Human review.**
 
 ---
+
+## Phase 9 — Campaign enablement: merge, sensor-level ISMN, and the four shapes
+
+> Implements `SPEC-convert.md` rev I (§ Resolved Decisions #11 and #12),
+> `SPEC-analysis-reader.md` § Resolved Decisions #6, ADR-0043, ADR-0044,
+> and `docs/intent/full-archive-validation-campaign.md`.
+> Plan: `tasks/plan.md` § Phase 9.
+
+---
+
+### Task 75: `merge` core — config schema, preconditions, streaming concat
+
+**Description:** Add a `merge` module to `next_qa4raster_convert`
+implementing the `SPEC-convert.md` § Resolved Decisions #11 contract:
+parse a merge config, resolve and validate every input store, then
+concatenate their time axes into one output store by streaming chunk
+tiles so peak RSS is independent of the merged `T`. No CLI yet — this is
+the library surface plus its tests.
+
+**Acceptance criteria:**
+
+- [ ] The config parses `{version, inputs[], output, chunk_hint_pixels?}`;
+      `version` must be `1` and `inputs` requires **two or more** paths.
+- [ ] Each precondition raises a documented error, never a silent repair:
+      differing `dataset.short_name`; differing spatial axis
+      (`land_pixel_id`, `lat`, `lon`, `gpi` compared element-wise); any
+      timestamp appearing in two inputs; an input whose own `time` is not
+      strictly increasing; differing variable sets or `dtype`s; mixed
+      dense/sparse forms; `output` equal to or nested inside an input.
+- [ ] `chunk_hint_pixels` defaults to the inputs' common
+      `.q4r/chunk_hint.json` value and errors when they disagree and no
+      value is given.
+- [ ] Output `time` is the **sorted** concatenation of input timestamps,
+      so input list order cannot change the result.
+- [ ] Merged `var_chunks` are recomputed from the merged `n_t`, matching
+      what a direct convert of the same window would choose.
+- [ ] Data is copied tile by tile: peak RSS does not scale with merged
+      `T`.
+
+**Verification:**
+
+- [ ] `python -m pytest tools/convert/tests/test_merge.py -q`
+- [ ] `ruff check tools/convert/ && ruff format --check tools/convert/`
+- [ ] Manual: merge two synthetic stores and compare the result against
+      the equivalent windows written directly.
+
+**Dependencies:** None.
+
+**Files likely touched:**
+- `tools/convert/src/next_qa4raster_convert/merge.py` (new)
+- `tools/convert/src/next_qa4raster_convert/config.py`
+- `tools/convert/src/next_qa4raster_convert/errors.py`
+- `tools/convert/src/next_qa4raster_convert/writer.py` (shared helpers)
+- `tools/convert/tests/test_merge.py` (new)
+
+**Estimated scope:** M (3–5 files).
+
+---
+
+### Task 76: `merge` CLI, sidecars, atomic publish
+
+**Description:** Expose `merge` as a subcommand beside `convert`
+(`cli.py:30-32`), wire the sidecars, and adopt `_publish`'s atomic
+tmp-then-rename discipline so a failed merge leaves no partial store.
+
+**Acceptance criteria:**
+
+- [ ] `python -m next_qa4raster_convert merge --config <path>` runs; the
+      subparser is a sibling of `convert`.
+- [ ] `--dry-run` resolves every input and runs every precondition check,
+      prints the merged `T`, variable list and per-input windows, and
+      **writes nothing** — same contract as `convert --dry-run`.
+- [ ] `--overwrite` is required to replace an existing `output`; without
+      it an existing output is an error.
+- [ ] Publishing reuses the atomic tmp + rename (with the `*.old`
+      restore) path, so an interrupted merge leaves the previous store
+      intact.
+- [ ] `chunk_hint.json` is recomputed from the merged shape;
+      `source.json` records the input store paths and their windows; the
+      land-mask and ISMN sensor sidecars are carried over unchanged.
+
+**Verification:**
+
+- [ ] `python -m pytest tools/convert/tests/test_merge.py -q`
+- [ ] `python -m next_qa4raster_convert merge --config <fixture> --dry-run`
+      exits 0 and creates nothing.
+- [ ] Manual: interrupt a merge and confirm no `<output>.zarr` and no
+      stray `.tmp` publish.
+
+**Dependencies:** 75.
+
+**Files likely touched:**
+- `tools/convert/src/next_qa4raster_convert/cli.py`
+- `tools/convert/src/next_qa4raster_convert/merge.py`
+- `tools/convert/src/next_qa4raster_convert/writer.py`
+- `tools/convert/tests/test_merge.py`
+
+**Estimated scope:** S (1–2 files beyond 75's).
+
+---
+
+### Task 77: Prove a merged store ≡ a one-shot convert
+
+**Description:** The load-bearing guarantee of `SPEC-convert.md` #11 is
+that a merged store is *indistinguishable to `align`/`validate`* from one
+written in a single pass. Prove it adversarially rather than by
+inspection: shape, values, chunking and sidecars.
+
+**Acceptance criteria:**
+
+- [ ] For a synthetic dataset, converting a full window in one pass and
+      merging two halves of the same window produce **bit-identical**
+      `time`, `lat`, `lon`, `gpi`, `land_pixel_id` and every data array.
+- [ ] The two stores' `var_chunks` are identical, and
+      `chunk_hint.json` matches.
+- [ ] An `align` + `validate` run against the merged store produces a
+      result identical to the same run against the one-shot store.
+- [ ] A negative control **fails**: a store merged from windows with a
+      genuine gap is *not* equal to the one-shot store, so the test cannot
+      pass by comparing nothing.
+- [ ] Input list order reversed still yields the identical store.
+
+**Verification:**
+
+- [ ] `python -m pytest tools/convert/tests/test_merge.py -q`
+- [ ] `python -m pytest -q` (root — the align/validate equivalence leg)
+- [ ] Manual: inspect both stores' `.q4r/` sidecars side by side.
+
+**Dependencies:** 76.
+
+**Files likely touched:**
+- `tools/convert/tests/test_merge.py`
+- `tests/` (equivalence leg)
+
+**Estimated scope:** S (1–2 files).
+
+---
+
+### Checkpoint A — merge contract proven
+
+- [ ] Tasks 75–77 green; the equivalence proof is in CI.
+- [ ] `merge` writes nothing on `--dry-run` and cannot clobber without
+      `--overwrite`.
+- [ ] ADR-0043's preconditions are all enforced by a test, each with its
+      own failing case.
+- [ ] **Human review before spending compute on shape ③.**
+
+---
+
+### Task 78: NSMC + SMAP quarterly converts and merges → 2017 yearly stores
+
+**Description:** Build the first real campaign data: 2017 of NSMC and
+SMAP, converted in calendar-quarter slices (peak 7.6 GB and 12.5 GB
+respectively) and merged into yearly stores. Establishes the config
+pattern every later shape reuses.
+
+**Acceptance criteria:**
+
+- [ ] Quarter configs exist for NSMC and SMAP covering 2017, each
+      ~90 days and calendar-aligned.
+- [ ] A merge config exists for each product joining the four quarters
+      into `2017`.
+- [ ] Both yearly stores exist, are sparse-form, and report `T`
+      consistent with the day/granule counts (NSMC daily; SMAP ~1
+      granule/day with its known gaps).
+- [ ] Every input store's spatial axis is identical (the merge
+      precondition passes without special-casing).
+- [ ] Each quarter is pruned only **after** its merge succeeds; the
+      procedure is recorded where a re-run can follow it.
+- [ ] Disk used is reported and is consistent with the ~66 GiB estimate.
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster_convert merge --config ... --dry-run`
+      exits 0 for both products.
+- [ ] Manual: `T`, `N` and variable list read back from both yearly
+      stores; peak RSS of each convert recorded from the runner.
+- [ ] Manual: free space on `F:` before and after.
+
+**Dependencies:** 77.
+
+**Files likely touched:**
+- `presets/convert/` (untracked, local)
+- `presets/` merge configs (untracked, local)
+- `presets/run_full_archive.ps1`
+
+**Estimated scope:** M (config-heavy, little code).
+
+---
+
+### Task 79: NSMC × SMAP yearly validate configs + runner merge/validate modes
+
+**Description:** Point a `validate` config at the two 2017 yearly stores
+and extend `run_full_archive.ps1` so the campaign is repeatable: a merge
+mode and a validate mode, not just convert.
+
+**Acceptance criteria:**
+
+- [ ] A `presets/validate/nsmc_vs_smap_2017.json` resolves both stores
+      and its `time_range` covers exactly 2017.
+- [ ] `run_full_archive.ps1` can drive convert → merge → prune, and
+      separately drive validate, without hand-editing.
+- [ ] The runner's slice sizing stays consistent with the measured
+      models rather than a hard-coded day count.
+- [ ] `validate --dry-run` resolves every input path; no unexpected
+      missing store remains.
+- [ ] Memory-bounded concurrency is documented at the point it is set.
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster validate --config ... --dry-run`
+- [ ] `pwsh presets/run_full_archive.ps1 -DryRun` (and the validate mode)
+- [ ] Manual: one full 2017 slice cycle re-run from the script alone.
+
+**Dependencies:** 78.
+
+**Files likely touched:**
+- `presets/validate/nsmc_vs_smap_2017.json` (untracked, local)
+- `presets/run_full_archive.ps1`
+- `presets/README.md`
+
+**Estimated scope:** M (3–5 files).
+
+---
+
+### Task 80: Run shape ③ for 2017; measure the co-valid floor, wall, RSS
+
+**Description:** Execute NSMC × SMAP for 2017 end-to-end and measure it.
+The critical unknown is the scorable-pixel set: the 7-day smoke run
+scored only 8 711 pixels against a ≥5-co-valid floor, which is a `T = 7`
+artefact, not a property of the pair. This task answers it with a
+measurement.
+
+**Acceptance criteria:**
+
+- [ ] The 2017 run completes and produces a result store.
+- [ ] `ok_pixels` is reported and compared against the 8 711 figure and
+      against SMAP's union coverage — the prediction is that the floor
+      stops biting over a year.
+- [ ] Peak RSS of `align` is measured and compared with the predicted
+      5.26 GB for `(365, 1 608 531) × 9 B`.
+- [ ] Wall time is measured and compared with the `781 + 24·T` s
+      two-comparison fit (this shape has **one** comparison).
+- [ ] Metric value ranges are sane (correlations within `[-1, 1]`, no
+      all-NaN metric array).
+- [ ] The outcome is recorded — including if the overlap does **not**
+      materialise, since that invalidates the shape.
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster validate --config presets/validate/nsmc_vs_smap_2017.json`
+- [ ] Manual: read `run.json` counts and `ok_pixels`; record wall time and
+      peak RSS beside the predictions.
+
+**Dependencies:** 79.
+
+**Files likely touched:**
+- `presets/validate/nsmc_vs_smap_2017.json` (untracked, local)
+- `tasks/todo.md` (recorded measurements)
+
+**Estimated scope:** M (measurement and write-up).
+
+---
+
+### Checkpoint B — shape ③ proven end-to-end
+
+- [ ] 2017 NSMC × SMAP produces a result store with a defensible
+      scorable-pixel count.
+- [ ] Memory and wall time are within the intent's budget.
+- [ ] **Human review.** This is the cheap place to stop: a wrong result
+      costs one year, a right one justifies the remaining ~2 days of
+      compute.
+
+---
+
+### Task 81: `convert` — ISMN sensor-level sidecar (7 → 9 columns)
+
+**Description:** Apply `SPEC-convert.md` § Resolved Decisions #12:
+rename `depth_m` to `depth_from`, add `depth_to` and `sensor_type`, and
+group the depth pair. Deliberately small — the N axis already is
+per-sensor.
+
+**Acceptance criteria:**
+
+- [ ] `ISMN_STATIONS_COLUMNS` is `[land_pixel_id, network, depth_from,
+      depth_to, sensor_type, station_id, lat, lon,
+      original_timestamp_index]`.
+- [ ] `station_meta` carries the 5-tuple; `depth_to` and
+      `SensorId.instrument` reach the sidecar.
+- [ ] `_station_rows`' `len(...) != 7` guard is `!= 9`, so a layout
+      mismatch still trips.
+- [ ] Rows stay 1:1 with `lat` / `lon` / `gpi`, including for sensors
+      with no in-period observation (`original_timestamp_index = -1`).
+- [ ] Two sensors of one station differing only in `sensor_type` produce
+      two distinguishable rows.
+- [ ] Non-ISMN converts are untouched.
+
+**Verification:**
+
+- [ ] `python -m pytest tools/convert/tests/ -q`
+- [ ] `ruff check tools/convert/ && ruff format --check tools/convert/`
+- [ ] Manual: convert a fixture with two same-band sensors and diff the
+      two sidecar rows.
+
+**Dependencies:** None (independent of the merge branch).
+
+**Files likely touched:**
+- `tools/convert/src/next_qa4raster_convert/writer.py`
+- `tools/convert/src/next_qa4raster_convert/readers/ismn_stm.py`
+- `tools/convert/tests/`
+
+**Estimated scope:** S (1–2 files plus tests).
+
+---
+
+### Task 82: `analysis-reader` — sensor-level keys and filters
+
+**Description:** Apply `SPEC-analysis-reader.md` § Resolved Decisions #6
+in the implemented reader: replace `depth_m=` with `depth_from=` /
+`depth_to=` / `sensor_type=`, widen both grouping keys to the full sensor
+identity, and rename the network-level count column to `n_sensors`.
+
+**Acceptance criteria:**
+
+- [ ] `ISMN_STATIONS_COLUMNS`, `_STATION_INDEX`, `_NETWORK_INDEX` and
+      `_DEPTH_POS` all match the new grouped layout.
+- [ ] `aggregate_by_station(metric, *, network, depth_from, depth_to,
+      sensor_type)` and `aggregate_by_network(metric, *, depth_from,
+      depth_to, sensor_type)` have the new signatures; `depth_m=` is
+      **gone**, not aliased.
+- [ ] The station-level index is `(land_pixel_id, network, depth_from,
+      depth_to, sensor_type, station_id)`; the network-level index is the
+      same minus `station_id`.
+- [ ] Two sensors of one station sharing a depth band yield **two** rows
+      at station level and are not merged — the regression this task
+      exists to prevent. A test fails against the old key.
+- [ ] The network level reports `n_sensors`; `aggregate_by_pixel`
+      reports `n_sensors` / `n_networks`.
+- [ ] `.q4r/ismn_aggregates.json` records use the widened columns.
+
+**Verification:**
+
+- [ ] `python -m pytest tests/ -q` (root; the analysis-reader suite)
+- [ ] `ruff check src tools && ruff format --check src tools`
+- [ ] Manual: aggregate a fixture with two same-band sensors and confirm
+      two station rows.
+
+**Dependencies:** 81.
+
+**Files likely touched:**
+- `src/next_qa4raster/reader.py`
+- `src/next_qa4raster/run_validation.py`
+- `tests/analysis_reader/`
+
+**Estimated scope:** M (3–5 files).
+
+---
+
+### Task 83: ISMN re-convert — all networks, quality-`G`, 0–0.2 m, 2010–2024
+
+**Description:** Rebuild the ISMN reference that every ISMN shape depends
+on: drop `network_filter`, bound `time_range` to 2010–2024, and confirm
+the sensor-level sidecar populates correctly at scale.
+
+**Acceptance criteria:**
+
+- [ ] The convert config sets no `network_filter`, sets
+      `quality_flags: ["G"]`, depth 0–0.2 m, and
+      `time_range` 2010-01-01..2024-12-31.
+- [ ] The resulting `N` and the sensor count in the sidecar agree, and
+      both are recorded (predicted ~3 000 in-window of ~7 800 total).
+- [ ] The sidecar contains more than one `network` value, and
+      `sensor_type` is populated with real instrument strings.
+- [ ] Peak RSS stays near the predicted `(T × N)` pivot of ~3 GB, not
+      the ~10 GB the full 1950–2025 span would need.
+- [ ] `land_pixel_id` is confirmed many-to-one (sensors per station) and
+      `align` handles it — the rev-D #8 / `spatial_index` path.
+- [ ] Convert wall time is recorded.
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster_convert convert --config ... --dry-run`
+- [ ] Manual: read back `N`, the sidecar's distinct networks, and the
+      duplicate-`land_pixel_id` count.
+
+**Dependencies:** 81, 82.
+
+**Files likely touched:**
+- `presets/convert/ismn_all_networks_2010_2024.json` (untracked, local)
+- `presets/README.md`
+
+**Estimated scope:** M (config + verification).
+
+---
+
+### Checkpoint C — sensor-level ISMN available
+
+- [ ] The all-network ISMN store exists with a sensor-level sidecar.
+- [ ] `reader.py` aggregation works against it and does not collapse
+      same-band sensors.
+- [ ] Pre-change ISMN figures are documented as incomparable.
+- [ ] **Human review.**
+
+---
+
+### Task 84: Shapes ① and ② — NSMC × ISMN (+ SMAP) yearly runs
+
+**Description:** Run the ISMN-referenced NSMC shapes as yearly validate
+runs, reusing the runner built in 79.
+
+**Acceptance criteria:**
+
+- [ ] Shape ① (NSMC × ISMN) runs for every year 2010–2024 with ISMN
+      coverage, one result per year.
+- [ ] Shape ② (NSMC × ISMN + SMAP) runs for 2017–2021.
+- [ ] Yearly `align` peak RSS matches the `(T, N_ISMN)` prediction
+      (~0.24 GB), not the raster-on-raster figure.
+- [ ] Each year's station-level aggregate has one row per sensor, with
+      no sensor collapsed onto another.
+- [ ] Years where ISMN coverage is too thin to score are **identified**,
+      not silently reported as zero.
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster validate --config ...` per year
+- [ ] Manual: spot-check one year's station table row count against the
+      sidecar's sensor count.
+
+**Dependencies:** 83, 80.
+
+**Files likely touched:**
+- `presets/validate/` (untracked, local)
+- `presets/run_full_archive.ps1`
+
+**Estimated scope:** M (config + runs).
+
+---
+
+### Task 85: Shape ④ — FY-3B × ISMN yearly runs (2011–2018)
+
+**Description:** FY-3B against ISMN over its full calendar years. FY-3 is
+the only product whose convert uses `temporal_composite`, so this is
+where the slice-edge limitation from ADR-0043 actually applies.
+
+**Acceptance criteria:**
+
+- [ ] FY-3B 2011–2018 converted in quarter slices and merged to yearly
+      stores; full years only, partial archive years dropped.
+- [ ] Each yearly store against ISMN produces a result with a
+      per-sensor station table.
+- [ ] The composite slice-edge effect is **quantified**: the first and
+      last day of each merged year are known to be thin, and the count of
+      affected days is stated.
+- [ ] `composite_window_hours` is set explicitly at every config site
+      with its trade recorded, per ADR-0041.
+- [ ] Convert peak RSS matches the `397 + 62.7·T` model per slice.
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster validate --config ... --dry-run` per year
+- [ ] Manual: compare first/last-day finite counts against a mid-year day.
+
+**Dependencies:** 83, 80.
+
+**Files likely touched:**
+- `presets/convert/`, `presets/validate/` (untracked, local)
+- `presets/run_full_archive.ps1`
+
+**Estimated scope:** M.
+
+---
+
+### Task 86: Shape ④ — FY-3C and FY-3D × ISMN yearly runs
+
+**Description:** The remaining two FY-3 satellites against ISMN over
+their full calendar years: FY-3C 2014–2019, FY-3D 2018–2023.
+
+**Acceptance criteria:**
+
+- [ ] FY-3C 2014–2019 and FY-3D 2018–2023 converted and merged, full
+      years only.
+- [ ] Each year produces a result with a per-sensor station table.
+- [ ] **The known latitude ceiling is respected and not presented as a
+      coverage gap**: FY-3C/B have no finite pixel-days above 60 °N, and
+      must not be compared with NSMC above 57.85 °N.
+- [ ] FY-3D's 2020–2023 years are present — all-network ISMN reaches
+      2025, so unlike the COSMOS-only case these years have a reference.
+- [ ] Convert peak RSS matches the FY-3 model per slice.
+
+**Verification:**
+
+- [ ] `python -m next_qa4raster validate --config ... --dry-run` per year
+- [ ] Manual: confirm the FY-3D 2020–2023 runs are non-empty.
+
+**Dependencies:** 83, 80.
+
+**Files likely touched:**
+- `presets/convert/`, `presets/validate/` (untracked, local)
+
+**Estimated scope:** M.
+
+---
+
+### Task 87: `docs/performance-envelope.md` + `presets/README.md` correction
+
+**Description:** The campaign's measurements currently live only in the
+intent doc and ADR-0043, and `presets/README.md` still carries a
+superseded NSMC coefficient. Give the envelope a tracked home.
+
+**Acceptance criteria:**
+
+- [ ] `docs/performance-envelope.md` records the methodology, the
+      measured models (`NSMC 936 + 74.2·T MB`, `FY-3 397 + 62.7·T`,
+      `SMAP 539 + 132.6·T`), the validate fit (`781 + 24·T` s), and the
+      slice-sizing table — each with the machine it was measured on.
+- [ ] The measured self-report approach (the child measuring its own peak
+      RSS via `PROCESS_MEMORY_COUNTERS`) is documented, including why
+      `Start-Process -PassThru` reads the wrong process.
+- [ ] `presets/README.md`'s NSMC coefficient is corrected from the
+      superseded `92.7 MB/day` form to the measured model.
+- [ ] The `align` memory rule (`9 B × T × N`) and its fit/does-not-fit
+      boundary are stated.
+- [ ] Numbers in the doc, the intent doc and ADR-0043 agree.
+
+**Verification:**
+
+- [ ] Manual: every figure cross-checked against ADR-0043 and the intent.
+- [ ] Manual: `presets/README.md` contains no stale coefficient.
+
+**Dependencies:** 80, 86.
+
+**Files likely touched:**
+- `docs/performance-envelope.md` (new)
+- `presets/README.md`
+- `docs/intent/full-archive-validation-campaign.md` (cross-links)
+
+**Estimated scope:** M (documentation).
+
+---
+
+### Checkpoint D — all four shapes complete on disk
+
+- [ ] Every shape and year in the intent produces a result store.
+- [ ] Per-sensor station tables exist for ISMN shapes; per-pixel output
+      for the satellite × satellite shape.
+- [ ] Memory and wall time stayed inside the intent's budget throughout.
+- [ ] **Human review before the full campaign re-run.**
+
+---
+
+### Task 88: Full campaign execution across every shape and year
+
+**Description:** Run the whole campaign from the runner, end to end:
+convert, merge, prune, validate — every shape, every year.
+
+**Acceptance criteria:**
+
+- [ ] All four shapes complete for every planned year, driven from
+      `run_full_archive.ps1` rather than hand-invoked.
+- [ ] Convert slices run at the documented bounded concurrency and no
+      step exceeded the memory budget.
+- [ ] Every intermediate quarter is pruned after its merge; peak disk
+      stays within the estimate.
+- [ ] A per-shape, per-year manifest of produced stores exists.
+- [ ] Any shape or year that failed is recorded with its cause, not
+      silently absent.
+
+**Verification:**
+
+- [ ] Manual: the manifest accounts for every (shape, year) pair.
+- [ ] Manual: peak RSS and wall time logged per stage.
+- [ ] Manual: disk free on `F:` after completion.
+
+**Dependencies:** 87.
+
+**Files likely touched:**
+- `presets/run_full_archive.ps1`
+- `presets/` manifests (untracked, local)
+
+**Estimated scope:** L (execution + orchestration; ~2.4 days convert).
+
+---
+
+### Task 89: Campaign results summary; CHANGELOG + README
+
+**Description:** Close the phase with the durable record: what was run,
+what it produced, and what the numbers mean.
+
+**Acceptance criteria:**
+
+- [ ] The result inventory is summarized: shapes, years, pixel/sensor
+      counts, and metric ranges.
+- [ ] `CHANGELOG.md` records the campaign outputs.
+- [ ] `SPEC-convert.md` rev I and `SPEC-analysis-reader.md` #6 are marked
+      as implemented, and their Status lines reflect it.
+- [ ] ISMN figures are labelled incomparable to pre-ADR-0044 numbers.
+- [ ] Remaining Open Questions from `tasks/plan.md` § Phase 9 are either
+      closed or refiled.
+
+**Verification:**
+
+- [ ] `python -m pytest -q` and `cargo test --workspace` still pass.
+- [ ] Manual: spec Status lines, CHANGELOG and README are mutually
+      consistent.
+
+**Dependencies:** 88.
+
+**Files likely touched:**
+- `CHANGELOG.md`
+- `README.md`
+- `specs/SPEC-convert.md`, `specs/SPEC-analysis-reader.md`
+- `tasks/todo.md`
+
+**Estimated scope:** S.
+
+---
+
+### Checkpoint E — Phase 9 complete
+
+- [ ] All four campaign shapes produce complete, documented results.
+- [ ] Specs, ADRs, CHANGELOG and README are consistent.
+- [ ] The campaign is reproducible from `presets/run_full_archive.ps1`.
+- [ ] **Human review.**
+
+---

@@ -912,3 +912,179 @@ live in `tasks/todo.md` § Phase 8.
 5. Before touching `writer.py`, re-read `SPEC-align.md` § Spatial identity
    resolution and § Matching Algorithm — the index-order note is the
    easiest thing in this phase to get wrong.
+
+---
+
+# Phase 9 — Campaign enablement: merge, sensor-level ISMN, and the four shapes
+
+## Overview
+
+Make the four full-global validation shapes of
+[`docs/intent/full-archive-validation-campaign.md`](../docs/intent/full-archive-validation-campaign.md)
+runnable on a 32 GB / 8-core workstation, and run them. Two capabilities
+unblock it, and they are independent of each other:
+
+- **#11 `merge`** (`SPEC-convert.md` rev I, ADR-0043) — concatenate
+  same-dataset stores along the time axis, so a store longer than RAM
+  can be assembled from memory-bounded slices. `convert`'s readers are
+  untouched.
+- **#12 sensor-level ISMN identity** (`SPEC-convert.md` rev I,
+  `SPEC-analysis-reader.md` § Resolved Decisions #6, ADR-0044) — widen
+  the ISMN sidecar to the full sensor identity and propagate that into
+  the analysis layer's grouping keys.
+
+Then the campaign itself: quarterly convert + merge into yearly stores,
+and yearly validation.
+
+## Architecture Decisions
+
+1. **`merge` is a new verb, not a reader rewrite.** The alternative —
+   streaming readers that write chunk-by-chunk — is a better end state
+   and strictly more code, and it serialises each product's multi-year
+   convert into one process. Slicing keeps 8-way parallelism, which is
+   where "moderate speed" comes from. Revisit only if slice management
+   proves to be the real cost.
+2. **Slice size is a free parameter.** Peak convert RSS is linear in `T`
+   and measured (`NSMC 936 + 74.2·T MB`, `FY-3 397 + 62.7·T`,
+   `SMAP 539 + 132.6·T` at `N = 1 608 531`). At ~25 GB usable, 90-day
+   slices peak at 6.0–12.5 GB — comfortable, and they align to calendar
+   quarters, so a year is always exactly four slices.
+3. **Validation is yearly, not per slice.** Metrics are not decomposable
+   over time: four quarterly correlations do not average into an annual
+   one. A yearly store is therefore a requirement, not a convenience —
+   which is precisely why `merge` must exist rather than validating each
+   slice independently.
+4. **Shape ③ (NSMC × SMAP) is implemented first.** It needs `merge` and
+   nothing else — no ISMN work at all — so it is the cleanest proof of
+   the merge contract, and a mistake in it is unambiguous. It also
+   exercises the raster × raster `align` path (`(365, N)·9 B` ≈ 5.3 GB),
+   the only memory-relevant validation in the campaign.
+5. **The ISMN unit is the sensor, and the N axis already is.** `grid()`
+   assigns one `stable_gpi` per `.stm` file, and rev-D #8's "no mean, no
+   collapse" already holds. The change is the *sidecar* (7 → 9 columns,
+   grouped) and the *analysis keys*, not the data layout.
+6. **Widening the ISMN network filter is configuration, not code.**
+   `network_filter` is a `reader_options` filter. Dropping it admits all
+   87 networks through an already-tested path. `time_range` is bounded to
+   2010–2024 to hold the `(T × N)` pivot near 3 GB rather than ~10 GB.
+7. **Sensor-level keys are a breaking change to two public surfaces** —
+   `convert`'s sidecar and `ResultReader.aggregate_by_*`. Both were
+   confirmed with the user before revision, and are safe because v1 has
+   not been released.
+
+## Dependency Graph
+
+```
+merge core (75) ── merge CLI (76) ── merged ≡ one-shot proof (77)
+                                          │
+                                          ▼
+                    shape ③: NSMC+SMAP quarterly convert → merge (78)
+                                          │
+                    NSMC×SMAP yearly validate + runner (79)
+                                          │
+                    run shape ③ for 2017, measure (80)
+                                          │
+                    ┌─────────────────────┴─────────────────────┐
+                    ▼                                           │
+      ISMN sidecar 7→9 (81) ── analysis keys (82) ── ISMN re-convert (83)
+                                                              │
+                                          ┌───────────────────┼───────────────────┐
+                                          ▼                   ▼                   ▼
+                              shapes ① ② (84)      shape ④ FY-3B (85)   shape ④ FY-3C/D (86)
+                                          └───────────────────┼───────────────────┘
+                                                              ▼
+                                            performance envelope + presets (87)
+                                                              │
+                                                    full campaign run (88)
+                                                              │
+                                                    campaign write-up (89)
+```
+
+The ISMN branch (81–83) is independent of the merge branch and can be
+built in parallel by a second session once 75's contract is frozen.
+
+## Task List
+
+| # | Task | Deps | Scope |
+|---|---|---|---|
+| 75 | `merge`: config schema, preconditions, streaming time-axis concat | — | M |
+| 76 | `merge`: CLI subparser, sidecars, atomic publish, `--dry-run` / `--overwrite` | 75 | S |
+| 77 | Prove a merged store ≡ a one-shot convert (values, chunking, sidecars) | 76 | S |
+| — | **Checkpoint A** — merge contract proven; human review | 75–77 | — |
+| 78 | NSMC + SMAP quarterly convert and merge configs → 2017 yearly stores | 77 | M |
+| 79 | NSMC × SMAP yearly validate configs + runner merge/validate modes | 78 | M |
+| 80 | Run shape ③ for 2017; measure the co-valid floor, wall time, peak RSS | 79 | M |
+| — | **Checkpoint B** — shape ③ proven end-to-end | 78–80 | — |
+| 81 | `convert`: ISMN sensor-level sidecar (7 → 9 columns, grouped) | — | S |
+| 82 | `analysis-reader`: sensor-level keys, `depth_from`/`depth_to`/`sensor_type`, `n_sensors` | 81 | M |
+| 83 | ISMN re-convert: all networks, quality-`G`, 0–0.2 m, 2010–2024 | 81, 82 | M |
+| — | **Checkpoint C** — sensor-level ISMN available; human review | 81–83 | — |
+| 84 | Shapes ① and ②: NSMC × ISMN (+ SMAP) yearly runs | 83, 80 | M |
+| 85 | Shape ④: FY-3B × ISMN yearly runs (2011–2018) | 83, 80 | M |
+| 86 | Shape ④: FY-3C and FY-3D × ISMN yearly runs | 83, 80 | M |
+| 87 | `docs/performance-envelope.md` + `presets/README.md` coefficient fix | 80, 86 | M |
+| — | **Checkpoint D** — all four shapes complete on disk | 84–86 | — |
+| 88 | Full campaign execution across every shape and year | 87 | L |
+| 89 | Campaign results summary; CHANGELOG + README | 88 | S |
+| — | **Checkpoint E** — phase complete | all | — |
+
+Full acceptance criteria, verification steps, dependencies, and files
+live in `tasks/todo.md` § Phase 9.
+
+## Risks and Mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| `merge` produces a store that only *looks* correct — right shape, wrong time axis | High | Task 77 proves equivalence against a one-shot convert of the same window, including chunk shape and sidecars, not just values. |
+| Shape ③'s NSMC × SMAP overlap stays tiny at yearly `T` | High | Task 80 measures it **before** the other shapes are built. The 7-day smoke run scored only 8 711 pixels, but that is a `T = 7` artefact of the ≥5-co-valid floor; a year should give ~50–70 SMAP observations per pixel. Treated as a prediction until measured. |
+| FY-3 slices lose their ±1-day composite neighbour at every slice edge | Medium | Documented in ADR-0043 and accepted. Slices are calendar quarters, so the loss is ~8 days/year; NSMC and SMAP have no composite step and are unaffected. Shape ④'s figures must state it. |
+| Sensor-level sidecar rename breaks `reader.py` silently | Medium | `_DEPTH_POS` is a hard-coded column index, so it fails loudly; Task 82 covers all five sites and their tests. |
+| ISMN re-convert invalidates every existing ISMN result | Medium | Expected and by design (ADR-0044). Task 83 records the new `N`; Task 87 and the CHANGELOG state that pre-change figures are incomparable. |
+| Disk fills during the campaign (slices + merged stores coexist) | Medium | Shape ③ alone is ~134 GiB, ~90 GiB with slices pruned. `F:` has ~1 244 GiB free; Task 78 prunes each quarter after merging. |
+| Full campaign convert is ~2.4 days of wall time | Medium | Slices are independent processes; run 2–3 concurrently within the measured memory budget. Task 88 is scheduled last so a partial campaign is still useful. |
+
+## Parallelization Opportunities
+
+- **Safe to parallelize:** the ISMN branch (81–82) against the merge
+  branch (75–77) — different modules, no shared files.
+- **Must be sequential:** 75 → 76 → 77 (the equivalence proof needs both);
+  81 → 82 (the analysis keys read the new columns).
+- **Needs coordination:** 78–80 write `presets/` configs and
+  `run_full_archive.ps1`, which 84–86 also touch. Land the runner change
+  once in 79 rather than per shape.
+- **Runtime parallelism:** convert slices 2–3 at a time for NSMC
+  (2 × 7.6 = 15 GB), 1–2 for SMAP (2 × 12.5 = 25 GB, at the edge);
+  validate 2 years at a time (2 × 5.3 = 10.6 GB).
+
+## Open Questions
+
+1. **Does shape ③'s yearly overlap materialise?** Task 80 answers it. If
+   the scorable set stays near the 7-day figure, shape ③ is not worth its
+   ~15 h of convert and the intent should be revisited with the user.
+2. **`n_stations` in `convert`'s ISMN sidecar still counts sensors.**
+   Left alone in rev I to avoid widening the break; a candidate for the
+   same treatment if the rename is being done anyway.
+3. **`aggregate_by_station` / `aggregate_by_network` names are now
+   misnomers** — each row is one sensor. Recorded as a v2 candidate.
+4. **Slice pruning is manual.** Task 78 prunes by hand. If the campaign
+   is re-run often, the runner should own it.
+
+## Handoff
+
+1. `tasks/todo.md` § Phase 9 is the canonical task list for this phase.
+2. Implementation proceeds via `incremental-implementation` +
+   `test-driven-development`, one thin slice per task. Task 75 is pure
+   logic over synthetic stores — start there.
+3. Every commit references `SPEC-convert.md` rev I and ADR-0043/0044, or
+   `SPEC-analysis-reader.md` § Resolved Decisions #6, per AGENTS.md
+   "Always".
+4. Checkpoints A–E are explicit human-review gates. Checkpoint B is the
+   important one: it is where a wrong result is cheap and a right one
+   justifies the remaining ~2 days of compute.
+5. Before touching `writer.py` for the ISMN columns, re-read
+   `SPEC-convert.md` § `.q4r/ismn_stations.json` — the column order is a
+   positional contract and `_station_rows` guards it with an explicit
+   length check.
+6. **Do not "fix" the pre-existing unticked checkboxes** in
+   `tasks/todo.md` Phases 1–8 (47 lines) or `tasks/plan.md` (19 lines).
+   They are stale criteria inside `[DONE]` tasks, not open work.
