@@ -139,6 +139,12 @@ python -m next_qa4raster_convert convert --config ... --dry-run
 python -m next_qa4raster_convert merge \
     --config tools/convert/examples/merge_nsmc_2017.json
 
+# Resolve inputs + check every precondition, write nothing
+python -m next_qa4raster_convert merge --config ... --dry-run
+
+# Replace an existing output store (refused without this flag)
+python -m next_qa4raster_convert merge --config ... --overwrite
+
 # Test
 pytest tools/convert/tests/
 
@@ -330,15 +336,17 @@ not a silent drop: inventing an id would defer the failure to an
 `ISMN station 'X' at (lat, lon) is not within the snap radius …`.
 
 
-#### `.q4r/ismn_stations.json` (NEW, per ADR-0031 #8, only for ISMN)
+#### `.q4r/ismn_stations.json` (NEW, per ADR-0031 #8; sensor-level per rev I #12, only for ISMN)
 
 ```json
 {
   "version": 1,
   "n_stations": 412,
-  "columns": ["land_pixel_id", "network", "depth_m", "station_id", "lat", "lon", "original_timestamp_index"],
+  "columns": ["land_pixel_id", "network", "depth_from", "depth_to",
+              "sensor_type", "station_id", "lat", "lon",
+              "original_timestamp_index"],
   "rows": [
-    [142857, "COSMOS", 0.05, "COSMOS-001", -33.61, 150.74, 0],
+    [142857, "COSMOS", 0.0, 0.05, "Cosmic-ray-Probe", "COSMOS-001", -33.61, 150.74, 0],
     ...
   ]
 }
@@ -350,11 +358,25 @@ not a silent drop: inventing an id would defer the failure to an
 - `original_timestamp_index` points into the `time` array for
   each station's first observation; subsequent observations
   follow the time axis.
+- **One row per sensor** (rev I #12). The N axis has always been
+  per-`.stm`-file — `grid()` assigns one `stable_gpi` per file — so the
+  rows were already sensor-level; `depth_from`, `depth_to` and
+  `sensor_type` make that identity legible instead of lossy. Two sensors
+  of one station therefore appear as two rows and frequently share a
+  `land_pixel_id`, which `align` handles by design (§ Resolved
+  Decisions #8 and `SPEC-align.md` rev C).
 - The analysis layer (`SPEC-analysis-reader.md`) re-buckets
-  results by `(land_pixel_id, network, depth_m)` to produce
+  results by the sidecar keys to produce
   per-pixel / per-network / per-depth aggregates. **No
   aggregation happens in `convert` or `rust-core`** — every
-  station × network × depth stays distinct.
+  sensor × network × depth stays distinct.
+  > **Cross-spec debt (rev I #12).** `SPEC-analysis-reader.md`
+  > documents a `(land_pixel_id, network, depth_m, station_id)`
+  > bucketing key and a public `depth_m=` parameter. That key
+  > **collapses two sensors** of one station sharing a depth band, and
+  > the parameter name no longer matches this sidecar. That spec needs a
+  > matching revision before its documented aggregates are correct for
+  > sensor-level data.
 
 ### Sidecar hint format (`.q4r/chunk_hint.json`)
 
@@ -817,11 +839,52 @@ Decisions resolved by user confirmation during draft review:
     archive impossible at *any* disk size. That memory ceiling, not the
     metric kernel, is what blocked multi-year validation.
 
-    **Surface.** `next_qa4raster_convert merge --config <merge.json>`,
-    where the config lists two or more input stores and one output.
+    **Surface.**
+
+    ```
+    next_qa4raster_convert merge --config <merge.json> [--dry-run] [--overwrite]
+    ```
+
+    ```json
+    {
+      "version": 1,
+      "inputs": [
+        "F:/DATA/zarr/nsmc_2017q1.zarr",
+        "F:/DATA/zarr/nsmc_2017q2.zarr",
+        "F:/DATA/zarr/nsmc_2017q3.zarr",
+        "F:/DATA/zarr/nsmc_2017q4.zarr"
+      ],
+      "output": "F:/DATA/zarr/nsmc_2017.zarr",
+      "chunk_hint_pixels": 256
+    }
+    ```
+
+    - `version` — required, `1`. A versioned envelope so a future
+      shape change is detectable rather than silently misread.
+    - `inputs` — required, **two or more** store paths. One is an error;
+      a merge of one is a copy, and saying so keeps the intent explicit.
+    - `output` — required. Must differ from every input; an output
+      nested inside an input is an error.
+    - `chunk_hint_pixels` — **optional**. Omitted, the inputs' common
+      `.q4r/chunk_hint.json` value is used; if the inputs disagree and
+      no value is given, that is an error rather than a guess.
+    - `--dry-run` — resolve every input, run every precondition check,
+      report the merged `T` and variables, write nothing. Same
+      contract as `convert --dry-run`.
+    - `--overwrite` — required to replace an existing `output`.
+      Without it, an existing output is an error, matching
+      `validate`'s refusal to clobber a result store.
+    - **Input list order is not significant.** The output `time` axis is
+      the *sorted* concatenation of the inputs' timestamps, so a caller
+      may list slices in any order and still get the same store. This
+      removes an ordering footgun rather than documenting one.
 
     **Contract.**
 
+    - **One dataset, enforced.** Every input's `.q4r/source.json` must
+      name the same `dataset.short_name`. Merging two datasets is
+      meaningless and is caught here rather than surfacing later as a
+      confusing alignment mismatch.
     - **Identical spatial axis, enforced.** Every input's
       `land_pixel_id`, `lat`, `lon` and `gpi` must be element-wise equal.
       A mismatch is an error, never a reindex — the inputs are slices of
@@ -903,12 +966,33 @@ Decisions resolved by user confirmation during draft review:
     indistinguishable in the output, which is exactly the distinction a
     sensor-level analysis must preserve.
 
-    **The change is additive.** The sidecar gains two columns,
-    `depth_to_m` and `sensor_type`. The existing seven columns keep their
-    names, meaning and order, so a consumer reading by column name is
-    unaffected and one reading positionally still finds its values where
-    they were. `depth_m` retains its name and its `depth_from` meaning
-    (see Open Questions for the naming question).
+    **The sidecar columns change.** `.q4r/ismn_stations.json` moves from
+    seven columns to nine:
+
+    ```
+    [land_pixel_id, network, depth_from, depth_to, sensor_type,
+     station_id, lat, lon, original_timestamp_index]
+    ```
+
+    `depth_m` is **renamed** to `depth_from` rather than kept, and
+    `depth_to` and `sensor_type` join it. The names mirror
+    `SensorId.depth_from`, `SensorId.depth_to` and `SensorId.instrument`
+    exactly, so the sidecar and the code share one vocabulary instead of
+    two. `ISMN_STATIONS_COLUMNS` goes from 7 entries to 9, and the
+    `len(...) != 7` layout guard in `_station_rows` moves to 9.
+
+    The depth pair is **grouped** right after `network`, not appended at
+    the end. Appending would have preserved positional offsets for the
+    original seven columns — but the rename already breaks every consumer
+    that selects `depth_m`, and a consumer reading by position breaks
+    either way, so there was no compatibility left to buy. Grouping the
+    sensor-identity fields is the more readable layout and costs nothing
+    further.
+
+    **This half of rev I is a breaking change**, unlike #11. A consumer
+    written against `depth_m` must be updated; it fails at the column
+    lookup rather than silently reading the wrong value, which is the
+    failure mode worth having.
 
     **Widening beyond COSMOS is configuration, not code.**
     `network_filter` is a `reader_options` filter. Dropping it admits all
@@ -1058,8 +1142,10 @@ Decisions resolved by user confirmation during draft review:
 - **rev I (2026-09-27):** Adds a time-axis `merge` subcommand and moves
   ISMN metadata to full sensor identity, per
   [`docs/intent/full-archive-validation-campaign.md`](../docs/intent/full-archive-validation-campaign.md).
-  Both are *additive* to `convert`: its single-window behaviour, its
-  on-disk layout, and every existing sidecar contract are unchanged.
+  #11 is purely *additive* to `convert`: its single-window behaviour,
+  its on-disk layout, and every existing sidecar contract are unchanged.
+  #12 **breaks the ISMN sidecar** — one column is renamed and two are
+  added, so a consumer written against the old layout must be updated.
 
   - **#11 `merge`** (per
     [ADR-0043](../docs/decisions/0043-convert-time-axis-merge.md)) —
@@ -1072,11 +1158,16 @@ Decisions resolved by user confirmation during draft review:
     multi-year convert into one process, where slicing keeps 8-way
     parallelism. Records the FY-3 composite edge effect a merge cannot
     undo, and that NSMC/SMAP are unaffected because they have no
-    composite step.
+    composite step. The config envelope is fixed as
+    `{version, inputs[], output, chunk_hint_pixels?}` with `--dry-run`
+    and `--overwrite`; input order is not significant, since the merged
+    time axis is the sorted concatenation either way.
   - **#12 sensor-level ISMN metadata** (per
     [ADR-0044](../docs/decisions/0044-ismn-sensor-level-metadata.md)) —
-    adds `depth_to_m` and `sensor_type` to
-    `.q4r/ismn_stations.json`. No N-axis change: `grid()` has always
+    renames `depth_m` to `depth_from` and adds `depth_to` and
+    `sensor_type` to `.q4r/ismn_stations.json`, giving a grouped
+    nine-column sensor identity whose names mirror `SensorId`. No
+    N-axis change: `grid()` has always
     assigned one `stable_gpi` per `.stm` file, so the axis was already
     per-sensor and rev-D #8's no-collapse contract already held. No
     `align` change either: `_spatial_join.spatial_index` already
@@ -1087,20 +1178,10 @@ Decisions resolved by user confirmation during draft review:
 
 ## Open Questions
 
-- **`depth_m` naming (raised by rev I #12).** The ISMN sidecar's
-  `depth_m` column holds the sensor's `depth_from`. Now that
-  `depth_to_m` sits beside it, the pair reads asymmetrically
-  (`depth_m` … `depth_to_m`). Renaming `depth_m` → `depth_from_m` would
-  read correctly but breaks any consumer selecting the old name. #12
-  keeps the name and appends. Worth deciding deliberately rather than
-  by default, since the ISMN schema is already changing in this
-  revision, so this is the cheapest moment it will ever be.
-
-- **`merge` config shape.** #11 fixes the semantics but not the file
-  layout (`{"version": 1, "inputs": [...], "output": ...}` is the
-  assumed form). To be settled when the subcommand is implemented.
-
-None otherwise at this revision. Future forks (different time
+None at this revision. Both questions raised by rev I were closed before
+implementation: the ISMN depth columns are `depth_from` / `depth_to`
+(§ Resolved Decisions #12), and the `merge` config envelope is fixed
+(§ Resolved Decisions #11). Future forks (different time
 representations, full-dataset bbox, eager hashing) are v2+
 considerations and should be proposed as new decisions, not
 silently changed in place.

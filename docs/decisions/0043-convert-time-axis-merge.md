@@ -46,17 +46,38 @@ stores of the same dataset along the time axis, and rely on it to build
 archive-spanning stores out of memory-bounded slices.**
 
 - **Surface:** `next_qa4raster_convert merge --config <merge.json>`,
-  registering as a sibling subparser to `convert` in `cli.py`.
+  registering as a sibling subparser to `convert` in `cli.py`, with the
+  same `--dry-run` contract and an `--overwrite` guard on the output. The
+  config envelope is versioned and minimal:
+
+  ```json
+  {
+    "version": 1,
+    "inputs": [".../nsmc_2017q1.zarr", ".../nsmc_2017q2.zarr",
+               ".../nsmc_2017q3.zarr", ".../nsmc_2017q4.zarr"],
+    "output": ".../nsmc_2017.zarr",
+    "chunk_hint_pixels": 256
+  }
+  ```
+
+  `inputs` requires **two or more** paths (one is a copy, not a merge);
+  `chunk_hint_pixels` is optional and defaults to the inputs' common
+  `.q4r/chunk_hint.json` value, erroring if they disagree. **Input list
+  order is not significant** — the merged axis is the sorted
+  concatenation of timestamps either way, so a mis-ordered list cannot
+  produce a mis-ordered store.
 - **Slices are the unit of work.** The campaign converts in ~90-day
   windows (peak 6–13 GB, see the table above) and merges four of them
   into a yearly store. `merge` is what makes the slice size a *free
   parameter*: it can be chosen purely to bound memory, with no effect on
   the final store.
 - **Enforced preconditions**, each an error rather than a silent repair:
-  identical spatial axis across inputs (`land_pixel_id`, `lat`, `lon`,
-  `gpi` element-wise equal); strictly disjoint, individually sorted time
-  axes; identical variables and `dtype`; all inputs the same output form
-  (dense or sparse, never mixed).
+  all inputs belonging to one dataset (same `dataset.short_name` in
+  `.q4r/source.json`); identical spatial axis across inputs
+  (`land_pixel_id`, `lat`, `lon`, `gpi` element-wise equal); strictly
+  disjoint, individually sorted time axes; identical variables and
+  `dtype`; all inputs the same output form (dense or sparse, never
+  mixed).
 - **A copy, not a recompute.** Values are bit-identical to a single
   convert of the same window, and the merged store's chunk shape is
   recomputed from the *merged* `n_t` — which is what a direct convert
@@ -65,6 +86,9 @@ archive-spanning stores out of memory-bounded slices.**
 - **Atomic publish**, reusing writer.py's `_publish` discipline
   (`writer.py:447`): `<output>.tmp` then rename, with the `*.old`
   shuffle that restores the previous store if the second rename fails.
+  An existing `output` is an **error unless `--overwrite`**, matching
+  `validate`'s refusal to clobber a result store; `output` must also
+  differ from every input, and may not nest inside one.
 - **Streaming, so memory is not the point of the operation.** One data
   chunk is `365 × 256 × 8 B ≈ 0.75 MiB` (`writer.py:43,135,296`), so a
   merge streams chunk tiles and peaks at roughly that plus the `O(N)`

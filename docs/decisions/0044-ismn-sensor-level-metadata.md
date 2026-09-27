@@ -91,21 +91,38 @@ limit.
 
 ## Decision
 
-**Extend `.q4r/ismn_stations.json` with the two missing sensor-identity
-fields, and widen the network filter in configuration rather than code.**
+**Give `.q4r/ismn_stations.json` a complete, correctly-named sensor
+identity, and widen the network filter in configuration rather than
+code.**
 
-- `ISMN_STATIONS_COLUMNS` gains **`depth_to_m`** and **`sensor_type`**,
-  appended after the existing seven. `station_meta` widens from a
-  3-tuple to a 5-tuple carrying `depth_to` and `instrument`; the
-  `len(...) != 7` layout guard in `_station_rows` moves to 9.
-- **Appended, not inserted.** Rows are positional JSON arrays, so
-  inserting mid-list would silently shift every value for a consumer
-  reading by position. Appending leaves the first seven positions
-  untouched, and a consumer reading by column *name* is unaffected
-  either way.
-- **Existing names and meanings are unchanged.** `depth_m` keeps its name
-  and still means `depth_from`; `station_id` keeps its name and still
-  means the station substring. No column is removed or reordered.
+- **`.q4r/ismn_stations.json` moves to a grouped nine-column layout:**
+
+  ```
+  [land_pixel_id, network, depth_from, depth_to, sensor_type,
+   station_id, lat, lon, original_timestamp_index]
+  ```
+
+- **`depth_m` is renamed to `depth_from`.** The old name *held*
+  `depth_from` without saying so — `_station_rows`' docstring had to
+  explain it, which is the tell. Beside a `depth_to` column the omission
+  becomes an active trap: a reader has no way to know which end of the
+  band `depth_m` means. The new names mirror `SensorId.depth_from` and
+  `SensorId.depth_to` exactly, so the sidecar and the code share one
+  vocabulary instead of two.
+- **The depth pair is grouped, not appended.** Appending would have kept
+  positional offsets for the original seven columns — but the rename
+  already breaks every consumer selecting `depth_m`, and a consumer
+  reading by position breaks either way. With no compatibility left to
+  buy, the readable grouping costs nothing further.
+- **`sensor_type` carries the filename's instrument token**
+  (`SensorId.instrument` — e.g. `Cosmic-ray-Probe`). It is deliberately
+  *not* named `instrument`: this column is user-facing, analysts group by
+  it, and "sensor type" is the domain term. It is the one column name
+  that does not mirror `SensorId`, and the mapping is recorded here so
+  the divergence is intentional rather than drift.
+- `station_meta` widens from a 3-tuple to a 5-tuple carrying `depth_to`
+  and `instrument`; `ISMN_STATIONS_COLUMNS` goes from 7 entries to 9, and
+  the `len(...) != 7` layout guard in `_station_rows` moves to 9.
 - **The sidecar filename stays `ismn_stations.json`.** Renaming it to
   `ismn_sensors.json` would break every existing consumer of a path that
   `SPEC-convert.md` documents as a contract, for a naming gain that the
@@ -116,19 +133,40 @@ fields, and widen the network filter in configuration rather than code.**
 
 ## Alternatives considered
 
-### Rename `depth_m` → `depth_from_m` while the schema is changing
+### Keep `depth_m` and only append the two new columns
 
-- Pros: with `depth_to_m` beside it, `depth_from_m`/`depth_to_m` reads as
-  a proper band; `depth_m`/`depth_to_m` is visibly asymmetric. This is
-  the cheapest moment to make the change, since the ISMN schema is
-  already moving.
-- Cons: breaks every consumer selecting `"depth_m"` by name — including
-  `SPEC-analysis-reader.md`'s documented re-bucketing — for a purely
-  cosmetic gain, in the same revision that is trying to be additive.
-- **Rejected for rev I**, and recorded as an Open Question in
-  `SPEC-convert.md` so it is decided deliberately rather than drifting.
-  If it is going to happen, it should be its own revision with its own
-  migration note.
+- Pros: nothing that works today breaks. A consumer selecting
+  `"depth_m"` keeps working, and appending leaves every positional offset
+  intact.
+- Cons: the column would keep a name that does not say what it holds.
+  Alone, `depth_m` was merely vague; **beside `depth_to` it becomes
+  actively misleading**, reading as an upper bound, a midpoint or a
+  thickness — none of which it is. Preserving the old name would mean
+  preserving a misunderstanding that this very change introduces.
+- **Rejected by the user.** The break is loud — a failed column lookup,
+  not a silent wrong value — which is the failure mode worth having.
+
+### Rename to `depth_from_m` / `depth_to_m`
+
+- Pros: retains a unit suffix, matching the repo's habit elsewhere
+  (e.g. `composite_window_hours`); unambiguous about units.
+- Cons: `SensorId` already spells these `depth_from` and `depth_to` with
+  no suffix, so a suffixed form creates a *third* vocabulary — filename
+  tokens, `SensorId` fields, sidecar columns — where the point was to
+  collapse two into one.
+- Rejected in favour of mirroring `SensorId` exactly.
+
+### Rename in place and append `depth_to`, rather than grouping the pair
+
+- Pros: preserves positional offsets for the five columns after the
+  renamed one (`station_id`, `lat`, `lon`, `original_timestamp_index`),
+  which matters for a consumer reading rows positionally.
+- Cons: `depth_from` and `depth_to` end up at opposite ends of a
+  nine-element row, which is worse to read and easier to mis-index later.
+  The rename already breaks name-based consumers, and positional
+  consumers break regardless of which slot `depth_to` occupies — so the
+  preserved offsets buy nothing real.
+- Rejected: with compatibility already forfeit, the readable layout wins.
 
 ### Add a composed `sensor_id` string (e.g. `network:station:from:to:instr`)
 
@@ -172,11 +210,11 @@ fields, and widen the network filter in configuration rather than code.**
 ## Consequences
 
 - Positive: **a sensor is fully identified in the output.** `network` +
-  `station_id` + `depth_m` + `depth_to_m` + `sensor_type` reconstruct
+  `station_id` + `depth_from` + `depth_to` + `sensor_type` reconstruct
   `SensorId.key` from the sidecar alone, so downstream analysis can group
   by instrument or by depth band without re-reading raw `.stm` files —
   which is the stated requirement.
-- Positive: **the change is additive and small.** Two columns, one
+- Positive: **the change is small.** One renamed column, two added, one
   widened tuple, one guard constant. No zarr schema change, no N-axis
   change, no `align` change, no Rust change, no new public Python
   surface.
@@ -191,14 +229,22 @@ fields, and widen the network filter in configuration rather than code.**
 - Negative: **the sidecar gets larger**, in rows and in width, and it is
   loaded as JSON. At ~3 000 rows this is negligible, but it is no longer
   a file anyone should expect to read by eye in a text editor.
-- Negative: **`depth_m`/`depth_to_m` is an asymmetric pair.** A reader who
-  assumes `depth_m` is a midpoint or a thickness will be wrong; it is
-  `depth_from`. This is the cost of choosing compatibility over clarity,
-  and it is why the naming question is filed as an Open Question.
+- Negative: **the sidecar change is breaking, not additive.** `depth_m`
+  is gone and the columns after it have moved. Any consumer selecting
+  `"depth_m"` by name, or reading the row positionally, must be updated —
+  including `SPEC-analysis-reader.md`'s documented re-bucketing on
+  sidecar keys. It fails loudly at the lookup, which is why the break was
+  judged acceptable, but it is a break.
+- Negative: **there is no migration path.** A pre-change
+  `ismn_stations.json` cannot be upgraded in place in any useful sense,
+  because the N axis it describes is itself superseded (see below) —
+  `depth_m` → `depth_from` renaming would be a pointless exercise on a
+  sidecar whose sensor set is already wrong.
 - Negative: `sensor_type` is the raw filename token, so its vocabulary is
   whatever ISMN wrote — `Cosmic-ray-Probe`, and so on. It is **not** a
   controlled vocabulary and this ADR does not make it one; grouping by it
-  means grouping by raw string.
+  means grouping by raw string. The name is also the one column that does
+  not mirror `SensorId` (which calls it `instrument`).
 - Watch for: the identity of a "sensor" is the **file**, not the tuple.
   Two files with an identical
   `(network, station, variable, depth_from, depth_to, instrument)` key
@@ -215,10 +261,28 @@ fields, and widen the network filter in configuration rather than code.**
   the number of such rows, because coverage varies enormously across
   networks.
 
+- Watch for: **this decision is not contained in `convert`.**
+  `SPEC-analysis-reader.md` documents a public
+  `aggregate_by_station(..., depth_m=None)` /
+  `aggregate_by_network(..., depth_m=None)` surface and a
+  `(land_pixel_id, network, depth_m, station_id)` bucketing key. Two
+  consequences follow, both requiring that spec's own revision and both
+  raising AGENTS.md "Ask first" (public Python surface): the parameter
+  name no longer matches this sidecar, and — more seriously — the key
+  **would group two distinct sensors of one station into a single
+  aggregate**, breaching the "no mean, no collapse" principle at the
+  analysis layer rather than at `convert`.
+- Watch for: `n_stations` in the same sidecar now counts sensors, not
+  stations. Left unchanged in rev I to avoid widening the break; it is a
+  candidate for the same treatment.
+
 ## Cross-references
 
 - `specs/SPEC-convert.md` § Resolved Decisions #12, and rev I
-- `specs/SPEC-convert.md` § Open Questions — the `depth_m` naming
+- `specs/SPEC-convert.md` § `.q4r/ismn_stations.json` — the column
+  contract, with the cross-spec debt noted inline
+- `specs/SPEC-analysis-reader.md` — the public surface this ripples into
+  (`aggregate_by_station` / `aggregate_by_network`), still to be revised
 - `docs/intent/full-archive-validation-campaign.md` — the campaign that
   requires sensor-level metadata
 - `tools/convert/src/next_qa4raster_convert/readers/schema_ismn.py:35-73`
