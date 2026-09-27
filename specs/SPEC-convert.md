@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default)
+> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity)
 
 ## Objective
 
@@ -134,6 +134,10 @@ python -m next_qa4raster_convert convert \
 
 # Dry-run (parse config + report what would be written, no I/O)
 python -m next_qa4raster_convert convert --config ... --dry-run
+
+# Merge memory-bounded slices into one store along the time axis (rev I)
+python -m next_qa4raster_convert merge \
+    --config tools/convert/examples/merge_nsmc_2017.json
 
 # Test
 pytest tools/convert/tests/
@@ -800,6 +804,131 @@ Decisions resolved by user confirmation during draft review:
     re-converted** before it reflects this, and the four `shape 2`
     presets' station and timestep counts will move.
 
+11. **A time-axis `merge` subcommand lets an archive-spanning store be
+    built from memory-bounded slices (rev I, per
+    [ADR-0043](../docs/decisions/0043-convert-time-axis-merge.md)).**
+    `convert` materialises one `(T, N)` array per variable before writing,
+    and its readers hold a full `(T, H, W)` source cube *plus* every
+    decoded timestep. Peak RSS therefore grows linearly in `T` — measured
+    at `N = 1 608 531` as **NSMC `936 + 74.2·T` MB**, **FY-3
+    `397 + 62.7·T`**, **SMAP `539 + 132.6·T`** — so a plain yearly NSMC
+    (28.0 GB) or SMAP (48.9 GB) convert does not fit a 32 GB machine.
+    There was no append mode and no merge step, which made spanning an
+    archive impossible at *any* disk size. That memory ceiling, not the
+    metric kernel, is what blocked multi-year validation.
+
+    **Surface.** `next_qa4raster_convert merge --config <merge.json>`,
+    where the config lists two or more input stores and one output.
+
+    **Contract.**
+
+    - **Identical spatial axis, enforced.** Every input's
+      `land_pixel_id`, `lat`, `lon` and `gpi` must be element-wise equal.
+      A mismatch is an error, never a reindex — the inputs are slices of
+      one dataset, so a differing spatial axis means the caller mixed
+      datasets.
+    - **Time axes strictly disjoint, each internally sorted.** The
+      output's `time` is their sorted concatenation. An overlapping
+      timestamp is an **error**: silently keeping one copy would hide a
+      duplicated observation, and disjointness is precisely what the
+      caller chose when slicing.
+    - **Same variables and `dtype`.** The output carries the inputs'
+      data arrays. A variable present in only some inputs is an error.
+    - **Both output forms merge, but never with each other.** The dense
+      (`write_dataset_zarr`) and sparse (`write_sparse_dataset_zarr`)
+      forms each merge independently. Every input to one `merge` must be
+      the same form; mixing them is an error, since the two differ in
+      whether `land_pixel_id` exists and in the extent of `lat`/`lon`/
+      `gpi`.
+    - **A copy, not a recompute.** Merged values are bit-identical to
+      what a single `convert` of the same window would write. This is
+      what makes the merged store indistinguishable downstream.
+    - **Atomic publish.** Write `<output>.tmp`, then rename — the same
+      discipline as `write_dataset_zarr`. A failed merge leaves no
+      partial store.
+    - **Sidecars.** `chunk_hint.json` is recomputed from the merged
+      shape. `source.json` records the input store paths and their
+      windows. The land-mask and ISMN sensor sidecars are carried over
+      unchanged, after the spatial-equality check above.
+    - **Chunk shape recomputed from the merged `T`.** Data arrays are
+      chunked `(min(n_t, 365), min(n_p, chunk_hint_pixels))`
+      (`writer.py:43,135,296`). The merged store chunks against the
+      *merged* `n_t`, which is exactly what a direct convert of the same
+      window would pick.
+
+    **Memory.** Effectively free. One data chunk is at most
+    `365 × 256 × 8 B ≈ 0.75 MiB`, so merging streams one chunk tile at a
+    time and peak RSS is that plus the `O(N)` coordinate and id arrays
+    (≈ 13 MiB each at `N = 1.6 M`). It is **independent of the merged
+    `T`**.
+
+    **Why not streaming readers instead.** A reader that wrote
+    chunk-by-chunk would remove the ceiling with no merge step, at the
+    cost of refactoring all four readers and serialising a product's
+    multi-year convert into one process. Slicing keeps 8-way
+    parallelism — the slices are the unit of work. Merge is therefore a
+    *speed* decision as much as a memory one.
+
+    **What this does not change.** `convert`'s single-window behaviour,
+    the on-disk layout of a convert output, and every existing sidecar
+    contract are untouched. `merge` is purely additive; a store produced
+    by `convert` alone remains valid.
+
+    **Known limitation, stated because it is easy to miss.** For
+    `geotiff_strip` (FY-3) the composite window is a ±1-day half-width
+    (#9), so a slice's first and last day lose the neighbour that lies
+    outside the slice. Merging restores the *time axis*, not those
+    samples. Slices should therefore be chosen long enough that the
+    edge effect is negligible, or the FY-3 series is thinned at every
+    internal slice boundary of the merged store. `envi_bsq` (NSMC) and
+    `hdf5_smap` (SMAP) have no composite step and are **unaffected**.
+
+12. **ISMN metadata identifies the *sensor*, not the station (rev I, per
+    [ADR-0044](../docs/decisions/0044-ismn-sensor-level-metadata.md)).**
+    The unit of ISMN validation is the sensor. One `.stm` file is one
+    sensor, and its filename encodes the whole identity:
+    `{net}_{net}_{station}_{var}_{depth_from}_{depth_to}_{instrument}_{start}_{end}`.
+    `SensorId` already carries every field, `grid()` already assigns one
+    `stable_gpi(path)` **per file**, and rev-D #8's "no mean, no
+    collapse" already holds — so **the N axis is already per-sensor and
+    needs no change**. Likewise `land_pixel_id` becoming many-to-one
+    needs no `align` change: `_spatial_join.spatial_index` documents
+    that "when several entries of `ref_ids` share an id they all resolve
+    to that same column".
+
+    **The actual gap is the sidecar.** `.q4r/ismn_stations.json` records
+    `station_meta[gpi] = (network, depth_from, station)` — it drops
+    `depth_to` and `instrument`. Two sensors of one station sharing a
+    depth band but differing in instrument are therefore
+    indistinguishable in the output, which is exactly the distinction a
+    sensor-level analysis must preserve.
+
+    **The change is additive.** The sidecar gains two columns,
+    `depth_to_m` and `sensor_type`. The existing seven columns keep their
+    names, meaning and order, so a consumer reading by column name is
+    unaffected and one reading positionally still finds its values where
+    they were. `depth_m` retains its name and its `depth_from` meaning
+    (see Open Questions for the naming question).
+
+    **Widening beyond COSMOS is configuration, not code.**
+    `network_filter` is a `reader_options` filter. Dropping it admits all
+    87 networks and roughly 3 000 in-window sensors through the same,
+    already-tested path. **The current `ismn_cosmos.zarr` is invalidated**
+    by this and by #12 together: `N` moves from 56 to the several
+    thousand `grid()` discovers, and the land-pixel set grows with it.
+    Any pre-change ISMN result is incomparable.
+
+    **Bound the convert `time_range`.** The reader pivots to `(T, N)`.
+    At ~3 000 sensors the full 1950–2025 span is roughly 10 GB, whereas
+    2010–2024 is roughly 3 GB. Campaign configs therefore set
+    `time_range` to the window they actually need rather than the
+    archive's full extent.
+
+    **N is discovered, not declared.** The "~3 000" figure counts `.stm`
+    files passing the variable, depth and quality filters within
+    2010–2024. This spec pins the *identity* and the *columns*, never a
+    station or sensor count.
+
 ## Changelog
 
 - **rev A (original):** OQ1 = `datetime64[ns]`.
@@ -926,9 +1055,52 @@ Decisions resolved by user confirmation during draft review:
   the default. **Existing ISMN stores are stale and must be
   re-converted**; every ISMN result moves.
 
+- **rev I (2026-09-27):** Adds a time-axis `merge` subcommand and moves
+  ISMN metadata to full sensor identity, per
+  [`docs/intent/full-archive-validation-campaign.md`](../docs/intent/full-archive-validation-campaign.md).
+  Both are *additive* to `convert`: its single-window behaviour, its
+  on-disk layout, and every existing sidecar contract are unchanged.
+
+  - **#11 `merge`** (per
+    [ADR-0043](../docs/decisions/0043-convert-time-axis-merge.md)) —
+    concatenates same-dataset stores along the time axis so an
+    archive-spanning store can be built from memory-bounded slices,
+    making peak RSS independent of the merged `T`. Motivated by measured
+    `(T, N)` growth: `NSMC 936 + 74.2·T MB`, `FY-3 397 + 62.7·T`,
+    `SMAP 539 + 132.6·T` at `N = 1 608 531`. Rejected the alternative of
+    streaming readers — it refactors all four readers *and* serialises a
+    multi-year convert into one process, where slicing keeps 8-way
+    parallelism. Records the FY-3 composite edge effect a merge cannot
+    undo, and that NSMC/SMAP are unaffected because they have no
+    composite step.
+  - **#12 sensor-level ISMN metadata** (per
+    [ADR-0044](../docs/decisions/0044-ismn-sensor-level-metadata.md)) —
+    adds `depth_to_m` and `sensor_type` to
+    `.q4r/ismn_stations.json`. No N-axis change: `grid()` has always
+    assigned one `stable_gpi` per `.stm` file, so the axis was already
+    per-sensor and rev-D #8's no-collapse contract already held. No
+    `align` change either: `_spatial_join.spatial_index` already
+    resolves duplicate reference ids to a single comparison column.
+    Widening past `network_filter: ["COSMOS"]` is config, not code.
+    **Existing ISMN stores are invalidated** (`N` 56 → several
+    thousand); pre-change ISMN results are incomparable.
+
 ## Open Questions
 
-None at this revision. Future forks (different time
+- **`depth_m` naming (raised by rev I #12).** The ISMN sidecar's
+  `depth_m` column holds the sensor's `depth_from`. Now that
+  `depth_to_m` sits beside it, the pair reads asymmetrically
+  (`depth_m` … `depth_to_m`). Renaming `depth_m` → `depth_from_m` would
+  read correctly but breaks any consumer selecting the old name. #12
+  keeps the name and appends. Worth deciding deliberately rather than
+  by default, since the ISMN schema is already changing in this
+  revision, so this is the cheapest moment it will ever be.
+
+- **`merge` config shape.** #11 fixes the semantics but not the file
+  layout (`{"version": 1, "inputs": [...], "output": ...}` is the
+  assumed form). To be settled when the subcommand is implemented.
+
+None otherwise at this revision. Future forks (different time
 representations, full-dataset bbox, eager hashing) are v2+
 considerations and should be proposed as new decisions, not
 silently changed in place.

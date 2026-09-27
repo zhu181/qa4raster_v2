@@ -118,6 +118,10 @@ references and supersedes the old one (use the `Supersedes` /
 
 | 0042 | [the ISMN convert keeps only quality-`G` observations](0042-ismn-convert-quality-g-only.md) | `specs/SPEC-convert.md` § Resolved Decisions #10 and rev H |
 
+| 0043 | [`convert` gains a time-axis merge so archives can be built in slices](0043-convert-time-axis-merge.md) | `specs/SPEC-convert.md` § Resolved Decisions #11 and rev I |
+
+| 0044 | [the ISMN sidecar identifies the sensor, not the station](0044-ismn-sensor-level-metadata.md) | `specs/SPEC-convert.md` § Resolved Decisions #12 and rev I |
+
 > **Note — ADR numbering.** `0034` was assigned to the vendoring decision
 > above, which was originally written as a second `0030` by a different
 > workstream. The tcol `err_std * beta` ADR keeps `0030`: it is the more

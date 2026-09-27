@@ -35,7 +35,7 @@ next_qa4raster/
 │   ├── SPEC.md                ← capability map: 8 modules, dependencies, build order (APPROVED, v3)
 │   ├── SPEC-rust-core.md      ← build order 2/8 — Rust metric kernel + streaming (APPROVED, OQ3 revised v2; rev per ADR-0031)
 │   ├── SPEC-pyo3-bindings.md  ← build order 3/8 — Python FFI surface (APPROVED)
-│   ├── SPEC-convert.md        ← build order 1/8 — per-dataset zarr converter (APPROVED, rev E per ADR-0031)
+│   ├── SPEC-convert.md        ← build order 1/8 — per-dataset zarr converter (APPROVED, rev I per ADR-0043/0044)
 │   ├── SPEC-align.md          ← build order 4/8 — pair-aligned zarr producer (APPROVED, rev C per ADR-0036)
 │   ├── SPEC-preprocess.md     ← build order 5/8 — optional CDF / anomaly transforms (APPROVED, rev C per ADR-0031)
 │   ├── SPEC-ref-tests.md      ← build order 6/8 — integration gate (APPROVED)
