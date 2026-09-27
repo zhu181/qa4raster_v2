@@ -108,6 +108,8 @@ references and supersedes the old one (use the `Supersedes` /
 
 | 0037 | [NaN propagates through every metric](0037-nan-policy-propagate.md) | `specs/SPEC-rust-core.md` § Missing-data (NaN) policy + Resolved Decisions #12; `specs/SCHEMA.md` `spearman_r` / `kendall_tau` / `mad` rows |
 
+| 0038 | [`tcol` omits incomplete triples; a covariance estimator cannot propagate NaN](0038-tcol-omits-incomplete-triples.md) | `specs/SPEC-rust-core.md` § Missing-data (NaN) policy (`TCOL_MIN_SAMPLES`); `specs/SCHEMA.md` tcol rows; refines ADR-0037 |
+
 > **Note — ADR numbering.** `0034` was assigned to the vendoring decision
 > above, which was originally written as a second `0030` by a different
 > workstream. The tcol `err_std * beta` ADR keeps `0030`: it is the more

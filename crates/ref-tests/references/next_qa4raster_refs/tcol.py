@@ -32,8 +32,34 @@ Implements the algorithm described in
   and the historical ``neo_qa4raster`` schema (preserved here for
   downstream compatibility).
 
-All-NaN result on degenerate inputs (``n < 2``, mismatched lengths,
-empty arrays), matching the Rust kernel's ``TcolResult::nan()`` guard.
+All-NaN result on degenerate inputs (fewer than ``_MIN_SAMPLES`` usable
+triples, mismatched lengths, empty arrays), matching the Rust kernel's
+``TcolResult::nan()`` guard.
+
+**NaN handling (ADR-0038).** Unlike the pairwise family, ``tcol`` does
+**not** propagate NaN. It drops every timestep at which *any* of the
+three operands is NaN and computes on the surviving triples, requiring
+at least ``_MIN_SAMPLES = 4`` of them. This is a deliberate divergence
+from pytesmo, whose ``tcol`` runs ``np.cov`` and therefore propagates.
+
+Two reasons, both load-bearing:
+
+- ``tcol`` is a covariance *estimator* over a sample; its answer is a
+  property of the distribution the triples were drawn from, so it is
+  meaningful on however many complete triples exist. Propagating instead
+  demands 100 % coverage of all three series, which yields exactly zero
+  values on the real 2017-01-01..07 window (no pixel reaches 7 of 7
+  co-valid timesteps) and gets strictly worse as the window grows.
+- The 3×3 sample covariance with ``ddof = 1`` has rank at most
+  ``m − 1``, so ``m ≥ 4`` is the smallest sample for which it can be full
+  rank. Admitting ``m ∈ {2, 3}`` would divide by a structurally zero
+  ``cov[j][k]`` and re-create the ``err_std == 0`` / ``snr == +inf``
+  degeneracy that previously masqueraded as a result.
+
+Note the ``+inf`` SNR branch for a genuinely *answered* but degenerate
+input (constant series) is **unchanged** — that is pytesmo's documented
+0/0 contract about degenerate *values*, categorically different from
+missing data (ADR-0030).
 
 The per-metric ref is the **scalar (ref-only) projection** of the
 Rust kernel's ``TcolResult``: callers pass the per-pixel time series
@@ -57,6 +83,12 @@ import numpy as np
 # always index 0 in the Rust kernel's ``tcol(x, y, z, ref_ind=0)`` call,
 # matching pytesmo's default ``ref_ind = 0``.
 _REF_IND = 0
+
+# Minimum number of complete triples after the NaN drop. Mirrors
+# ``TCOL_MIN_SAMPLES`` in ``crates/rust-core/src/metrics/tcol.rs``.
+# 4 is the smallest sample for which a 3x3 covariance with ddof=1
+# (rank <= m - 1) can be full rank. ADR-0038.
+_MIN_SAMPLES = 4
 
 
 def _cov_ddof1(a: np.ndarray, b: np.ndarray) -> float:
@@ -95,8 +127,9 @@ def compute(
         matching the historical ``neo_qa4raster`` schema and
         ``specs/SCHEMA.md``); ``beta[ref_ind]`` is ``1.0`` exactly.
 
-        Returns ``(nan, nan, nan)`` on degenerate inputs (``n < 2``,
-        mismatched lengths, empty arrays), matching the Rust kernel's
+        Returns ``(nan, nan, nan)`` on degenerate inputs (fewer than
+        ``_MIN_SAMPLES`` complete triples after the NaN drop, mismatched
+        lengths, empty arrays), matching the Rust kernel's
         ``TcolResult::nan()`` guard.
     """
     reference = np.asarray(reference, dtype=np.float64).ravel()
@@ -105,6 +138,21 @@ def compute(
     n = reference.size
     if n < 2 or cmp1.size != n or cmp2.size != n:
         return (float("nan"), float("nan"), float("nan"))
+
+    # ADR-0038: drop every timestep where ANY operand is NaN, then
+    # require _MIN_SAMPLES survivors. `np.isfinite` also rejects +/-inf,
+    # which the Rust kernel's `any_nan` does not (it tests `is_nan`
+    # only); a propagated inf is a different, already-well-defined case
+    # and is deliberately left to the arithmetic below.
+    keep = ~(np.isnan(reference) | np.isnan(cmp1) | np.isnan(cmp2))
+    m = int(np.count_nonzero(keep))
+    if m < _MIN_SAMPLES:
+        return (float("nan"), float("nan"), float("nan"))
+    if m != n:
+        reference = reference[keep]
+        cmp1 = cmp1[keep]
+        cmp2 = cmp2[keep]
+        n = m
 
     cols = (reference, cmp1, cmp2)
 

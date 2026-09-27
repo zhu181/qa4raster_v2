@@ -4,7 +4,12 @@ date: 2026-09-26
 source-of-truth: specs/SPEC-rust-core.md § Missing-data (NaN) policy
 ---
 
-# ADR-0037: NaN propagates through every metric
+# ADR-0037: NaN propagates through every pairwise metric
+
+> **Refined by [ADR-0038](0038-tcol-omits-incomplete-triples.md).** The
+> policy below stands for the pairwise family. Applying it to `tcol` was
+> wrong — `tcol` is a covariance estimator and now omits incomplete
+> triples with a minimum-sample floor instead.
 
 ## Context
 

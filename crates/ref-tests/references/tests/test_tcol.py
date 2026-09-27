@@ -341,25 +341,45 @@ def test_short_input_returns_nan():
     assert math.isnan(beta)
 
 
-def test_short_input_n_equals_two_is_finite():
-    """Length-2 input is **finite**, matching the Rust kernel's ``n < 2`` guard.
+def test_short_input_below_min_samples_is_nan():
+    """Length-2 input is **NaN** — ADR-0038 raised the floor from ``n < 2``
+    to ``m < 4``.
 
-    The Rust kernel returns NaN only when ``n < 2``, so ``n == 2``
-    produces finite values (one observation is enough for ``ddof=1``
-    covariance). The per-metric ref must match — a future implementer
-    who raises the floor to ``n < 3`` would diverge from the Rust
-    kernel and break the cross-validation test against the committed
-    fixture.
+    This test previously asserted the opposite (that ``n == 2`` is
+    finite, "matching the Rust kernel's ``n < 2`` guard") and carried a
+    warning that raising the floor would diverge from the kernel. That
+    warning was right about the mechanism and wrong about the direction:
+    the floor was raised *deliberately*, in both implementations at once,
+    because a 3x3 sample covariance with ``ddof = 1`` has rank at most
+    ``m - 1`` and so cannot be full rank below ``m = 4``. At ``m = 2`` the
+    old path divided by a structurally zero ``cov[j][k]`` and returned the
+    ``err_std == 0`` / ``snr == +inf`` degeneracy. See ADR-0038.
+
+    The cross-validation against the committed fixture is unaffected: that
+    fixture's pixels have far more than 4 timesteps, so no pinned value
+    moves.
     """
     ref = np.array([0.1, 0.2])
     c1 = np.array([0.11, 0.21])
     c2 = np.array([0.09, 0.19])
     snr, err, beta = tcol.compute(ref, c1, c2)
-    # beta[0] is always 1.0 by definition (ADR-0030 contract).
-    assert beta == pytest.approx(1.0, abs=1.0e-12)
-    # SNR and err_std may be large but must be finite for this input.
-    assert math.isfinite(snr) or snr == math.inf
-    assert math.isfinite(err) or err == math.inf
+    assert math.isnan(snr)
+    assert math.isnan(err)
+    assert math.isnan(beta)
+
+    # Length 3 is still below the floor.
+    ref3 = np.array([0.1, 0.2, 0.3])
+    c13 = np.array([0.11, 0.21, 0.31])
+    c23 = np.array([0.09, 0.19, 0.29])
+    assert all(math.isnan(v) for v in tcol.compute(ref3, c13, c23))
+
+    # Length 4 meets it, and beta[0] is 1.0 by definition (ADR-0030).
+    ref4 = np.array([0.1, 0.2, 0.3, 0.4])
+    c14 = np.array([0.11, 0.21, 0.31, 0.41])
+    c24 = np.array([0.09, 0.19, 0.29, 0.39])
+    snr4, _err4, beta4 = tcol.compute(ref4, c14, c24)
+    assert beta4 == pytest.approx(1.0, abs=1.0e-12)
+    assert math.isfinite(snr4) or snr4 == math.inf
 
 
 def test_mismatched_lengths_returns_nan():
@@ -588,4 +608,113 @@ def test_matches_pytesmo_scaling_convention():
     assert got_err_scaled == pytest.approx(expected_err_scaled, rel=1.0e-9)
 
     # Beta contract: beta[i] matches pytesmo.
+    assert got_beta == pytest.approx(py_beta[0], rel=1.0e-9)
+
+
+# ---------------------------------------------------------------------------
+# NaN handling — ADR-0038
+#
+# Unlike the pairwise family (which propagates, ADR-0037), tcol drops the
+# timesteps where any operand is NaN and requires a minimum sample. These
+# tests mirror `crates/rust-core/src/metrics/tcol.rs`; the two
+# implementations must stay in lockstep or the documented divergence from
+# pytesmo silently becomes a bug.
+# ---------------------------------------------------------------------------
+
+
+def test_nan_triples_are_dropped_not_propagated():
+    """Incomplete timesteps are dropped; the rest still produce a value.
+
+    Under the ADR-0037 propagate policy a single NaN anywhere sank the
+    whole pixel, which on real data returned NaN for all 1 608 531 land
+    pixels because no pixel has 100 % coverage of three satellites.
+    """
+    ref = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0])
+    c1 = np.array([1.1, 1.9, 3.2, 3.8, 5.1, 5.9, 7.2, 7.8, 9.1, 9.9])
+    c2 = np.array([0.9, 2.2, 2.8, 4.1, 4.9, 6.2, 6.8, 8.1, 8.9, 10.2])
+    # One NaN per operand, on different timesteps: 8 survivors.
+    ref[3] = np.nan
+    c1[7] = np.nan
+
+    snr, err_scaled, beta = tcol.compute(ref, c1, c2)
+    assert math.isfinite(snr)
+    assert math.isfinite(err_scaled)
+    assert beta == 1.0
+
+    # Dropping is equivalent to pre-filtering the same timesteps.
+    keep = ~(np.isnan(ref) | np.isnan(c1) | np.isnan(c2))
+    assert keep.sum() == 8
+    s2, e2, b2 = tcol.compute(ref[keep], c1[keep], c2[keep])
+    assert snr == pytest.approx(s2)
+    assert err_scaled == pytest.approx(e2)
+    assert beta == pytest.approx(b2)
+
+
+def test_min_samples_floor_is_four():
+    """4 survivors is accepted; 3 is not — even with a long raw column.
+
+    4 is the smallest m for which a 3x3 covariance with ddof=1 (rank
+    <= m - 1) can be full rank. `m in {2, 3}` divides by a structurally
+    zero `cov[j][k]` and gives the `err_std == 0` / `snr == +inf`
+    degeneracy the floor exists to exclude.
+    """
+    from next_qa4raster_refs.tcol import _MIN_SAMPLES
+
+    assert _MIN_SAMPLES == 4
+
+    raw = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0])
+    c1 = np.array([1.1, 1.9, 3.2, 3.8, 5.1, 5.9, 7.2, 7.8, 9.1, 9.9])
+    c2 = np.array([0.9, 2.2, 2.8, 4.1, 4.9, 6.2, 6.8, 8.1, 8.9, 10.2])
+
+    # Exactly 4 survivors -> accepted.
+    ref4 = raw.copy()
+    ref4[:6] = np.nan
+    snr, _, beta = tcol.compute(ref4, c1, c2)
+    assert math.isfinite(snr), "m == _MIN_SAMPLES must be accepted"
+    assert beta == 1.0
+
+    # 3 survivors -> rejected.
+    ref3 = raw.copy()
+    ref3[:7] = np.nan
+    snr3, err3, beta3 = tcol.compute(ref3, c1, c2)
+    assert math.isnan(snr3)
+    assert math.isnan(err3)
+    assert math.isnan(beta3)
+
+
+def test_all_nan_triple_returns_nan_not_inf():
+    """The real-world case: a full-length all-NaN triple.
+
+    Before ADR-0038 the kernel had no NaN guard at all, so this returned
+    `beta == 1.0`, `err_std == 0.0`, `snr == +inf` for every one of
+    1 608 531 pixels — including the 573 625 with zero triple
+    observations. It must be NaN.
+    """
+    nan_t = np.full(7, np.nan)
+    snr, err_scaled, beta = tcol.compute(nan_t, nan_t, nan_t)
+    assert math.isnan(snr)
+    assert math.isnan(err_scaled)
+    assert math.isnan(beta)
+
+
+def test_omit_policy_still_matches_pytesmo_when_data_is_complete():
+    """The divergence is scoped to missing data only.
+
+    On fully-observed input, dropping nothing changes nothing, so the ref
+    must still agree with pytesmo — this guards against the drop/filter
+    logic perturbing the clean path (ADR-0029: a divergence is allowed
+    only where it is documented and intended).
+    """
+    pytesmo_tcol = pytest.importorskip("pytesmo.metrics.tcol")
+
+    n = 200
+    ref = np.array([math.sin(i / 7.0) for i in range(n)])
+    c1 = np.array([math.cos(i / 11.0) + 0.1 for i in range(n)])
+    c2 = np.array([math.sin(i / 13.0) + 0.3 for i in range(n)])
+
+    py_snr, py_err_unscaled, py_beta = pytesmo_tcol.tcol_metrics(ref, c1, c2, ref_ind=0)
+    got_snr, got_err_scaled, got_beta = tcol.compute(ref, c1, c2)
+
+    assert got_snr == pytest.approx(py_snr[0], rel=1.0e-9)
+    assert got_err_scaled == pytest.approx(py_err_unscaled[0] * py_beta[0], rel=1.0e-9)
     assert got_beta == pytest.approx(py_beta[0], rel=1.0e-9)

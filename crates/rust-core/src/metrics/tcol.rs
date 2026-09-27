@@ -35,6 +35,15 @@ impl TcolResult {
     }
 }
 
+/// Minimum number of complete triples `tcol` needs after dropping NaN.
+///
+/// A 3×3 sample covariance with `ddof = 1` has rank at most `m - 1`, so
+/// `m >= 4` is the smallest sample for which it can be full rank.
+/// Admitting `m ∈ {2, 3}` would divide by a structurally zero `cov[j][k]`
+/// and re-create the `err_std == 0` / `snr == +inf` degeneracy that
+/// previously masqueraded as a result. See ADR-0038.
+pub const TCOL_MIN_SAMPLES: usize = 4;
+
 /// Triple collocation math, verbatim from `pytesmo.metrics.tcol` as
 /// implemented in `neo_qa4raster.indicators.tcol.tcol`.
 ///
@@ -44,25 +53,49 @@ impl TcolResult {
 /// All-NaN result on:
 /// - empty / non-equal-length inputs,
 /// - `ref_ind` outside `{0, 1, 2}`,
-/// - `n < 2`,
-/// - **any `NaN` in any of `x`, `y`, `z`** (propagate, per
-///   `specs/SPEC-rust-core.md` § Missing-data (NaN) policy / ADR-0037).
+/// - **fewer than [`TCOL_MIN_SAMPLES`] complete triples** after dropping
+///   the timesteps where any of `x`, `y`, `z` is NaN.
+///
+/// # NaN handling (ADR-0038)
+///
+/// Unlike the pairwise family (which propagates, ADR-0037), `tcol`
+/// **drops** every timestep at which any operand is NaN and computes on
+/// the survivors. It is a covariance *estimator* over a sample, so
+/// requiring complete coverage of all three series is not a stricter
+/// reading of it but a different — and, on real data, empty — question:
+/// propagate made this function return zero finite values for all
+/// 1 608 531 land pixels on the 2017-01-01..07 window, because no pixel
+/// has all three satellites valid at all 7 timesteps.
+///
+/// This diverges from pytesmo, whose `tcol` runs `np.cov` and therefore
+/// propagates NaN; `specs/SCHEMA.md` points the tcol Reference column at
+/// the per-metric simpler-Python ref accordingly.
 #[must_use]
 pub fn tcol(x: &[f64], y: &[f64], z: &[f64], ref_ind: usize) -> TcolResult {
     let n = x.len();
-    if n != y.len() || n != z.len() || n < 2 || ref_ind > 2 {
+    if n != y.len() || n != z.len() || ref_ind > 2 {
         return TcolResult::nan();
     }
-    // NaN propagate (ADR-0037). Without this guard `tcol` computes on
-    // all-NaN columns — the streaming runner hands it the raw aligned
-    // columns, so a pixel with no data has length `T` but every value
-    // NaN, which passes the `n < 2` check above. The arithmetic then
-    // yields degenerate *finite-looking* output (beta == 1.0,
-    // err_std_scaled == 0.0) plus `snr == +inf`, i.e. a confident result
-    // from no data at all — the same defect class as Task 68.
-    if crate::metrics::stats::any_nan(x, y) || crate::metrics::stats::any_nan(x, z) {
+
+    // ADR-0038: drop the incomplete triples, then require a sample large
+    // enough for a full-rank covariance. The streaming runner passes raw
+    // aligned columns, so a pixel with no data arrives as a full-length
+    // all-NaN triple — the raw length says nothing about the usable
+    // sample size.
+    let mut xs = Vec::with_capacity(n);
+    let mut ys = Vec::with_capacity(n);
+    let mut zs = Vec::with_capacity(n);
+    for ((a, b), c) in x.iter().zip(y.iter()).zip(z.iter()) {
+        if !a.is_nan() && !b.is_nan() && !c.is_nan() {
+            xs.push(*a);
+            ys.push(*b);
+            zs.push(*c);
+        }
+    }
+    if xs.len() < TCOL_MIN_SAMPLES {
         return TcolResult::nan();
     }
+    let (x, y, z) = (xs.as_slice(), ys.as_slice(), zs.as_slice());
     // Covariance matrix (3x3), ddof=1.
     let cov = cov3(x, y, z);
     // Indices used in pytesmo's SNR loop: (i, ind[i+1], ind[i+2]).
@@ -154,52 +187,91 @@ mod tests {
         assert!(tcol(&[1.0], &[1.0], &[1.0], 0).snr[0].is_nan());
         assert!(tcol(&[1.0, 2.0], &[1.0], &[1.0, 2.0], 0).snr[0].is_nan());
         assert!(tcol(&[1.0, 2.0], &[1.0, 2.0], &[1.0, 2.0], 3).snr[0].is_nan());
+        // ADR-0038: below TCOL_MIN_SAMPLES, even with matching lengths.
+        let three = [1.0, 2.0, 3.0];
+        assert!(tcol(&three, &three, &three, 0).snr[0].is_nan());
     }
 
-    /// ADR-0037 / Task 68 (found on the real tcol run): NaN must
-    /// propagate, in *any* of the three operands.
+    /// ADR-0038: incomplete triples are *dropped*, and the minimum-sample
+    /// floor is what rejects a pixel — not the raw column length.
     ///
-    /// The bug this pins: the streaming runner passes raw aligned
-    /// columns, so a pixel with no data arrives as a length-`T` all-NaN
-    /// triple. `n < 2` passes, the arithmetic runs on NaN, and the result
-    /// was `beta == 1.0`, `err_std_scaled == 0.0`, `snr == +inf` for
-    /// **every one of 1 608 531 pixels** including the 573 625 with zero
-    /// triple observations — a confident-looking result from no data.
+    /// The bug this pins: applying ADR-0037's propagate policy made `tcol`
+    /// return NaN for every one of the 1 608 531 land pixels on the real
+    /// window, because propagate demands all three satellites be valid at
+    /// all 7 timesteps and no pixel reaches 7.
     #[test]
-    fn nan_in_any_operand_propagates() {
-        let nan4 = [f64::NAN; 4];
-        let num4 = [1.0, 2.0, 3.0, 4.0];
-
-        // All three all-NaN — the real-world case.
-        let all_nan = tcol(&nan4, &nan4, &nan4, 0);
-        assert!(all_nan.snr.iter().all(|v| v.is_nan()), "snr: {all_nan:?}");
+    fn nan_triples_are_dropped_not_propagated() {
+        // 10 timesteps, only 2 of them incomplete -> 8 complete triples,
+        // well above the floor. The metric must be finite.
+        let mut x = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+        let mut y = vec![1.1, 1.9, 3.2, 3.8, 5.1, 5.9, 7.2, 7.8, 9.1, 9.9];
+        let z = vec![0.9, 2.2, 2.8, 4.1, 4.9, 6.2, 6.8, 8.1, 8.9, 10.2];
+        // Blank out timesteps 3 and 7 on a *single* operand each — under
+        // propagate either one alone would sink the whole pixel.
+        x[3] = f64::NAN;
+        y[7] = f64::NAN;
+        let r = tcol(&x, &y, &z, 0);
         assert!(
-            all_nan.err_std_scaled.iter().all(|v| v.is_nan()),
-            "err_std: {all_nan:?}"
+            r.snr[0].is_finite(),
+            "8 complete triples must yield a finite snr, got {}",
+            r.snr[0]
         );
-        assert!(all_nan.beta.iter().all(|v| v.is_nan()), "beta: {all_nan:?}");
+        assert_eq!(r.beta[0], 1.0);
 
-        // NaN in exactly one operand must also sink the whole triple.
-        let one_nan = [1.0, 2.0, f64::NAN, 4.0];
-        for (label, r) in [
-            ("x", tcol(&one_nan, &num4, &num4, 0)),
-            ("y", tcol(&num4, &one_nan, &num4, 0)),
-            ("z", tcol(&num4, &num4, &one_nan, 0)),
-        ] {
+        // Exactly TCOL_MIN_SAMPLES survivors: accepted.
+        let four = [1.0, 2.0, 3.0, 4.0];
+        let four_b = [1.1, 1.9, 3.2, 3.8];
+        let four_c = [0.9, 2.2, 2.8, 4.1];
+        let ok = tcol(&four, &four_b, &four_c, 0);
+        assert!(
+            ok.snr[0].is_finite(),
+            "m == TCOL_MIN_SAMPLES must be accepted, got {}",
+            ok.snr[0]
+        );
+
+        // Only 3 survivors out of a raw length of 10: rejected by the
+        // sample floor, even though the raw column length is fine.
+        let mut short_x = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+        let mut short_y = vec![1.1, 1.9, 3.2, 3.8, 5.1, 5.9, 7.2, 7.8, 9.1, 9.9];
+        let mut short_z = vec![0.9, 2.2, 2.8, 4.1, 4.9, 6.2, 6.8, 8.1, 8.9, 10.2];
+        short_x[3..].fill(f64::NAN);
+        short_y[0] = f64::NAN;
+        short_z[1] = f64::NAN;
+        let r2 = tcol(&short_x, &short_y, &short_z, 0);
+        assert!(
+            r2.snr[0].is_nan(),
+            "3 survivors is below the floor and must be NaN, got {}",
+            r2.snr[0]
+        );
+
+        // The real-world case: a full-length all-NaN triple. The pre-fix
+        // kernel returned beta == 1.0 / err_std == 0.0 / snr == +inf for
+        // every one of these.
+        let nan_t = [f64::NAN; 7];
+        let nanr = tcol(&nan_t, &nan_t, &nan_t, 0);
+        assert!(nanr.snr.iter().all(|v| v.is_nan()), "snr: {nanr:?}");
+        assert!(
+            nanr.err_std_scaled.iter().all(|v| v.is_nan()),
+            "err_std: {nanr:?}"
+        );
+        assert!(nanr.beta.iter().all(|v| v.is_nan()), "beta: {nanr:?}");
+    }
+
+    /// `m ∈ {2, 3}` is structurally unable to give a well-posed 3×3
+    /// covariance (rank ≤ m − 1), and previously produced the
+    /// `err_std == 0` / `snr == +inf` degeneracy. ADR-0038 rejects them.
+    #[test]
+    fn too_few_samples_is_rejected_even_without_nan() {
+        for m in 0..TCOL_MIN_SAMPLES {
+            let v: Vec<f64> = (0..m).map(|i| i as f64).collect();
+            let w: Vec<f64> = (0..m).map(|i| i as f64 * 1.1 + 0.2).collect();
+            let u: Vec<f64> = (0..m).map(|i| i as f64 * 0.9 - 0.3).collect();
+            let r = tcol(&v, &w, &u, 0);
             assert!(
-                r.snr.iter().all(|v| v.is_nan()),
-                "NaN in {label} must propagate to snr (got {:?})",
-                r.snr
-            );
-            assert!(
-                r.err_std_scaled.iter().all(|v| v.is_nan()),
-                "NaN in {label} must propagate to err_std (got {:?})",
-                r.err_std_scaled
-            );
-            assert!(
-                r.beta.iter().all(|v| v.is_nan()),
-                "NaN in {label} must propagate to beta (got {:?})",
-                r.beta
+                r.snr[0].is_nan() && r.beta[0].is_nan(),
+                "m={m} must be rejected, got snr={} beta={}",
+                r.snr[0],
+                r.beta[0]
             );
         }
     }

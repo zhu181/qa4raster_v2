@@ -5444,7 +5444,7 @@ had to live in `align`.
 
 ---
 
-### Task 65: Prove shapes (a) and (b) — sat × sat pairwise and tcol  [PENDING]
+### Task 65: Prove shapes (a) and (b) — sat × sat pairwise and tcol  [DONE]
 
 Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
 
@@ -5462,9 +5462,9 @@ no in-situ input). Run both.
       which was the defect, not the requirement.)
 - [x] Pairwise `bias`/`rmsd`/`ubrmsd` finite for a comparable pixel count
       to the pre-change run.
-- [ ] **tcol produces non-empty metric arrays** — NOT met, and now
-      understood to be a *data-coverage* limit rather than a code
-      defect (see the post-fix finding below).
+- [x] tcol produces non-empty metric arrays from three co-occurring
+      satellites. (Met *after* Task 70 / ADR-0038: **13 580** pixels
+      fully scorable, where the propagate policy had given 0.)
 - [x] `.q4r/alignment.json` reports `spatial_mapping == "identical-grid"`.
 - [x] No ISMN input anywhere in either config.
 
@@ -5511,6 +5511,46 @@ triple with a minimum-sample guard (a documented divergence, but the
 only way tcol produces anything) — is a metric-semantics decision for
 the user, not an implementation detail. It is **not** resolvable by
 re-running; it needs a decision before Task 65 can close.
+
+**Closed 2026-09-26 — tcol resolved by Task 70 / ADR-0038.** The open
+question recorded above was decided in favour of *dropping* incomplete
+triples with a minimum-sample guard rather than propagating, and `tcol`
+was re-run. Both halves of this task now pass.
+
+*tcol* (`sat_tcol_2017w01`, 938 s, exit 0) — **13 580 pixels fully
+scorable**, up from 0:
+
+- `.q4r/run.json`: `ok_pixels == n_pixels_with_any_metric == 13 580`.
+- The decomposition is fully explained and matches the prediction. From
+  the aligned stores, **13 838** pixels have `m >= 4` complete triples and
+  so pass the new sample floor. Of those, 258 have a *degenerate but
+  answered* triple — a constant series, where pytesmo's `0/0` yields
+  `snr == +inf` (774 slots = 258 × 3) and/or `beta == NaN` — so
+  `ok_pixels`, which requires every metric finite for every dataset, is
+  13 580. That residue is ADR-0030's documented degenerate contract about
+  *values*, deliberately untouched; it is not missing data and not a
+  regression.
+- Output is genuinely populated: `snr` spans −56.9 … +52.0 dB and `beta`
+  −6 894 … 2.3e5 on scored pixels. The wide `beta` range is the expected
+  consequence of admitting small samples (`m = 4` is the well-posedness
+  floor, not a precision guarantee) — recorded as a watch-item in
+  ADR-0038.
+
+*Pairwise* — unchanged from the post-fix run above and still correct:
+42 430 pixels with at least one metric, `pearson_r` = `spearman_r` =
+41 230, `rmsd`/`bias`/`ubrmsd` = 41 232, values matching `scipy` to
+≤ 8e-16, `spatial_mapping == "identical-grid"`, no ISMN input.
+
+**Verification.** `cargo test -p rust-core --lib` 63 passed; `clippy
+--workspace --all-targets -D warnings` clean; `rustfmt --check` clean;
+root suite **420 passed**; `crates/ref-tests/references` **69 passed**;
+`ruff check src` / `ruff format --check src` clean.
+
+**What this task does not claim.** "Non-empty" is not "usable at scale".
+Only 2.6 % of land pixels score for even the pairwise half, for reasons
+that are structural rather than defects — the complete-case rule meeting
+daily swath mosaics, plus an FY-3C product latitude ceiling of 57.85°N.
+Raising the yield is **Task 71**, filed from the same investigation.
 
 **Verification:**
 
@@ -5860,6 +5900,98 @@ Verification: root suite **416 passed** (including the updated
 `n_pixels_with_any_metric`); a new rust-core test asserts the partition
 and the `ok <= any_metric <= n_pixels` ordering; and the real pairwise
 re-run confirms the log line and the sidecar agree (`42 430`).
+
+---
+
+### Task 71: Raise the usable overlap — composite the window; record the FY-3C latitude ceiling  [PENDING]
+
+Owner: filed 2026-09-26 by the Task 65 investigation.
+
+**Description.** Task 65's re-run showed the workflow produces correct
+metrics for only 41 232 of 1 608 531 land pixels (2.6 %) on the
+2017-01-01..07 window, and no pixel at all for tcol. An investigation
+established why. **Neither the temporal matcher nor the regrid/mask step
+is at fault** — `align` is a bit-identical passthrough on this window and
+coverage comes from the source instrument masks. The limit is the
+*complete-case* rule meeting daily swath mosaics whose gaps reshuffle
+every day.
+
+The decision this task must make is **how to raise the yield**, which is
+a data-preparation question with a metric-semantics lever. It is not a
+bug hunt.
+
+**Evidence (measured 2026-09-26, all from the converted/aligned stores):**
+
+- **No temporal mismatch.** Every store's `time` axis is byte-identical:
+  `2017-01-01..07 T00:00:00Z`, one timestep per day. `geo_raster_file`'s
+  `_parse_date` builds a midnight `datetime` from the filename, so the
+  satellite's actual overpass time-of-day is never read and
+  `window_hours = 24.0` matched identical instants.
+- **Per-day coverage is fine; it just moves.** NSMC 1.21–1.29 M,
+  FY-3C 0.83–0.88 M, SMAP 0.40–0.52 M finite per day, every day.
+- **The masks reshuffle daily.** Jaccard of consecutive-day finite masks:
+  NSMC 0.88–0.95 (it is already a merged daily product), **FY-3C
+  0.53–0.56**, **SMAP 0.05–0.07**. So FY-3C's own all-7-day persistent
+  set is **52 899** (3.3 %) and SMAP's is **1 648** (0.10 %). The
+  headline 41 232 is 78 % of FY-3C's own persistence — i.e. the
+  comparison product, not the match, is the constraint.
+- **FY-3C's reshuffle is a ~5-day orbit near-repeat:** J(day 0, day 5) =
+  0.815 and J(1, 6) = 0.823, versus J(0, 3) = 0.260. A 7-day window holds
+  only ~5 distinct swath geometries, so "valid on all 7 days" is
+  effectively a 5-fold intersection.
+- **The FY-3C × SMAP disjointness is a product latitude ceiling.**
+  `FY3C_MWRI_D_20170101.TIFF` has data only in rows 321..1454 of 1800,
+  i.e. **lat −55.45 … +57.85°N**, with zero finite pixels poleward. FY-3C
+  has **0** finite pixel-days above 60°N (of 1 291 080) while NSMC has
+  48 002 and SMAP 56 822. SMAP's all-7 set sits at **lat 59.0–72.1°N**
+  (Fennoscandia / W Siberia) and FY-3C's tops out at **57.76°N**, so
+  `FY3C-all7 ∩ SMAP-all7 == 0` by geography alone. This is inherent to the
+  provided product, not a config error.
+- **`composite_window_hours` is unset** in every `examples/from_F_DATA`
+  preset, so it defaults to 12 h and `temporal_composite` only ever sees
+  the same day's file — it is performing a *regrid*, not a multi-orbit
+  composite. Also FY-3C pins `"pass": "D"` and SMAP reads only the `AM`
+  retrieval, so each product contributes one overpass geometry per day.
+
+**Yield levers, measured:**
+
+| rule | pixels | ×baseline |
+|---|---|---|
+| complete-case on all 7 timesteps (today) | 41 232 | 1.0× |
+| `n >= 5` valid timesteps | 539 034 | 13.1× |
+| `n >= 3` | 1 229 380 | 29.8× |
+| any co-valid timestep | 1 321 109 | 32.0× |
+
+**Acceptance criteria:**
+
+- [ ] Decide and record the primary lever. The investigation's
+      recommendation is **compositing the window into one (or 2–3) target
+      timesteps** — it is the largest single lever (→ ~1 321 109 pixels)
+      and it needs no metric-semantics change, only
+      `composite_window_hours` and target-day configuration in `convert`.
+- [ ] If instead (or additionally) the kernel's completeness rule is to be
+      relaxed, that is a **metric-semantics decision** and needs a spec
+      change plus an ADR — it changes every pairwise metric's meaning, the
+      way ADR-0038 did for tcol. Record the alternative in that ADR even
+      if rejected.
+- [ ] A longer *conversion* window must not be presented as a fix: with a
+      ~5-day orbit repeat, adding days makes all-`T` coverage strictly
+      harder. It enlarges the available-case sample only.
+- [ ] Do not target NSMC × FY-3C above 57.85°N — the FY-3C product stops
+      there. Any regional validation plan must respect the ceiling.
+- [ ] Consider adding the FY-3B `"A"` pass (365 files exist on disk for
+      2017) or FY-3D to gain independent geometries; measure the yield
+      gain before committing.
+- [ ] Re-run Task 65's pairwise and tcol configs under whatever lever is
+      chosen and report finite counts, not just exit 0.
+- [ ] Update `examples/from_F_DATA/README.md` with the coverage reality so
+      the 2.6 % figure is not mistaken for a defect.
+
+**Why this is not a Task 65 fix.** Task 65 asks whether the shapes
+*work*; they do, correctly, on the pixels that have data. Task 71 asks
+whether the yield is *useful*, which is a different question with a
+different owner. Filing it separately follows the repo rule against
+letting scope drift inside a task in flight.
 
 ---
 

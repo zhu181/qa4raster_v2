@@ -115,9 +115,24 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   one of 1 608 531 pixels**, including the **573 625** with zero triple
   observations; because `snr` was `+inf` the run also reported
   `n_pixels_with_any_metric: 0`, so output that looked fully populated
-  with confident numbers was in fact entirely unusable. Fixed by the same
-  NaN-propagate guard as `spearman_r` (ADR-0037), now checking all three
-  operands.
+  with confident numbers was in fact entirely unusable.
+- **`rust-core`: `tcol` now omits incomplete triples instead of
+  propagating NaN (ADR-0038).** Applying the pairwise NaN policy to
+  `tcol` made it return NaN for **every** pixel on the real
+  2017-01-01..07 window: propagate demands that all three satellites be
+  valid at all 7 timesteps, and the measured per-pixel triple co-valid
+  count tops out at 6, so no pixel qualifies — and the requirement grows
+  strictly harder as the window lengthens. `tcol` is a covariance
+  *estimator*, so it now drops the timesteps where any operand is NaN and
+  requires at least `TCOL_MIN_SAMPLES = 4` survivors, that being the
+  smallest sample for which a 3×3 covariance with `ddof = 1` (rank
+  `≤ m − 1`) can be full rank. This is a deliberate, documented divergence
+  from pytesmo, whose `tcol` propagates NaN via `np.cov`; the divergence
+  is carried by the per-metric simpler-Python reference per ADR-0029 and
+  recorded in `specs/SCHEMA.md`. The pairwise family's propagate policy is
+  unchanged. The `+inf` SNR branch for a genuinely answered but
+  degenerate input (constant series) is also unchanged — that is
+  pytesmo's 0/0 contract about *values*, not missing data (ADR-0030).
 - **`rust-core`: `spearman_r` invented a correlation from missing
   data.** `ranks()` detects ties with `==`, and `NaN == NaN` is
   `false`, so every NaN became its own singleton rank group and was

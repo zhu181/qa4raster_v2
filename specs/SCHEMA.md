@@ -103,8 +103,14 @@ Independently of those divergences, **NaN handling is uniform across
 every metric in the pairwise family**: any NaN in either operand yields
 NaN, and the guard runs before any ranking (ADR-0037). This matches
 scipy's `nan_policy='propagate'` default for `spearmanr` / `kendalltau`,
-so it introduces no divergence and is deliberately absent from the list
-above.
+so the pairwise family introduces no divergence and is deliberately
+absent from the list above.
+
+The **tcol family is a real divergence**: it drops the timesteps where
+any of the three operands is NaN and requires at least 4 surviving
+triples, where pytesmo's `tcol` runs `np.cov` and therefore propagates
+NaN (ADR-0038). Treat the tcol rows' Reference as the per-metric
+simpler-Python ref, not pytesmo.
 
 ## Pairwise metrics
 
@@ -148,9 +154,9 @@ sibling's `TCOL_METRICS` value column.
 
 | Name      | Shape tag | Pixel-batch shape | Reference | Notes |
 |-----------|-----------|-------------------|-----------|-------|
-| `snr`     | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 | Signal-to-noise ratio per dataset of the triple. The per-metric ref encodes the `err_std * beta` scaling convention; see `docs/audits/per-metric-classification.md`. |
-| `err_std` | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 | Error standard deviation per dataset, emitted as `err_std * beta` per the historical `neo_qa4raster` schema (the `err_std` column carries the *scaled* value); see `docs/audits/per-metric-classification.md`. |
-| `beta`    | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 | Sensitivity (β) per dataset; `beta[ref_ind] == 1.0` by definition. Per-metric ref encodes the `err_std * beta` scaling convention used by the kernel; see `docs/audits/per-metric-classification.md`. |
+| `snr`     | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 + ADR-0038 | Signal-to-noise ratio per dataset of the triple. The per-metric ref encodes the `err_std * beta` scaling convention; see `docs/audits/per-metric-classification.md`. NaN: **omit incomplete triples, min sample 4** per ADR-0038 — diverges from pytesmo, which propagates via `np.cov`. |
+| `err_std` | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 + ADR-0038 | Error standard deviation per dataset, emitted as `err_std * beta` per the historical `neo_qa4raster` schema (the `err_std` column carries the *scaled* value); see `docs/audits/per-metric-classification.md`. NaN: **omit incomplete triples, min sample 4** per ADR-0038 — diverges from pytesmo, which propagates via `np.cov`. |
+| `beta`    | `vec3`    | `(N, 3)`          | per-metric simpler-Python ref + ADR-0030 + ADR-0038 | Sensitivity (β) per dataset; `beta[ref_ind] == 1.0` by definition. Per-metric ref encodes the `err_std * beta` scaling convention used by the kernel; see `docs/audits/per-metric-classification.md`. NaN: **omit incomplete triples, min sample 4** per ADR-0038 — diverges from pytesmo, which propagates via `np.cov`. |
 
 When bootstrap is `Some`, every tcol metric also produces a CI array.
 See [Bootstrap CI shape (cross-cutting)](#bootstrap-ci-shape-cross-cutting)

@@ -54,11 +54,26 @@ ADR-0031 #8), not multi-dimensional.
 
 ### Missing-data (NaN) policy
 
-**Every metric propagates NaN.** If any element of any operand is NaN,
-the metric returns `NaN`. This is a hard contract, not an implementation
-detail: it applies to the rank-based metrics exactly as it does to the
-arithmetic ones, and to triple collocation as well as the pairwise
-family.
+**Every metric propagates NaN — with one carve-out for triple
+collocation.** For the pairwise family, if any element of either operand
+is NaN the metric returns `NaN`. This is a hard contract, not an
+implementation detail: it applies to the rank-based metrics exactly as it
+does to the arithmetic ones.
+
+`tcol` is the exception, because it is a *covariance estimator* rather
+than a correlation: it drops the timesteps where any of the three
+operands is NaN and computes on the surviving triples, requiring at least
+`TCOL_MIN_SAMPLES = 4` of them. Below that it returns NaN. The reason is
+structural, not cosmetic — the 3×3 sample covariance with `ddof = 1` has
+rank at most `m − 1`, so a full-rank (and therefore well-posed) matrix
+needs `m ≥ 4`. Propagating instead would demand that all three satellites
+be valid at *every* timestep, which on real data yields nothing at all:
+on the 2017-01-01..07 window the per-pixel triple co-valid count tops out
+at 6 of 7 and **no** pixel reaches 7, so `tcol` returned zero finite
+values for all 1 608 531 land pixels. This is a deliberate, documented
+divergence from pytesmo (whose `tcol` runs `np.cov` and so propagates
+NaN); it is recorded in the `specs/SCHEMA.md` tcol rows and in
+ADR-0038.
 
 - **Rationale.** `convert` and `align` use NaN for "no observation at
   this timestep" (see `SPEC-align.md` § Aligned Zarr Shape). A metric that
@@ -68,7 +83,9 @@ family.
   The streaming runner passes raw aligned columns to the kernels, so a
   pixel with no data arrives as a full-length all-NaN column: length
   checks alone (`n < 2`) do **not** catch it, which is how both Task 68
-  defects (pairwise and tcol) survived.
+  defects (pairwise and tcol) survived. For `tcol` the equivalent guard is
+  on the *surviving* sample count after the NaN drop (`TCOL_MIN_SAMPLES`),
+  not on the raw column length.
 - **scipy agreement.** `scipy.stats.spearmanr` and
   `scipy.stats.kendalltau` both default to `nan_policy='propagate'`, under
   which an all-NaN input returns `NaN` (verified against scipy 1.17.1).
@@ -637,6 +654,23 @@ follows its own spec approval.
   `DatasetRef`, `MetricSpec`) is unchanged. The per-pixel-batch
   streaming model (decision #4) and the metric catalog
   (`specs/SCHEMA.md` / ADR-0029) are unchanged.
+- Task 70 (2026-09-26): **`tcol` drops NaN triples and requires a
+  minimum sample (`TCOL_MIN_SAMPLES = 4`).** Task 68's propagate policy
+  was applied to `tcol` for uniformity and made it return NaN for every
+  pixel on the real 2017-01-01..07 window: propagate demands that all
+  three satellites be valid at all 7 timesteps, and the measured
+  per-pixel triple co-valid count tops out at 6, so the yield was exactly
+  zero. `tcol` is a covariance estimator, so omitting incomplete
+  timesteps is its natural reading and the only one that produces output
+  on sparse data. The floor of 4 is the minimum for a full-rank 3×3
+  sample covariance with `ddof = 1` (rank `≤ m − 1`). This diverges from
+  pytesmo, whose `tcol` propagates NaN via `np.cov`; the divergence is
+  recorded in `specs/SCHEMA.md` and ADR-0038, and the per-metric
+  simpler-Python reference in
+  `crates/ref-tests/references/next_qa4raster_refs/tcol.py` implements the
+  same rule. Note the `+inf` SNR branch for a genuinely *answered*
+  degenerate input (constant series) is unchanged — that is pytesmo's
+  documented 0/0 contract, not a NaN case.
 - Task 68 (2026-09-26): **NaN policy pinned to "propagate" and a
   `spearman_r` correctness defect fixed.** § Missing-data (NaN) policy is
   new and Resolved Decision #12 records it (appended, not inserted, so
