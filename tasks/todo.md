@@ -6377,7 +6377,7 @@ the library surface plus its tests.
 
 **Verification:**
 
-- [x] `python -m pytest tools/convert/tests/test_merge.py -q` (40 tests).
+- [x] `python -m pytest tools/convert/tests/test_merge.py -q` (41 tests).
 - [x] `ruff check tools/convert/ && ruff format --check tools/convert/`
       exit 0.
 - [x] Manual: merge two synthetic stores and compare the result against

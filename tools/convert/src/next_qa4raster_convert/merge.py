@@ -97,7 +97,7 @@ def parse_merge_config(blob: dict[str, Any], *, source_path: Path | None = None)
         raise ConvertError("merge config must be a JSON object", context=src_note)
 
     version = blob.get("version")
-    if isinstance(version, bool) or version != MERGE_CONFIG_VERSION:
+    if isinstance(version, bool) or not isinstance(version, int) or version != MERGE_CONFIG_VERSION:
         raise ConvertError(
             "merge config version must be 1",
             context={**src_note, "got": version, "expected": MERGE_CONFIG_VERSION},

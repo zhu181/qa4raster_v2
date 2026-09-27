@@ -212,6 +212,14 @@ def test_merge_config_rejects_unknown_version(tmp_path):
         parse_merge_config(_merge_blob(tmp_path, version=2))
 
 
+def test_merge_config_rejects_a_non_integer_version(tmp_path):
+    from next_qa4raster_convert.merge import parse_merge_config
+
+    for bad in (1.0, "1", True):
+        with pytest.raises(ConvertError):
+            parse_merge_config(_merge_blob(tmp_path, version=bad))
+
+
 def test_merge_config_requires_two_or_more_inputs(tmp_path):
     from next_qa4raster_convert.merge import parse_merge_config
 
