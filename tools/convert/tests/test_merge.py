@@ -458,3 +458,231 @@ def test_resolve_accepts_a_dense_merge(tmp_path):
 
     assert plan.form == "dense"
     np.testing.assert_array_equal(plan.time_ns, _days(0, 1, 2, 3))
+
+
+# ---------------------------------------------------------------------------
+# The merged store (SPEC-convert.md rev I #11 § "A copy, not a recompute")
+# ---------------------------------------------------------------------------
+
+
+def _open(path: Path):
+    import warnings
+
+    import zarr
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return zarr.open_group(path, mode="r")
+
+
+def test_merge_writes_values_in_the_sorted_time_order(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1, 2), var_value=1.5)
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(3, 4), var_value=2.5)
+    result = merge_stores(_merge_config_for(tmp_path, [a, b]))
+
+    assert result.n_timesteps == 5
+    assert result.n_pixels == 3
+    assert result.form == "sparse"
+
+    g = _open(tmp_path / "merged.zarr")
+    np.testing.assert_array_equal(np.asarray(g["time"][:]), _days(0, 1, 2, 3, 4))
+    values = np.asarray(g["soil_moisture"][:])
+    np.testing.assert_array_equal(values[:3], np.full((3, 3), 1.5))
+    np.testing.assert_array_equal(values[3:], np.full((2, 3), 2.5))
+    # Coordinates are carried over untouched, not rebuilt.
+    np.testing.assert_array_equal(
+        np.asarray(g["land_pixel_id"][:]), np.arange(1000, 1003, dtype=np.int64)
+    )
+
+
+def test_merge_copies_flags_and_extra_variables(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(
+        tmp_path / "a.zarr",
+        times_ns=_days(0, 1),
+        extra_vars=("quality",),
+        with_flag=True,
+    )
+    b = _build_store(
+        tmp_path / "b.zarr",
+        times_ns=_days(2, 3),
+        extra_vars=("quality",),
+        with_flag=True,
+    )
+    merge_stores(_merge_config_for(tmp_path, [a, b]))
+
+    g = _open(tmp_path / "merged.zarr")
+    assert set(g.array_keys()) == {
+        "time",
+        "lat",
+        "lon",
+        "gpi",
+        "land_pixel_id",
+        "soil_moisture",
+        "quality",
+        "soil_moisture_flag",
+    }
+    assert g["soil_moisture_flag"].dtype == np.uint8
+    assert g["soil_moisture_flag"].shape == (4, 3)
+
+
+def test_merge_places_interleaved_slices_in_the_sorted_rows(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 2, 4), var_value=1.5)
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(1, 3, 5), var_value=2.5)
+    # Listed out of order as well: the axis must come out sorted either way.
+    merge_stores(_merge_config_for(tmp_path, [b, a]))
+
+    g = _open(tmp_path / "merged.zarr")
+    np.testing.assert_array_equal(np.asarray(g["time"][:]), _days(0, 1, 2, 3, 4, 5))
+    values = np.asarray(g["soil_moisture"][:, 0])
+    np.testing.assert_array_equal(values, np.array([1.5, 2.5, 1.5, 2.5, 1.5, 2.5]))
+
+
+def test_merge_is_identical_whatever_the_input_order(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1, 2), var_value=1.5)
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(3, 4), var_value=2.5)
+    merge_stores(_merge_config_for(tmp_path, [a, b], output=str(tmp_path / "forward.zarr")))
+    merge_stores(_merge_config_for(tmp_path, [b, a], output=str(tmp_path / "reverse.zarr")))
+
+    forward = _open(tmp_path / "forward.zarr")
+    reverse = _open(tmp_path / "reverse.zarr")
+    for name in forward.array_keys():
+        np.testing.assert_array_equal(
+            np.asarray(forward[name][:]), np.asarray(reverse[name][:]), err_msg=name
+        )
+
+
+def test_merge_writes_dense_form_for_dense_inputs(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1), form="dense")
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3), form="dense")
+    merge_stores(_merge_config_for(tmp_path, [a, b]))
+
+    g = _open(tmp_path / "merged.zarr")
+    assert "land_pixel_id" not in g.array_keys()
+    assert g["soil_moisture"].shape == (4, 3)
+
+
+def test_merge_recomputes_chunks_and_metadata_like_a_direct_convert(tmp_path):
+    """A merged store must be indistinguishable from a one-shot convert.
+
+    Shape, dtype, chunk shape, per-array metadata (units included) and
+    the root group attrs all have to match what
+    ``write_sparse_dataset_zarr`` would have written for the same window
+    — that is what lets every downstream stage treat a merged store as
+    if it had been produced in one pass (rev I #11).
+    """
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(*range(100)), chunk_hint=64)
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(*range(100, 220)), chunk_hint=64)
+    merge_stores(_merge_config_for(tmp_path, [a, b]))
+
+    n_p = 3
+    land_pixel_ids = np.arange(1000, 1000 + n_p, dtype=np.int64)
+    write_sparse_dataset_zarr(
+        output_dir=tmp_path / "one_shot.zarr",
+        time_ns=_days(*range(220)),
+        lat=np.linspace(10.0, 20.0, n_p, dtype=np.float64),
+        lon=np.linspace(110.0, 120.0, n_p, dtype=np.float64),
+        gpi=np.arange(n_p, dtype=np.int64),
+        land_pixel_ids=land_pixel_ids,
+        values={"soil_moisture": np.zeros((220, n_p), dtype=np.float64)},
+        chunk_hint_pixels=64,
+        land_mask_payload={
+            "version": 1,
+            "target_grid": "test",
+            "n_full_pixels": 5000,
+            "n_land_pixels": n_p,
+            "land_pixel_ids": land_pixel_ids.tolist(),
+        },
+    )
+
+    merged = _open(tmp_path / "merged.zarr")
+    one_shot = _open(tmp_path / "one_shot.zarr")
+    assert set(merged.array_keys()) == set(one_shot.array_keys())
+    for name in one_shot.array_keys():
+        assert merged[name].chunks == one_shot[name].chunks, name
+        assert merged[name].metadata.to_dict() == one_shot[name].metadata.to_dict(), name
+    assert dict(merged.attrs) == dict(one_shot.attrs)
+
+
+def test_merge_result_reports_the_input_windows(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1, 2))
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(3, 4))
+    result = merge_stores(_merge_config_for(tmp_path, [a, b]))
+
+    assert result.output == tmp_path / "merged.zarr"
+    assert result.time_windows == (
+        (int(_days(0)[0]), int(_days(2)[0])),
+        (int(_days(3)[0]), int(_days(4)[0])),
+    )
+    assert result.data_names == ("soil_moisture",)
+    assert result.var_chunks == (5, 3)
+
+
+def test_merge_peak_allocation_does_not_scale_with_the_merged_t(tmp_path):
+    """The data copy is tile-by-tile, so it is independent of merged `T`.
+
+    A naive implementation materialises the whole merged `(T, N)` array
+    before writing it; this one streams one
+    `(min(T, 365), chunk_hint_pixels)` tile at a time. Measured with
+    `tracemalloc`, which tracks numpy's data buffers.
+
+    What remains O(T) is the merged time axis and the gather maps the
+    plan has to hold — one `int64` per row each, the same order of
+    magnitude as the merged `time` array itself. The assertion therefore
+    bounds the *growth* by that unavoidable floor rather than by zero.
+
+    Negative control (checked by hand, not asserted): replacing
+    `_copy_tiles` with a version that materialises each full merged
+    `(T, N)` array peaks at 16.0 MB for this fixture, so the first
+    assertion fails loudly rather than passing on a technicality.
+    """
+    import tracemalloc
+
+    from next_qa4raster_convert.merge import merge_stores
+
+    n_p = 64
+    small_rows = 1_000
+    large_rows = 16_000
+
+    def build(tag: str, days: int, offset: int) -> Path:
+        return _build_store(
+            tmp_path / f"{tag}.zarr",
+            times_ns=_days(*range(offset, offset + days)),
+            n_p=n_p,
+            chunk_hint=64,
+        )
+
+    def peak_of(tag: str, first: Path, second: Path) -> int:
+        cfg = _merge_config_for(
+            tmp_path, [first, second], output=str(tmp_path / f"{tag}_merged.zarr")
+        )
+        tracemalloc.start()
+        try:
+            merge_stores(cfg)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    small = peak_of("small", build("s1", 500, 0), build("s2", 500, 500))
+    large = peak_of("large", build("l1", 8_000, 0), build("l2", 8_000, 8_000))
+
+    # The merged (T, N) f64 array is 8 MiB for the large case; a naive
+    # copy would allocate at least that, plus the input arrays.
+    full_large_bytes = large_rows * n_p * 8
+    # The plan's O(T) arrays: sizeable, but per row rather than per cell.
+    axis_growth = (large_rows - small_rows) * 8 * 8
+    assert large < full_large_bytes // 2, (small, large, full_large_bytes)
+    assert large - small < axis_growth + (1 << 20), (small, large, axis_growth)

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -486,3 +487,122 @@ def _resolve_chunk_hint(config: MergeConfig, inputs: list[MergeInput]) -> int:
             },
         )
     return int(hints[0])
+
+
+@dataclass
+class MergeResult:
+    """What a completed merge wrote."""
+
+    output: Path
+    inputs: tuple[Path, ...]
+    n_timesteps: int
+    n_pixels: int
+    form: str
+    data_names: tuple[str, ...]
+    dtypes: dict[str, str]
+    chunk_hint_pixels: int
+    var_chunks: tuple[int, int]
+    time_windows: tuple[tuple[int, int], ...]
+
+
+def merge_stores(config: MergeConfig) -> MergeResult:
+    """Merge the configured slices into one store and publish it.
+
+    Resolution and every precondition run first, so a rejected merge
+    writes nothing. The copy then streams one
+    ``(min(T, 365), chunk_hint_pixels)`` tile at a time out of each
+    input and into the output's matching chunk, which is why peak memory
+    does not scale with the merged ``T`` (rev I #11 § Memory). The store
+    is staged under ``<output>.tmp`` and published with the writer's
+    tmp→rename discipline, so a failure leaves the previous store (if
+    any) intact and no partial one behind.
+    """
+    plan = resolve_merge(config)
+    output = Path(config.output)
+    tmp = output.with_name(output.name + ".tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+
+    try:
+        first = plan.inputs[0]
+        root = zarr.open_group(tmp, mode="w", zarr_format=3)
+        writer.create_coordinate_arrays(
+            root,
+            time_ns=plan.time_ns,
+            lat=first.lat,
+            lon=first.lon,
+            gpi=first.gpi,
+            land_pixel_ids=first.land_pixel_ids,
+        )
+        _create_data_arrays(root, plan)
+        _copy_tiles(root, plan)
+        writer.write_q4r_attrs(root, plan.n_timesteps, plan.n_pixels)
+        writer.publish_store(tmp, output)
+    except Exception as exc:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if isinstance(exc, ConvertError):
+            raise
+        raise ConvertError(
+            "failed to write merged store",
+            context={"output": str(output), "detail": str(exc)},
+        ) from exc
+
+    return MergeResult(
+        output=output,
+        inputs=tuple(inp.path for inp in plan.inputs),
+        n_timesteps=plan.n_timesteps,
+        n_pixels=plan.n_pixels,
+        form=plan.form,
+        data_names=plan.data_names,
+        dtypes=plan.dtypes,
+        chunk_hint_pixels=plan.chunk_hint_pixels,
+        var_chunks=plan.var_chunks,
+        time_windows=plan.time_windows,
+    )
+
+
+def _create_data_arrays(root: zarr.Group, plan: MergePlan) -> None:
+    """Create the empty ``(n_t, n_p)`` data arrays with the merged chunks.
+
+    Chunking against the *merged* ``n_t`` is what makes the result
+    identical to a direct convert of the same window (rev I #11).
+    """
+    for name in plan.data_names:
+        root.create_array(
+            name,
+            shape=(plan.n_timesteps, plan.n_pixels),
+            chunks=plan.var_chunks,
+            dtype=np.dtype(plan.dtypes[name]),
+        )
+
+
+def _copy_tiles(root: zarr.Group, plan: MergePlan) -> None:
+    """Copy every data array tile by tile, gathering rows from their input.
+
+    Rows are grouped by owning input because ``plan.owner`` need not be
+    monotonic: interleaved (non-contiguous) slices are legal, and the
+    merged axis is the sorted concatenation of their timestamps.
+    """
+    if not plan.data_names:
+        return
+    sources = [
+        {name: zarr.open_group(inp.path, mode="r")[name] for name in plan.data_names}
+        for inp in plan.inputs
+    ]
+
+    tile_t = min(plan.n_timesteps, writer.VARIABLE_TIME_CHUNK)
+    for name in plan.data_names:
+        out = root[name]
+        dtype = np.dtype(plan.dtypes[name])
+        for t0 in range(0, plan.n_timesteps, tile_t):
+            t1 = min(t0 + tile_t, plan.n_timesteps)
+            seg_owner = plan.owner[t0:t1]
+            seg_local = plan.local[t0:t1]
+            for p0 in range(0, plan.n_pixels, plan.chunk_hint_pixels):
+                p1 = min(p0 + plan.chunk_hint_pixels, plan.n_pixels)
+                buf = np.empty((t1 - t0, p1 - p0), dtype=dtype)
+                for owner in np.unique(seg_owner):
+                    rows = np.nonzero(seg_owner == owner)[0]
+                    buf[rows, :] = sources[int(owner)][name].oindex[seg_local[rows].tolist(), p0:p1]
+                out[t0:t1, p0:p1] = buf

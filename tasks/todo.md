@@ -6344,7 +6344,7 @@ hourly reference and a daily comparison, which remains Task 71.
 
 ---
 
-### Task 75: `merge` core — config schema, preconditions, streaming concat  [IN-PROGRESS]
+### Task 75: `merge` core — config schema, preconditions, streaming concat  [DONE]
 
 > Owner: dsh-agent (specs/SPEC-convert.md rev I, #11)
 
@@ -6357,41 +6357,126 @@ the library surface plus its tests.
 
 **Acceptance criteria:**
 
-- [ ] The config parses `{version, inputs[], output, chunk_hint_pixels?}`;
+- [x] The config parses `{version, inputs[], output, chunk_hint_pixels?}`;
       `version` must be `1` and `inputs` requires **two or more** paths.
-- [ ] Each precondition raises a documented error, never a silent repair:
+- [x] Each precondition raises a documented error, never a silent repair:
       differing `dataset.short_name`; differing spatial axis
       (`land_pixel_id`, `lat`, `lon`, `gpi` compared element-wise); any
       timestamp appearing in two inputs; an input whose own `time` is not
       strictly increasing; differing variable sets or `dtype`s; mixed
       dense/sparse forms; `output` equal to or nested inside an input.
-- [ ] `chunk_hint_pixels` defaults to the inputs' common
+- [x] `chunk_hint_pixels` defaults to the inputs' common
       `.q4r/chunk_hint.json` value and errors when they disagree and no
       value is given.
-- [ ] Output `time` is the **sorted** concatenation of input timestamps,
+- [x] Output `time` is the **sorted** concatenation of input timestamps,
       so input list order cannot change the result.
-- [ ] Merged `var_chunks` are recomputed from the merged `n_t`, matching
+- [x] Merged `var_chunks` are recomputed from the merged `n_t`, matching
       what a direct convert of the same window would choose.
-- [ ] Data is copied tile by tile: peak RSS does not scale with merged
+- [x] Data is copied tile by tile: peak RSS does not scale with merged
       `T`.
 
 **Verification:**
 
-- [ ] `python -m pytest tools/convert/tests/test_merge.py -q`
-- [ ] `ruff check tools/convert/ && ruff format --check tools/convert/`
-- [ ] Manual: merge two synthetic stores and compare the result against
-      the equivalent windows written directly.
+- [x] `python -m pytest tools/convert/tests/test_merge.py -q` (40 tests).
+- [x] `ruff check tools/convert/ && ruff format --check tools/convert/`
+      exit 0.
+- [x] Manual: merge two synthetic stores and compare the result against
+      the equivalent windows written directly — automated by
+      `test_merge_recomputes_chunks_and_metadata_like_a_direct_convert`,
+      which writes the merged window in one shot through
+      `write_sparse_dataset_zarr` and asserts every array's shape,
+      `chunks` and full metadata dict — `units` attributes included — plus
+      the root group attrs are equal. The bit-identical *data* proof is
+      Task 77's.
 
 **Dependencies:** None.
 
-**Files likely touched:**
+**Files touched:**
 - `tools/convert/src/next_qa4raster_convert/merge.py` (new)
-- `tools/convert/src/next_qa4raster_convert/config.py`
-- `tools/convert/src/next_qa4raster_convert/errors.py`
 - `tools/convert/src/next_qa4raster_convert/writer.py` (shared helpers)
 - `tools/convert/tests/test_merge.py` (new)
 
-**Estimated scope:** M (3–5 files).
+**Estimated scope:** M (actual).
+
+**Implementation notes:**
+
+- **Shared coordinate-array helper.** `merge` recreates the axis arrays
+  from its inputs, and a merged store must be indistinguishable from a
+  one-shot convert (rev I #11), so the `units` attributes cannot live in
+  two places. Extracted `writer.create_coordinate_arrays` — the 1-D axis
+  creation with its pinned `units` — and pointed both
+  `write_dataset_zarr` and `write_sparse_dataset_zarr` at it. Mechanical
+  extraction, no behaviour change; convert's 148 tests prove it. Two
+  additive public wrappers (`create_coordinate_arrays`,
+  `write_q4r_attrs`, `publish_store`) give `merge` a clean entry point
+  without renaming anything the spec's § Code Style sketch names.
+
+- **Canonical plan order.** `resolve_merge` sorts the resolved inputs by
+  first timestamp, so `MergePlan.owner` / `MergePlan.local` — the gather
+  maps from each merged row back to its input and row — are themselves
+  order-independent. That is what makes "input list order is not
+  significant" true of the *store* and of the provenance that Task 76
+  will write, not just of the time axis. Inputs are still *read* in the
+  order given, so precondition errors name the caller's paths.
+
+- **Interleaved slices are supported, not assumed away.** Sorting the
+  merged axis means two slices need not be time-contiguous: inputs A =
+  days 0,2,4 and B = days 1,3,5 are legal (each internally increasing,
+  globally disjoint) and produce `owner = [0,1,0,1,0,1]`. The copy
+  groups each time tile's rows by owner and reads them with
+  `zarr.Array.oindex(rows, pixel_slice)` rather than assuming one
+  contiguous run per input. `test_merge_places_interleaved_slices_in_the_sorted_rows`
+  and the peak-allocation test cover it.
+
+- **Two `MergeInput.chunk_hint_pixels` states.** The field is
+  `int | None`: `None` means the store has no
+  `.q4r/chunk_hint.json` and is tolerated *only* when the envelope
+  supplied an explicit value. An absent sidecar with no override is the
+  same caller error as a disagreement — "no common value" — rather than
+  a silent 256.
+
+- **Atomic publish landed here, one task early.** The plan said Task 76
+  owns the tmp+rename discipline, but writing the merged store straight
+  into `<output>` would have made an interrupted merge destroy the
+  previous store and leave a partial one — a defect knowingly
+  introduced, and one the spec's § Contract already forbids. `merge_stores`
+  therefore stages under `<output>.tmp` and publishes via
+  `writer.publish_store` (the existing `_publish`, `*.old` shuffle and
+  all), and removes the staging dir on any failure. Task 76's
+  "publishing reuses the atomic tmp + rename path" criterion is
+  consequently satisfied already; what remains there is the CLI
+  subcommand, `--dry-run` / `--overwrite`, and the sidecars.
+
+- **The memory test measures `tracemalloc`, and it is decisive.**
+  `tracemalloc` tracks numpy's data buffers, so peak allocation is
+  observable without a platform RSS shim. Two fixtures: 2 × 500 days and
+  2 × 8 000 days at `N = 64`, i.e. merged `T` of 1 000 vs 16 000. The
+  large case peaks at 1.75 MB against an 8.19 MB full merged array
+  (small: 1.42 MB), so `peak < full/2` and `growth < axis_growth +
+  1 MiB` both hold with margin. Negative control run by hand: a
+  `_copy_tiles` that materialises each full merged array peaks at
+  16.0 MB and fails the first assertion, so the test cannot pass by
+  technicality. What stays O(T) is the merged `time` axis plus the two
+  gather maps — one `int64` per row, not per cell — and the second
+  assertion is written to bound growth by that floor rather than by
+  zero, since the floor is unavoidable.
+
+- **`test_merge_recomputes_chunks_and_metadata_like_a_direct_convert`
+  compares metadata dicts, not just shapes.** `chunks`, dtype and the
+  full `ArrayV3Metadata.to_dict()` (codecs, fill value, `units`
+  attributes) must match the one-shot writer's byte for byte, because
+  that is the property downstream stages depend on. zarr-python 3.1.6
+  was probed first: `create_array(data=...)` and
+  `create_array(shape=..., chunks=..., dtype=...)` produce identical
+  metadata, so streaming into a pre-created array is free of metadata
+  drift.
+
+- **Not in this slice:** the `merge` CLI subcommand, `.q4r/source.json`
+  / `chunk_hint.json` / land-mask / ISMN-station sidecar carry-over, and
+  the `--overwrite` guard (Task 76); the adversarial one-shot
+  equivalence proof including a negative control (Task 77).
+  `merge_stores` currently replaces an existing output unconditionally —
+  the guard is a CLI-level policy per ADR-0043.
 
 ---
 

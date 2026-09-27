@@ -42,6 +42,17 @@ TIME_UNITS = "nanoseconds since 1970-01-01T00:00:00Z"
 #: (SPEC-convert.md: variable chunked `(min(T, 365), min(N, chunk))`).
 VARIABLE_TIME_CHUNK = 365
 
+#: ``units`` attribute for each axis array, pinned by
+#: ``SPEC-convert.md`` § On-Disk Layout. Shared with `merge`, which
+#: recreates the same arrays from the same inputs.
+COORDINATE_UNITS: dict[str, str] = {
+    "time": TIME_UNITS,
+    "land_pixel_id": "full_grid_pixel_index",
+    "lat": "degrees",
+    "lon": "degrees",
+    "gpi": "gpi_index",
+}
+
 #: Sidecar filename for the sparse→full-grid mapping (rev D, per
 #: ADR-0031 #7). Sibling to ``chunk_hint.json`` + ``source.json``.
 LAND_MASK_FILENAME = "land_mask.json"
@@ -125,12 +136,7 @@ def write_dataset_zarr(
 
     try:
         root = zarr.open_group(tmp, mode="w", zarr_format=3)
-        _create_array(
-            root, "time", time_ns, chunks=(time_ns.shape[0],), attributes={"units": TIME_UNITS}
-        )
-        _create_array(root, "lat", lat, chunks=(n_p,), attributes={"units": "degrees"})
-        _create_array(root, "lon", lon, chunks=(n_p,), attributes={"units": "degrees"})
-        _create_array(root, "gpi", gpi, chunks=(n_p,), attributes={"units": "gpi_index"})
+        create_coordinate_arrays(root, time_ns=time_ns, lat=lat, lon=lon, gpi=gpi)
 
         var_chunks = (min(n_t, VARIABLE_TIME_CHUNK), min(n_p, int(chunk_hint_pixels)))
         for name, arr in values.items():
@@ -279,19 +285,14 @@ def write_sparse_dataset_zarr(
 
     try:
         root = zarr.open_group(tmp, mode="w", zarr_format=3)
-        _create_array(
-            root, "time", time_ns, chunks=(time_ns.shape[0],), attributes={"units": TIME_UNITS}
-        )
-        _create_array(
+        create_coordinate_arrays(
             root,
-            "land_pixel_id",
-            land_pixel_ids,
-            chunks=(n_p,),
-            attributes={"units": "full_grid_pixel_index"},
+            time_ns=time_ns,
+            lat=lat,
+            lon=lon,
+            gpi=gpi,
+            land_pixel_ids=land_pixel_ids,
         )
-        _create_array(root, "lat", lat, chunks=(n_p,), attributes={"units": "degrees"})
-        _create_array(root, "lon", lon, chunks=(n_p,), attributes={"units": "degrees"})
-        _create_array(root, "gpi", gpi, chunks=(n_p,), attributes={"units": "gpi_index"})
 
         var_chunks = (min(n_t, VARIABLE_TIME_CHUNK), min(n_p, int(chunk_hint_pixels)))
         for name, arr in values.items():
@@ -337,6 +338,55 @@ def write_sparse_dataset_zarr(
         ) from exc
 
     return output_dir
+
+
+def create_coordinate_arrays(
+    root: zarr.Group,
+    *,
+    time_ns: np.ndarray,
+    lat: np.ndarray,
+    lon: np.ndarray,
+    gpi: np.ndarray,
+    land_pixel_ids: np.ndarray | None = None,
+) -> None:
+    """Create the 1-D axis arrays with their pinned ``units`` attributes.
+
+    One definition shared by ``write_dataset_zarr``,
+    ``write_sparse_dataset_zarr`` and ``merge``, so a merged store's
+    coordinate metadata cannot drift from a one-shot convert's
+    (SPEC-convert.md rev I #11 — a merged store must be
+    indistinguishable downstream). ``land_pixel_ids`` is passed only by,
+    and only for, the sparse land-pixel form.
+    """
+    n_p = int(lat.shape[0])
+    _create_array(
+        root,
+        "time",
+        time_ns,
+        chunks=(time_ns.shape[0],),
+        attributes={"units": COORDINATE_UNITS["time"]},
+    )
+    if land_pixel_ids is not None:
+        _create_array(
+            root,
+            "land_pixel_id",
+            land_pixel_ids,
+            chunks=(n_p,),
+            attributes={"units": COORDINATE_UNITS["land_pixel_id"]},
+        )
+    _create_array(root, "lat", lat, chunks=(n_p,), attributes={"units": COORDINATE_UNITS["lat"]})
+    _create_array(root, "lon", lon, chunks=(n_p,), attributes={"units": COORDINATE_UNITS["lon"]})
+    _create_array(root, "gpi", gpi, chunks=(n_p,), attributes={"units": COORDINATE_UNITS["gpi"]})
+
+
+def write_q4r_attrs(root: zarr.Group, n_t: int, n_p: int) -> None:
+    """Public entry point for the informational group attrs (`merge`)."""
+    _write_q4r_attrs(root, n_t, n_p)
+
+
+def publish_store(tmp: Path, output: Path) -> None:
+    """Public entry point for the atomic tmp→output rename (`merge`)."""
+    _publish(tmp, output)
 
 
 def _write_land_mask_json(
