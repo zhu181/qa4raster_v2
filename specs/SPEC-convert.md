@@ -726,6 +726,49 @@ Decisions resolved by user confirmation during draft review:
    (`SPEC-analysis-reader.md`) by re-bucketing on the sidecar
    keys. `rust-core` sees uniform `(T, N)` for every comparison.
 
+9. **`composite_window_hours` is a *half-width*, and widening it makes
+   each target timestep a multi-day mean (rev G, per ADR-0041).**
+   `temporal_composite` matches a swath file to a target timestep when
+   `|obs_time - target| <= window`, where `window =
+   composite_window_hours × 3600 × 10⁹` ns. It is a **half-width**, so
+   the default of 12 h spans 24 h and a one-per-day product whose
+   `obs_time` is the filename midnight matches only *its own* day — the
+   FY-3 path is then performing a regrid, not a composite.
+
+   Because both the swath `obs_time` and the target timesteps are
+   midnight-stamped (`_parse_date` builds a midnight `datetime` from the
+   filename; the real overpass time-of-day is never read), widening the
+   window is a **purely temporal** operation: target `d` averages every
+   day within `±composite_window_hours/24`. This is the documented lever
+   for raising usable overlap against daily swath mosaics whose gaps
+   reshuffle day to day (Task 71).
+
+   **The contract this changes must be stated wherever the option is
+   set:** a value above 12 h means the value reported at timestep `t` is
+   an average over a window around `t`, *not* a snapshot of `t`. Metrics
+   computed across timesteps — every correlation, and Theil-Sen
+   stability — then describe the *smoothed* series. That is a deliberate,
+   disclosed trade of temporal resolution for spatial coverage, not a
+   neutral performance knob, and it is why the preset values are
+   documented at their config site rather than left at the default.
+
+   The number of target timesteps `T` is **unchanged** by the window
+   width: compositing smooths within the existing axis, it does not
+   collapse it. Collapsing `T` to one or a few targets is a *different*
+   lever and is **not** available without also lowering rust-core's
+   `MIN_VALID_TIMESTEPS` floor (ADR-0039): a single target leaves exactly
+   one co-valid pair, below the floor, and yields no metric at all —
+   and no correlation even if the floor were removed, since Pearson over
+   one pair is undefined.
+
+   **This option is read only by the `geotiff_strip` (FY-3 swath) path.**
+   `envi_bsq` (NSMC) and `hdf5_smap` (SMAP) are daily gridded products
+   with no composite step, so setting it changes only the FY-3 side of a
+   pair. It fills a swath product's *spatial* gaps and cannot fill a daily
+   product's *temporal* gaps: measured, NSMC × SMAP is unchanged at any
+   window width and FY-3C × SMAP improves only 1.86×. Do not present a
+   wider window as a fix for comparisons that contain no swath product.
+
 ## Changelog
 
 - **rev A (original):** OQ1 = `datetime64[ns]`.
@@ -822,6 +865,19 @@ Decisions resolved by user confirmation during draft review:
     circle distance). The documented 10 km footprint threshold and
     mean-over-overlapping-swath-pixels semantics are unchanged; the old
     loop could not finish at 1.6 M destination pixels.
+
+- **rev G (2026-09-27):** Documents `composite_window_hours` as a
+  half-width and records the coverage lever it drives, per
+  [ADR-0041](../docs/decisions/0041-widen-composite-window-for-coverage.md)
+  and Task 71. No code path changes — `temporal_composite` already took
+  an arbitrary `window_ns` and an arbitrary `target_times_ns`; the gap
+  was that every FY-3 preset left the option at its 12 h default, which
+  the midnight-stamped filename time reduces to "the same day's file
+  only". Resolved Decision #9 states the half-width semantics, the
+  "widening makes each timestep a multi-day mean" contract, and the fact
+  that `T` is unchanged — so compositing cannot substitute for the
+  `MIN_VALID_TIMESTEPS` floor (ADR-0039). The FY-3 presets now set the
+  option explicitly with the trade recorded at the config site.
 
 ## Open Questions
 

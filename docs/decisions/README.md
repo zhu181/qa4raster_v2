@@ -114,6 +114,8 @@ references and supersedes the old one (use the `Supersedes` /
 
 | 0040 | [a bare-date `time_range` end bound means the end of that day](0040-bare-date-end-bound-is-end-of-day.md) | `specs/SPEC-rust-core.md` § Missing-data (NaN) policy (Window semantics) + Resolved Decisions #8; `specs/SPEC-pyo3-bindings.md` § Time-range validation |
 
+| 0041 | [widen the FY-3 composite window to raise usable overlap](0041-widen-composite-window-for-coverage.md) | `specs/SPEC-convert.md` § Resolved Decisions #9 and rev G |
+
 > **Note — ADR numbering.** `0034` was assigned to the vendoring decision
 > above, which was originally written as a second `0030` by a different
 > workstream. The tcol `err_std * beta` ADR keeps `0030`: it is the more

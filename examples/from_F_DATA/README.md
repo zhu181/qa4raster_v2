@@ -151,6 +151,91 @@ defaults to `<output.parent>/datasets`, so pass
 
 ## Notes
 
+### Coverage: the 2.6 % figure is not a defect
+
+Task 65's first re-run produced metrics for only 41 232 of 1 608 531 land
+pixels (2.6 %) on this window. That is the **complete-case** rule meeting
+daily swath mosaics whose gaps reshuffle: FY-3C's consecutive-day finite
+masks agree at a Jaccard of only 0.53–0.56, and its ~5-day orbit
+near-repeat means a 7-day window holds only ~5 distinct swath geometries.
+`align` is a bit-identical passthrough here — the limit is the source
+instrument masks, not the matching or regrid step.
+
+All figures below are the `sm` variable on the 2017-01-01..07 window,
+measured after the ADR-0040 window fix:
+
+| product | pixels with ≥1 day | of 1 608 531 | pixels with all 7 days |
+|---|---|---|---|
+| NSMC | 1 364 848 | 84.9 % | 1 027 779 |
+| FY-3C | 1 377 425 | 85.6 % | 52 899 |
+| FY-3B | 1 377 287 | 85.6 % | 24 775 |
+| SMAP | 1 165 517 | 72.5 % | 1 648 |
+
+The gap between the first and last columns is the reshuffle, and it is
+why the all-7 intersection collapses. Two things fix it, and they are
+both now in place:
+
+1. **Available-case scoring** (ADR-0039) — a pixel is scored on the
+   timesteps where *both* sides have data, with a floor of 5. This alone
+   took NSMC × FY-3C from 41 232 to 539 034.
+2. **The composite window below**, which fills the reshuffle gaps.
+
+> **A longer `time_range` is not a coverage fix.** With a ~5-day orbit
+> repeat, requiring more days makes all-`T` coverage *strictly harder* —
+> the complete-case intersection can only shrink. A longer window
+> enlarges the available-case sample; it does not raise the ceiling.
+
+### The composite window: `composite_window_hours = 24.0`
+
+All three FY-3 convert configs set
+`reader_options.composite_window_hours = 24.0`. It is a **half-width**,
+so each of the 7 target timesteps averages the days within ±1 day of it —
+up to three days — and `T` stays 7.
+
+This matters because every swath's observation time is the *filename
+midnight* (the real overpass time-of-day is never read). The previous
+implicit default of 12 h therefore matched only the same day's file, and
+the FY-3 path was performing a **regrid, not a composite**. FY-3C's daily
+gaps reshuffle, so a pixel missed on one day is usually covered within a
+day or two; averaging across neighbours converts that temporal redundancy
+into spatial coverage.
+
+> ⚠️ **Compositing only applies to the FY-3 (swath) readers.** It is read
+> by `geo_raster_file`'s `geotiff_strip` path only. NSMC (`envi_bsq`) and
+> SMAP (`hdf5_smap`) are already daily products with no composite step, so
+> **only the FY-3 side of a pair changes**. This is not a limitation you
+> can configure away — it reflects that a swath product has *spatial* gaps
+> to fill and a daily product does not.
+
+Measured effect of setting it to 24 h, re-converting FY-3C and FY-3B
+(NSMC and SMAP stores untouched):
+
+| pair | ≥5 co-valid before | after | × | all 7 before | after | × |
+|---|---|---|---|---|---|---|
+| NSMC × FY-3C | 539 034 | **1 162 091** | 2.16 | 41 232 | **648 990** | 15.7 |
+| NSMC × FY-3B | 333 634 | **1 171 318** | 3.51 | 17 010 | **367 260** | 21.6 |
+| NSMC × SMAP | 8 711 | 8 711 | 1.00 | 1 198 | 1 198 | 1.00 |
+| FY-3C × SMAP | 2 981 | 5 558 | 1.86 | **0** | **0** | — |
+
+The gain is concentrated in the near-complete cases the complete-case rule
+used to discard. **It does not help sat × SMAP** — NSMC × SMAP is
+untouched and FY-3C × SMAP stays at 0 for all seven days, still blocked by
+the latitude ceiling below.
+
+24 h is the knee: a 48 h A/B adds only +9 % on the ≥5 count for +53 %
+smoothing multiplicity. See
+[ADR-0041](../../docs/decisions/0041-widen-composite-window-for-coverage.md).
+
+> ⚠️ **This changes what a value means.** A "daily" value at a 24 h
+> half-width is the mean of that day and its two neighbours, not a
+> snapshot of it. Every metric computed *across* timesteps — all
+> correlations, and Theil-Sen stability — therefore describes a **smoothed
+> series**, and consecutive targets share 2 of their 3 source days, so
+> correlations are inflated relative to daily data. `bias` / `rmsd` /
+> `ubrmsd` stay interpretable but damped. These numbers are not
+> comparable to pre-ADR-0041 runs. Keep the window narrow, or document
+> the smoothing, when a result depends on within-week variability.
+
 ### Metrics are computed on co-valid pairs, with a floor of 5
 
 The kernel is **available-case** (ADR-0039): for each pixel it uses the
@@ -218,12 +303,19 @@ present before changing a satellite or a day.
 | `convert_fy3c_2017.json` | FY-3C | D | 2017-01-01..07 | `F:/DATA/zarr/fy3c_mwri_2017_w01.zarr` |
 | `convert_fy3d_2018.json` | FY-3D | A | 2018-01-01 | `F:/DATA/zarr/fy3d_mwri_20180101.zarr` |
 
-### FY-3C has a latitude ceiling
+### FY-3 has a latitude ceiling (C and B)
 
 FY-3C's GeoTIFF only carries data for rows 321..1454 of 1800, i.e.
-roughly **−55.5° to +57.9°N**; there are no finite pixel-days above
-60°N. Since SMAP's well-covered area sits at 59..72°N, an FY-3C × SMAP
-overlap is geographically close to empty. Tracked as Task 71.
+roughly **−55.5° to +58.8°N**, and it has **0** finite pixel-days above
+60°N (of 1 291 080). FY-3B is the same product family and measures
+identically; **NSMC has 48 002** and **SMAP 56 822** finite pixel-days
+above 60°N.
+
+The consequence is exact, not approximate. FY-3C's all-7-day set tops out
+at **57.89°N** while SMAP's runs **58.82–72.15°N** (Fennoscandia / West
+Siberia). The two sets are disjoint by 0.93°, so `FY3C-all7 ∩ SMAP-all7`
+is **0 by geography**, and no configuration or compositing choice changes
+it. Do not target NSMC × FY-3C above ~57.9°N and expect overlap.
 
 ### Multi-comparison validate config
 

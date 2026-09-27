@@ -267,5 +267,117 @@ class TestFY3RegridConfig:
         assert "template_vars" in opts
 
 
+class TestCompositeWindowIsAHalfWidth:
+    """ADR-0041: `composite_window_hours` is a half-width, and widening it
+    composites across neighbouring days without changing `T`.
+
+    Every swath's observation time is the *filename midnight*, so the 12 h
+    default matched only the same day's file and the FY-3 path was a regrid
+    rather than a composite. These tests pin the two properties the
+    decision rests on: a 24 h half-width reaches the adjacent midnight, and
+    the number of target timesteps does not change.
+    """
+
+    @staticmethod
+    def _reader(lat_2d, lon_2d, value):
+        def reader_fn(_path):
+            return lat_2d, lon_2d, np.full(lat_2d.shape, value, dtype=np.float64)
+
+        return reader_fn
+
+    def test_twelve_hour_half_width_excludes_the_adjacent_midnight(self):
+        """The pre-ADR-0041 default reaches only the same day."""
+        lat_2d = np.array([[46.0]])
+        lon_2d = np.array([[-119.5]])
+        day0 = datetime(2020, 1, 1, 0, 0)
+        t0 = int(day0.timestamp() * 1e9)
+        day_ns = 24 * 3_600_000_000_000
+
+        def reader_fn(path):
+            value = 0.20 if Path(path).name == "same_day.tif" else 0.40
+            return lat_2d, lon_2d, np.full((1, 1), value)
+
+        out = temporal_composite(
+            swath_files=[(t0, Path("same_day.tif")), (t0 - day_ns, Path("prev_day.tif"))],
+            dst_lat=np.array([46.0]),
+            dst_lon=np.array([-119.5]),
+            window_ns=WINDOW_NS,
+            target_times_ns=np.array([t0], dtype=np.int64),
+            reader_fn=reader_fn,
+        )
+        np.testing.assert_allclose(out[0], [0.20], atol=1e-12)
+
+    def test_twenty_four_hour_half_width_includes_the_adjacent_midnight(self):
+        """ADR-0041's value reaches one day either side and averages them."""
+        lat_2d = np.array([[46.0]])
+        lon_2d = np.array([[-119.5]])
+        day0 = datetime(2020, 1, 1, 0, 0)
+        t0 = int(day0.timestamp() * 1e9)
+        day_ns = 24 * 3_600_000_000_000
+
+        def reader_fn(path):
+            value = 0.20 if Path(path).name == "same_day.tif" else 0.40
+            return lat_2d, lon_2d, np.full((1, 1), value)
+
+        out = temporal_composite(
+            swath_files=[(t0, Path("same_day.tif")), (t0 - day_ns, Path("prev_day.tif"))],
+            dst_lat=np.array([46.0]),
+            dst_lon=np.array([-119.5]),
+            window_ns=24 * 3_600_000_000_000,
+            target_times_ns=np.array([t0], dtype=np.int64),
+            reader_fn=reader_fn,
+        )
+        np.testing.assert_allclose(out[0], [0.30], atol=1e-12)
+
+    def test_widening_the_window_does_not_change_the_number_of_targets(self):
+        """`T` is unchanged — compositing smooths within the axis, it does
+        not collapse it. This is what keeps ADR-0039's five-pair floor
+        satisfiable, so the two decisions do not contradict each other."""
+        lat_2d = np.array([[46.0]])
+        lon_2d = np.array([[-119.5]])
+        day0 = datetime(2020, 1, 1, 0, 0)
+        t0 = int(day0.timestamp() * 1e9)
+        day_ns = 24 * 3_600_000_000_000
+        targets = np.array([t0 + i * day_ns for i in range(7)], dtype=np.int64)
+
+        for window_ns in (WINDOW_NS, 24 * 3_600_000_000_000, 48 * 3_600_000_000_000):
+            out = temporal_composite(
+                swath_files=[(int(t), Path(f"d{i}.tif")) for i, t in enumerate(targets)],
+                dst_lat=np.array([46.0]),
+                dst_lon=np.array([-119.5]),
+                window_ns=window_ns,
+                target_times_ns=targets,
+                reader_fn=self._reader(lat_2d, lon_2d, 0.25),
+            )
+            assert out.shape == (7, 1), (
+                f"window {window_ns} ns must leave T at 7; got shape {out.shape}"
+            )
+
+
+class TestFromFDataPresetsSetTheWindow:
+    """The examples/from_F_DATA FY-3 presets set the window explicitly.
+
+    Leaving it implicit was the root of the Task 71 confusion: a 12 h
+    default against midnight-stamped filenames silently meant "the same
+    day's file only", so the FY-3 path regridded instead of compositing.
+    """
+
+    PRESETS = ("convert_fy3b_2010.json", "convert_fy3c_2017.json", "convert_fy3d_2018.json")
+
+    def test_every_fy3_preset_sets_composite_window_hours(self):
+        base = Path(__file__).resolve().parents[3] / "examples" / "from_F_DATA"
+        for name in self.PRESETS:
+            cfg = json.loads((base / name).read_text(encoding="utf-8"))
+            opts = cfg["dataset"]["reader_options"]
+            assert opts["format"] == "geotiff_strip", name
+            window = opts.get("composite_window_hours")
+            assert window is not None, (
+                f"{name} leaves composite_window_hours implicit; the 12 h "
+                "default composites the same day's file only (ADR-0041)"
+            )
+            assert window > 12.0, f"{name} must widen past the same-day-only default"
+            assert window == 24.0, f"{name}: 24 h is the measured knee (ADR-0041)"
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

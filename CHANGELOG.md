@@ -81,6 +81,33 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The FY-3 presets now set `composite_window_hours = 24.0`, so the FY-3
+  path actually composites instead of merely regridding (ADR-0041).**
+  The option was never set, so it sat at its 12 h default — and it is a
+  **half-width**, and every swath's observation time is the *filename
+  midnight* (the real overpass time-of-day is never read). A 12 h
+  half-width therefore matched only the same day's file. FY-3C's daily
+  gaps reshuffle (consecutive-day Jaccard 0.53–0.56, ~5-day orbit
+  near-repeat), so a pixel missed one day is usually covered within a day
+  or two; averaging over ±1 day converts that redundancy into coverage.
+  `T` stays 7, so the `(T, N)` shape, the time axis and ADR-0039's
+  five-pair floor are unaffected. Measured: NSMC × FY-3C goes from
+  539 034 to **1 162 091** pixels at ≥5 co-valid targets (2.16×) and from
+  41 232 to **648 990** at all seven (15.7×); NSMC × FY-3B from 333 634 to
+  **1 171 318** (3.51×). `sat_pairwise_2017w01` reports 4 822 ok /
+  1 165 882 any-metric (was 4 043 / 543 623) and `sat_tcol_2017w01`
+  **76 889** (was 13 580). **This does not help sat × SMAP**:
+  `composite_window_hours` is read only by the `geotiff_strip` (swath)
+  path, so NSMC (`envi_bsq`) and SMAP (`hdf5_smap`) have no composite
+  step — NSMC × SMAP is unchanged and FY-3C × SMAP improves only 1.86×,
+  with its all-7 intersection still **0** behind FY-3's 57.89 °N product
+  ceiling. **A "daily" value is now the mean of that day and its two
+  neighbours**, so every cross-timestep metric — all correlations, and
+  Theil-Sen stability — describes a smoothed series and is not comparable
+  to pre-ADR-0041 runs. Also records that a longer *conversion* window is
+  not a coverage fix, and that a convert store must be read by array
+  *name* (`array_keys()` order is not stable when a store has more than
+  one data array).
 - **`align`: spatial identity resolution — a point reference can now pair
   with a raster comparison** (`SPEC-align.md` rev C, per
   [ADR-0036](docs/decisions/0036-align-spatial-identity-resolution.md)).
