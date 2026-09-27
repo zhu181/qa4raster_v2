@@ -56,7 +56,7 @@ the log says so. See `specs/SPEC-analysis-reader.md`
 | `convert_fy3c_2017.json` | FY-3C MWRI GeoTIFF, pass **D** → zarr (2017-01-01..07) |
 | `convert_fy3d_2018.json` | FY-3D MWRI GeoTIFF, pass **A** → zarr (2018-01-01) |
 | `convert_nsmc_2017.json` | NSMC ENVI BSQ → zarr (2017-01-01..07) |
-| `convert_ismn.json` | ISMN COSMOS network → zarr (2010-01-01..2018-12-31) |
+| `convert_ismn.json` | ISMN COSMOS network → zarr, quality-`G` only (2010-01-01..2018-12-31) |
 | `validate_sat_pairwise_2017w01.json` | Shape 1, pairwise: NSMC vs FY-3C + SMAP |
 | `validate_sat_tcol_2017w01.json` | Shape 1, triple collocation: NSMC vs FY-3C + SMAP |
 | `validate_smap_ismn.json` | Shape 2, pairwise: ISMN vs SMAP |
@@ -249,6 +249,28 @@ smoke-run numbers as wiring evidence, not as validation results.
 Long enough to verify reader wiring and to give the metrics something to
 chew on, short enough to finish quickly. Full-archive presets live under
 [`presets/`](../../presets/).
+
+### ISMN keeps only quality-`G` observations
+
+Per [`specs/SPEC-convert.md`](../../specs/SPEC-convert.md) rev H §
+Resolved Decisions #10 and
+[ADR-0042](../../docs/decisions/0042-ismn-convert-quality-g-only.md), the
+`ismn_stm` reader keeps only ISMN quality-`G` observations and **drops**
+every other row before the pivot — a rejected observation contributes
+neither a value nor a timestamp. `convert_ismn.json` states
+`reader_options.quality_flags: ["G"]` explicitly even though that is
+already the default; the preset would have to write
+`"quality_flags": null` to keep the full series.
+
+Two consequences for these presets:
+
+- **Existing `ismn_cosmos.zarr` is stale and must be re-converted.** The
+  store written before rev H carries the unfiltered series.
+- **Every ISMN figure moves.** The ISMN store is the *reference* in all
+  four shape-2 presets, so its filtered time axis sets the aligned
+  `n_reference_timesteps`, and per-station sample sizes drop wherever a
+  station reported non-`G` data. Do not compare pre-/post-rev-H ISMN
+  results.
 
 ### ISMN bbox lives in `reader_options.bbox`
 

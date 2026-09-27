@@ -81,6 +81,22 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **`convert`: the `ismn_stm` reader now keeps only ISMN quality-`G`
+  observations by default (ADR-0042, `SPEC-convert.md` rev H).** The
+  reader has always parsed the per-observation quality flag on every
+  `.stm` value line but discarded it at the pivot, so no ISMN store
+  carried quality information and no later stage could filter on it —
+  `align` has no `reference_flag` array and `rust-core` reads no flag
+  array, so every finite observation entered a metric regardless of
+  class. New `reader_options.quality_flags` (absent → `("G",)`,
+  `null` → accept every flag, list → exactly those, case-insensitive)
+  **drops** non-accepted rows before the pivot: they leave no value and
+  no timestamp. The `-9999.0` sentinel path is unchanged. This restores
+  the predecessor `local_qa4sm` `FIL_ISMN_GOOD` filter. **Existing ISMN
+  stores are stale and must be re-converted**, and because ISMN is the
+  *reference* in every shape-2 preset, its filtered time axis moves
+  `n_reference_timesteps` and every ISMN result — no pre-rev-H ISMN
+  number stays comparable.
 - **The FY-3 presets now set `composite_window_hours = 24.0`, so the FY-3
   path actually composites instead of merely regridding (ADR-0041).**
   The option was never set, so it sat at its 12 h default — and it is a

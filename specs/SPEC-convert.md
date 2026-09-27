@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev F: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset)
+> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default)
 
 ## Objective
 
@@ -525,6 +525,9 @@ Fixtures:
   tests and examples (synthetic + csv_stations in v1); other
   formats are documented gaps per the intent doc § Success
   criteria 5.
+- `ismn_stm` keeps only quality-`G` observations unless
+  `reader_options.quality_flags` says otherwise (rev H, per
+  ADR-0042).
 
 ### Ask first
 
@@ -769,6 +772,34 @@ Decisions resolved by user confirmation during draft review:
    window width and FY-3C × SMAP improves only 1.86×. Do not present a
    wider window as a fix for comparisons that contain no swath product.
 
+10. **The ISMN convert keeps only quality-`G` observations by default
+    (rev H, per
+    [ADR-0042](../docs/decisions/0042-ismn-convert-quality-g-only.md)).**
+    Every ISMN `.stm` value line carries a per-observation quality flag
+    (`YYYY/MM/DD HH:MM <value> <ismn_flag> <provider_flag>`), and `G` is
+    the "good" class the field validates against. The vendored reader
+    parses that flag but previously discarded it, so the output zarr
+    carried no quality information at all and no downstream stage could
+    filter on it (`align` has no `reference_flag` channel; `rust-core`
+    reads no flag array). `IsmnStmReader` therefore gains
+    `reader_options.quality_flags`:
+
+    - **Absent → `("G",)`.** A `G`-only convert is the default; a preset
+      opts *out*, it does not opt in.
+    - **`null` → accept every flag.** The documented escape hatch.
+    - **A list → exactly those flags**, matched case-insensitively.
+
+    A non-accepted observation is **dropped before the pivot**: it does
+    not enter `time`, `first_seen`, or the `(T, N)` array. A station
+    whose every in-period observation is filtered out keeps its N column
+    and its `.q4r/ismn_stations.json` row with
+    `original_timestamp_index = -1`, so the rev-D #8 parallel-array
+    contract is unchanged. This is distinct from the `-9999.0` sentinel,
+    which is a reported "no measurement" and stays mapped to `NaN` inside
+    a surviving timestamp. Consequence: **every ISMN store must be
+    re-converted** before it reflects this, and the four `shape 2`
+    presets' station and timestep counts will move.
+
 ## Changelog
 
 - **rev A (original):** OQ1 = `datetime64[ns]`.
@@ -878,6 +909,22 @@ Decisions resolved by user confirmation during draft review:
   that `T` is unchanged — so compositing cannot substitute for the
   `MIN_VALID_TIMESTEPS` floor (ADR-0039). The FY-3 presets now set the
   option explicitly with the trade recorded at the config site.
+
+- **rev H (2026-09-27):** `ismn_stm` keeps only ISMN quality-`G`
+  observations by default, per
+  [ADR-0042](../docs/decisions/0042-ismn-convert-quality-g-only.md).
+  The reader has always parsed the per-observation quality flag
+  (`parser_ismn.iter_value_rows`) but `read()` discarded it at the
+  `pivot_table(values="value")`, so no ISMN store carried quality
+  information and no later stage could filter on it — `align` has no
+  `reference_flag` array and `rust-core` reads no flag array. New
+  `reader_options.quality_flags` (absent → `("G",)`, `null` → accept
+  all, list → exactly those, case-insensitive) drops non-accepted rows
+  **before** the pivot, so they leave no trace in `time`. The
+  `-9999.0` sentinel path is unchanged and stays distinct. Resolved
+  Decision #10 states the contract; the Boundaries "Always" list gains
+  the default. **Existing ISMN stores are stale and must be
+  re-converted**; every ISMN result moves.
 
 ## Open Questions
 

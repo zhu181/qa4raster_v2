@@ -25,6 +25,7 @@ Dataset config::
             "max_depth_m": float,                 # optional, filter by depth_to
             "variable_filter": "sm",              # optional, override variable
             "network_filter": ["COSMOS", ...],   # optional, restrict networks
+            "quality_flags": ["G"],               # optional, default ("G",)
         },
     )
 
@@ -38,10 +39,16 @@ Implementation notes:
 * :meth:`grid` walks the root and parses each file's header — it does
   NOT load values. This is the cheap discovery path.
 * :meth:`read` parses only the requested ``.stm`` files, filters by
-  period, pivots the long format into the dense ``(T, N)`` shape that
-  :class:`BaseReader` advertises. The ISMN sentinel ``-9999.0`` is
-  mapped to ``NaN`` so downstream math (mean, RMSE, ...) treats it as
-  missing.
+  period and by **ISMN quality flag**, pivots the long format into
+  the dense ``(T, N)`` shape that :class:`BaseReader` advertises.
+  The ISMN sentinel ``-9999.0`` is mapped to ``NaN`` so downstream
+  math (mean, RMSE, ...) treats it as missing.
+* Quality-flag filtering (rev H, per ADR-0042): only observations
+  whose ISMN flag is in ``reader_options.quality_flags`` are kept,
+  and the default is ``("G",)`` — the field's "good" class.
+  Non-accepted rows are dropped *before* the pivot, so they reach
+  neither ``time`` nor the values array. A ``"quality_flags": null``
+  in ``reader_options`` accepts every flag.
 * Per-gpi meta (``lat``, ``lon``, ``gpi``) is forwarded as numpy
   ``int64`` / ``float64`` arrays in :attr:`ReadResult.meta` to match
   the contract documented in :class:`base.ReadResult`.
@@ -107,6 +114,26 @@ class IsmnStmReader(BaseReader):
         # to the SensorId.variable field.
         self._variable_token_filter: str | None = _short_name_to_token(self._variable_filter)
         self._network_filter: list[str] | None = ro.get("network_filter")
+        # ISMN quality flags to keep (rev H, per ADR-0042). ``G`` is the
+        # "good" class the field validates against, and a G-only convert
+        # is the library *default*: a preset opts out with an explicit
+        # ``"quality_flags": null`` rather than opting in. ``None`` on
+        # ``self._quality_flags`` means "accept every flag"; a frozenset
+        # means "accept exactly these", compared case-insensitively.
+        # Adding the key at all (even as ``null``) is what opts out.
+        if "quality_flags" in ro:
+            raw_quality = ro["quality_flags"]
+            self._quality_flags: frozenset[str] | None = (
+                None if raw_quality is None else _normalise_flags(raw_quality)
+            )
+        else:
+            self._quality_flags = frozenset({"G"})
+        _LOGGER.info(
+            "ismn_stm: quality-flag filter %s",
+            "off (accepting every flag)"
+            if self._quality_flags is None
+            else f"keeping {sorted(self._quality_flags)}",
+        )
         # Snap radius for placing a station on the frozen M09 land set
         # (rev F). Default 25 km — a little under three 9 km pixel widths,
         # which tolerates the coastal / retrieval-gap holes in the sampled
@@ -158,8 +185,19 @@ class IsmnStmReader(BaseReader):
 
         ``gpis`` is a subset of :attr:`grid.gpis`. The corresponding
         ``.stm`` files are parsed, the value rows are filtered to
-        ``[period[0], period[1]]``, and the long format is pivoted
-        into the dense ``(T, N)`` shape.
+        ``[period[0], period[1]]``, filtered again by ISMN quality
+        flag (see below), and the long format is pivoted into the dense
+        ``(T, N)`` shape.
+
+        **Quality-flag filter (rev H, per ADR-0042).** Only observations
+        whose ISMN flag is accepted by
+        ``reader_options.quality_flags`` reach the pivot, and the default
+        accepted set is ``("G",)`` — the field's "good" class. A rejected
+        row is *dropped*, so it contributes neither a value nor a
+        timestamp; a station whose entire period is rejected keeps its
+        column (all-NaN) and its station row with
+        ``original_timestamp_index = -1``. ``"quality_flags": null``
+        accepts every flag.
 
         Per-timestamp missing values (the ISMN ``-9999.0`` sentinel or
         a literal ``NaN``) are surfaced as ``NaN`` in the output. The
@@ -226,7 +264,9 @@ class IsmnStmReader(BaseReader):
         station_meta: dict[int, tuple[str, float, str]] = {}
         # gpi -> first observation timestamp in the period (a recorded
         # row counts even when the value is the -9999 sentinel; the
-        # sentinel → NaN conversion below doesn't affect this).
+        # sentinel → NaN conversion below doesn't affect this). A row
+        # rejected by the quality-flag filter never gets here, so it
+        # cannot become a station's first observation.
         first_seen: dict[int, datetime] = {}
         for stm_path in requested_paths:
             header, sensors = parse_stm_file(stm_path)
@@ -245,6 +285,15 @@ class IsmnStmReader(BaseReader):
             )
             for ts, value, ismn_flag, _orig_flag in sensors[0].rows:
                 if ts < start or ts > end:
+                    continue
+                if not self._accepts_flag(ismn_flag):
+                    # Quality-flag filter (rev H, per ADR-0042). Dropping
+                    # the row here — rather than NaN-mapping it — keeps the
+                    # observation out of ``first_seen`` and out of the
+                    # pivoted ``time`` axis entirely. The ``-9999.0``
+                    # sentinel below is a different case: a reported
+                    # "no measurement" that survives as NaN inside a
+                    # timestamp.
                     continue
                 if gpi not in first_seen or ts < first_seen[gpi]:
                     first_seen[gpi] = ts
@@ -322,6 +371,21 @@ class IsmnStmReader(BaseReader):
         )
 
     # -- internals -----------------------------------------------------------
+
+    def _accepts_flag(self, flag: str) -> bool:
+        """Whether an observation carrying ``flag`` is kept.
+
+        ``True`` when the reader was configured to accept every flag
+        (``reader_options.quality_flags: null``). Otherwise the flag is
+        matched case-insensitively and whitespace-stripped against the
+        accepted set (rev H, per ADR-0042). Note that a row whose flag
+        column is absent or empty parses as ``""``
+        (:func:`parser_ismn.iter_value_rows`) and is *not* ``G``, so it
+        is dropped by the default filter.
+        """
+        if self._quality_flags is None:
+            return True
+        return flag.strip().upper() in self._quality_flags
 
     def _station_rows(
         self,
@@ -440,6 +504,25 @@ class IsmnStmReader(BaseReader):
             and sensor_id.variable != self._variable_token_filter
             and sensor_id.variable_short_name != self._variable_filter
         )
+
+
+def _normalise_flags(raw: object) -> frozenset[str]:
+    """Normalise ``reader_options.quality_flags`` into a comparable set.
+
+    Accepts a list/tuple/set of flag strings (a bare string is treated as
+    a one-flag list). Flags are upper-cased and stripped so a config that
+    writes ``["g"]`` behaves like ``["G"]``. ``None`` is handled by the
+    caller before this is reached — it means "accept every flag".
+    """
+    if isinstance(raw, str):
+        raw = [raw]
+    try:
+        return frozenset(str(f).strip().upper() for f in raw)  # type: ignore[union-attr]
+    except TypeError as exc:
+        raise ReaderError(
+            "reader_options.quality_flags must be a list of ISMN quality "
+            f"flags or null (accept all); got {raw!r}"
+        ) from exc
 
 
 def _short_name_to_token(short_name: str | None) -> str | None:

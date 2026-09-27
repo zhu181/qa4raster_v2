@@ -10,7 +10,8 @@
       "variable_filter": "sm",
       "min_depth_m": 0.0,
       "max_depth_m": 0.2,
-      "network_filter": ["COSMOS"]
+      "network_filter": ["COSMOS"],
+      "quality_flags": ["G"]
     }
   },
   "time_range": ["2010-01-01", "2018-12-31"],
