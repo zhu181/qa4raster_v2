@@ -22,11 +22,12 @@ readers) and the reader modules can depend on it without a cycle.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
 
-__all__ = ["to_time_ns"]
+__all__ = ["format_time_ns", "to_time_ns"]
 
 
 def to_time_ns(times: Any) -> np.ndarray:
@@ -39,3 +40,17 @@ def to_time_ns(times: Any) -> np.ndarray:
     if hasattr(times, "tz") and times.tz is not None:
         times = times.tz_convert("UTC").tz_localize(None)
     return np.asarray(times.to_numpy(dtype="datetime64[ns]")).astype(np.int64)
+
+
+def format_time_ns(ns: int) -> str:
+    """Format an int64-ns epoch timestamp as an ISO-8601 UTC string.
+
+    The inverse of :func:`to_time_ns`, for the human-facing places a
+    timestamp has to be rendered: `merge`'s provenance sidecar and its
+    dry-run report. Microsecond precision — the same resolution
+    ``datetime`` offers, and finer than any campaign product's cadence
+    (daily or hourly).
+    """
+    seconds, remainder = divmod(int(ns), 1_000_000_000)
+    moment = datetime.fromtimestamp(seconds, tz=UTC).replace(microsecond=remainder // 1_000)
+    return moment.isoformat()

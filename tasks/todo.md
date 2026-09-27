@@ -6480,7 +6480,9 @@ the library surface plus its tests.
 
 ---
 
-### Task 76: `merge` CLI, sidecars, atomic publish
+### Task 76: `merge` CLI, sidecars, atomic publish  [DONE]
+
+> Owner: dsh-agent (specs/SPEC-convert.md rev I, #11)
 
 **Description:** Expose `merge` as a subcommand beside `convert`
 (`cli.py:30-32`), wire the sidecars, and adopt `_publish`'s atomic
@@ -6488,37 +6490,117 @@ tmp-then-rename discipline so a failed merge leaves no partial store.
 
 **Acceptance criteria:**
 
-- [ ] `python -m next_qa4raster_convert merge --config <path>` runs; the
+- [x] `python -m next_qa4raster_convert merge --config <path>` runs; the
       subparser is a sibling of `convert`.
-- [ ] `--dry-run` resolves every input and runs every precondition check,
+- [x] `--dry-run` resolves every input and runs every precondition check,
       prints the merged `T`, variable list and per-input windows, and
       **writes nothing** — same contract as `convert --dry-run`.
-- [ ] `--overwrite` is required to replace an existing `output`; without
+- [x] `--overwrite` is required to replace an existing `output`; without
       it an existing output is an error.
-- [ ] Publishing reuses the atomic tmp + rename (with the `*.old`
+- [x] Publishing reuses the atomic tmp + rename (with the `*.old`
       restore) path, so an interrupted merge leaves the previous store
       intact.
-- [ ] `chunk_hint.json` is recomputed from the merged shape;
+- [x] `chunk_hint.json` is recomputed from the merged shape;
       `source.json` records the input store paths and their windows; the
       land-mask and ISMN sensor sidecars are carried over unchanged.
 
 **Verification:**
 
-- [ ] `python -m pytest tools/convert/tests/test_merge.py -q`
-- [ ] `python -m next_qa4raster_convert merge --config <fixture> --dry-run`
-      exits 0 and creates nothing.
-- [ ] Manual: interrupt a merge and confirm no `<output>.zarr` and no
-      stray `.tmp` publish.
+- [x] `python -m pytest tools/convert/tests/test_merge.py -q` (57 tests).
+- [x] `python -m next_qa4raster_convert merge --config <fixture> --dry-run`
+      exits 0 and creates nothing — run by hand over two 90-day stores:
+      exit 0, reported `T=181`, `variables=['soil_moisture']` and both
+      input windows, and the directory listing was unchanged afterwards.
+      **Needs `PYTHONPATH=tools/convert/src`** in this venv: `uv sync`
+      manages the root project and drops any `pip install -e
+      tools/convert`, so the console script / `-m` entry point is not
+      importable bare. Same pre-existing quirk as Task 15's notes.
+- [x] Manual: interrupt a merge and confirm no `<output>.zarr` and no
+      stray `.tmp` publish — killed a real `merge --overwrite` at four
+      points (400 ms / 1.6 s / 2.4 s of a ~3.0 s run). At every point the
+      previous store survived byte-identical and no `.old` appeared. The
+      2.4 s kill was mid-copy and did leave `<output>.zarr.tmp` — a hard
+      kill runs no cleanup — but a staging dir is never published and the
+      next merge removes it (`merge_stores` rmtree's `.tmp` before
+      staging). A mid-write failure *inside* Python is covered by
+      `test_failed_merge_leaves_the_previous_store_intact_and_no_tmp`,
+      which asserts both the intact previous store and no leftover tmp.
 
 **Dependencies:** 75.
 
-**Files likely touched:**
+**Files touched:**
 - `tools/convert/src/next_qa4raster_convert/cli.py`
 - `tools/convert/src/next_qa4raster_convert/merge.py`
-- `tools/convert/src/next_qa4raster_convert/writer.py`
+- `tools/convert/src/next_qa4raster_convert/timeaxis.py`
 - `tools/convert/tests/test_merge.py`
+- `specs/SPEC-convert.md` (sidecar shape pinned before implementation)
 
-**Estimated scope:** S (1–2 files beyond 75's).
+**Estimated scope:** S (actual).
+
+**Implementation notes:**
+
+- **Sidecar shapes were pinned in the spec first.** Rev I #11 said only
+  that `source.json` "records the input store paths and their windows".
+  Since Task 76 has to write *something* concrete, and AGENTS.md wants
+  the spec updated before the code, § #11 gained the full merged-
+  provenance example plus the carry-over rules; the rev I changelog
+  bullet back-references it. The key decision: the merged `source.json`
+  is a **merge** record (`merged: true`, `inputs[]` with path /
+  `time_range` / `n_timesteps`), *not* a convert-shaped one. A merged
+  store read no raw files, so filling in `source_path`, `reader` or
+  `source_file_hashes` would assert something untrue; those keys are
+  deliberately absent and a test pins their absence. `rust-core` and
+  `align` read neither sidecar (rev-D OQ3 = A), so this is an audit
+  surface, not a pipeline contract.
+
+- **`chunk_hint.json` is byte-identical to a one-shot convert's.** Same
+  `chunk_hint.compute_chunk_hint(n_pixels, n_timesteps, pixels_per_chunk)`
+  call and the same `json.dumps(..., indent=2)` serialisation that
+  `sidecars.write_sidecars` uses, asserted byte-for-byte against a store
+  written by `write_sparse_dataset_zarr` for the merged window. Nothing
+  about the merged hint is re-derived by hand.
+
+- **Carry-over is byte-for-byte with a presence check.** `land_mask.json`
+  and `ismn_stations.json` are copied as raw bytes, but only after
+  asserting the payloads are identical across inputs *and* that the
+  sidecar is present in all of them or none. A disagreement, or
+  presence in some inputs and not others, is a `ConvertError` rather
+  than a silent pick: either one means the caller's inputs are not
+  slices of one store. `align` (rev B) and `preprocess` (Task 45a) carry
+  `land_mask.json` forward the same way, so this is the established
+  pattern rather than a new one.
+
+- **The overwrite guard lives in the library, not only in the CLI.**
+  `merge_stores(config, *, overwrite=False)` raises `FileExistsError`
+  when the output exists — the same default-safe shape and exception
+  that `preprocess.core` and `align.core` use. The CLI checks it too, so
+  the refusal happens before any input is resolved and the message can
+  name `--overwrite`; the library check is what makes a *library* caller
+  safe. This extends Task 75's signature, which had no `overwrite` at
+  all (it replaced unconditionally — the CLI was going to be the only
+  guard). `merge_stores` is new in this phase, so no caller outside this
+  task's tests is affected.
+
+- **`format_time_ns` went into `timeaxis.py`, not `merge.py`.** Both the
+  provenance sidecar and the dry-run report need ns → ISO-8601 UTC, so
+  the inverse of the existing `to_time_ns` belongs in the module that
+  already owns convert's time convention (a leaf module, so no cycle).
+  `merge.py` and `cli.py` both import it; no private cross-module import.
+
+- **Exit codes stay in convert's convention.** `2` for a refusal before
+  any work (unparseable config, or an existing output without
+  `--overwrite`), `1` for a failure during the run (any precondition, or
+  a write failure). The three cases each have a CLI test asserting the
+  code, the `error:` prefix and that no traceback escapes.
+
+- **The dry run reports the overwrite conflict but still exits 0.** It
+  writes nothing, so it is not a refusal; it prints
+  `note: <output> already exists and would be replaced (requires
+  --overwrite)` so a caller reading the plan learns about the guard
+  before running it for real. The real run refuses with exit 2.
+
+- **Not in this slice:** the adversarial one-shot equivalence proof with
+  the align/validate leg and its negative control (Task 77).
 
 ---
 

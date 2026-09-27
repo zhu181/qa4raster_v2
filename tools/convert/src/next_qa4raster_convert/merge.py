@@ -24,13 +24,14 @@ import json
 import os
 import shutil
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import zarr
 
-from next_qa4raster_convert import writer
+from next_qa4raster_convert import chunk_hint, timeaxis, writer
 from next_qa4raster_convert.errors import ConvertError
 
 #: The only merge config envelope this version understands. A versioned
@@ -505,20 +506,42 @@ class MergeResult:
     time_windows: tuple[tuple[int, int], ...]
 
 
-def merge_stores(config: MergeConfig) -> MergeResult:
+def merge_stores(config: MergeConfig, *, overwrite: bool = False) -> MergeResult:
     """Merge the configured slices into one store and publish it.
 
     Resolution and every precondition run first, so a rejected merge
     writes nothing. The copy then streams one
     ``(min(T, 365), chunk_hint_pixels)`` tile at a time out of each
     input and into the output's matching chunk, which is why peak memory
-    does not scale with the merged ``T`` (rev I #11 § Memory). The store
-    is staged under ``<output>.tmp`` and published with the writer's
-    tmp→rename discipline, so a failure leaves the previous store (if
-    any) intact and no partial one behind.
+    does not scale with the merged ``T`` (rev I #11 § Memory).
+
+    The store is staged under ``<output>.tmp`` and published with the
+    writer's tmp→rename discipline, so a failure leaves the previous
+    store (if any) intact and no partial one behind.
+
+    Parameters
+    ----------
+    overwrite
+        Replacing an existing ``output`` is an error unless this is
+        ``True`` — the same refusal ``align``/``preprocess``/``validate``
+        apply to their outputs (rev I #11: "required to replace an
+        existing output"). The guard is here rather than only in the CLI
+        so a library caller cannot clobber a store by accident.
+
+    Raises
+    ------
+    FileExistsError
+        ``output`` exists and ``overwrite`` is false.
+    ConvertError
+        Any precondition failure, or a mid-write failure.
     """
-    plan = resolve_merge(config)
     output = Path(config.output)
+    if output.exists() and not overwrite:
+        raise FileExistsError(
+            f"merge output already exists: {output} (pass overwrite=True to replace it)"
+        )
+
+    plan = resolve_merge(config)
     tmp = output.with_name(output.name + ".tmp")
     if tmp.exists():
         shutil.rmtree(tmp, ignore_errors=True)
@@ -538,6 +561,8 @@ def merge_stores(config: MergeConfig) -> MergeResult:
         _create_data_arrays(root, plan)
         _copy_tiles(root, plan)
         writer.write_q4r_attrs(root, plan.n_timesteps, plan.n_pixels)
+        _write_merge_sidecars(tmp, plan)
+        _carry_forward_sidecars(tmp, plan)
         writer.publish_store(tmp, output)
     except Exception as exc:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -560,6 +585,103 @@ def merge_stores(config: MergeConfig) -> MergeResult:
         var_chunks=plan.var_chunks,
         time_windows=plan.time_windows,
     )
+
+
+def _write_merge_sidecars(output: Path, plan: MergePlan) -> None:
+    """Write the two sidecars a merge *owns*: chunk hint and provenance.
+
+    ``chunk_hint.json`` is computed and serialised exactly as
+    ``sidecars.write_sidecars`` does for a convert, so the merged store's
+    hint is byte-identical to a one-shot convert of the same window.
+    ``source.json`` is a merge provenance record (SPEC-convert.md rev I
+    #11 § Sidecars) rather than a convert-shaped one: a merge read no raw
+    files, so it must not claim a ``source_path`` or
+    ``source_file_hashes``.
+    """
+    q4r = output / ".q4r"
+    q4r.mkdir(parents=True, exist_ok=True)
+
+    hint = chunk_hint.compute_chunk_hint(
+        n_pixels=plan.n_pixels,
+        n_timesteps=plan.n_timesteps,
+        pixels_per_chunk=plan.chunk_hint_pixels,
+    )
+    (q4r / "chunk_hint.json").write_text(json.dumps(hint, indent=2), encoding="utf-8")
+
+    sources = [
+        {
+            "path": str(inp.path),
+            "time_range": [_iso_utc(inp.time_ns[0]), _iso_utc(inp.time_ns[-1])],
+            "n_timesteps": inp.n_timesteps,
+        }
+        for inp in plan.inputs
+    ]
+    provenance = {
+        "version": 1,
+        "merged": True,
+        "short_name": plan.inputs[0].short_name,
+        "form": plan.form,
+        "variables": list(plan.data_names),
+        "time_range": [_iso_utc(plan.time_ns[0]), _iso_utc(plan.time_ns[-1])],
+        "n_pixels": plan.n_pixels,
+        "n_timesteps": plan.n_timesteps,
+        "chunk_hint_pixels": plan.chunk_hint_pixels,
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "converter_version": "next_qa4raster_convert " + _version(),
+        "inputs": sources,
+    }
+    (q4r / "source.json").write_text(
+        json.dumps(provenance, indent=2, sort_keys=True), encoding="utf-8"
+    )
+
+
+def _carry_forward_sidecars(output: Path, plan: MergePlan) -> None:
+    """Copy the dataset-specific sidecars forward byte-for-byte.
+
+    ``land_mask.json`` and ``ismn_stations.json`` describe the spatial
+    axis the inputs share, so they are carried over unchanged after the
+    spatial-equality check (rev I #11). A disagreement — or a sidecar
+    present in some inputs and not others — is an error rather than a
+    silent pick: either one means the caller's inputs are not slices of
+    one store. `align` (rev B) and `preprocess` (Task 45a) copy
+    ``land_mask.json`` forward the same way.
+    """
+    q4r = output / ".q4r"
+    for name in (writer.LAND_MASK_FILENAME, writer.ISMN_STATIONS_FILENAME):
+        sidecars = [inp.path / ".q4r" / name for inp in plan.inputs]
+        present = [p for p in sidecars if p.is_file()]
+        if not present:
+            continue
+        if len(present) != len(sidecars):
+            raise ConvertError(
+                f"merge inputs disagree on .q4r/{name}: present in "
+                f"{len(present)} of {len(sidecars)} inputs",
+                context={
+                    "sidecar": name,
+                    "present": [str(p) for p in present],
+                    "missing": [str(p) for p in sidecars if not p.is_file()],
+                },
+            )
+        blobs = [p.read_bytes() for p in present]
+        if any(blob != blobs[0] for blob in blobs[1:]):
+            raise ConvertError(
+                f"merge inputs carry different .q4r/{name} payloads; they are "
+                "slices of one dataset and must share it",
+                context={"sidecar": name, "inputs": [str(p) for p in present]},
+            )
+        q4r.mkdir(parents=True, exist_ok=True)
+        (q4r / name).write_bytes(blobs[0])
+
+
+def _iso_utc(ns: int) -> str:
+    """ISO-8601 UTC rendering of an int64-ns epoch timestamp."""
+    return timeaxis.format_time_ns(ns)
+
+
+def _version() -> str:
+    from next_qa4raster_convert import __version__
+
+    return __version__
 
 
 def _create_data_arrays(root: zarr.Group, plan: MergePlan) -> None:

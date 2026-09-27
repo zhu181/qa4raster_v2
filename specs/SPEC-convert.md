@@ -912,9 +912,52 @@ Decisions resolved by user confirmation during draft review:
       discipline as `write_dataset_zarr`. A failed merge leaves no
       partial store.
     - **Sidecars.** `chunk_hint.json` is recomputed from the merged
-      shape. `source.json` records the input store paths and their
-      windows. The land-mask and ISMN sensor sidecars are carried over
-      unchanged, after the spatial-equality check above.
+      shape — the same `compute_chunk_hint` call a direct convert of the
+      same window makes, so the bytes match. `source.json` is rewritten
+      as a *merge* provenance record naming each input store and its
+      window:
+
+      ```json
+      {
+        "version": 1,
+        "merged": true,
+        "short_name": "nsmc",
+        "form": "sparse",
+        "variables": ["soil_moisture"],
+        "time_range": ["2017-01-01T00:00:00", "2017-12-31T00:00:00"],
+        "n_pixels": 1608531,
+        "n_timesteps": 365,
+        "chunk_hint_pixels": 256,
+        "created_at": "2026-09-27T21:40:00+00:00",
+        "converter_version": "next_qa4raster_convert 0.1.0",
+        "inputs": [
+          {
+            "path": "F:/DATA/zarr/nsmc_2017q1.zarr",
+            "time_range": ["2017-01-01T00:00:00", "2017-03-31T00:00:00"],
+            "n_timesteps": 90
+          }
+        ]
+      }
+      ```
+
+      It deliberately does **not** mimic `convert`'s `source_path` /
+      `reader` / `source_file_hashes` fields: a merged store read no raw
+      files, so a convert-shaped record would assert something untrue.
+      `rust-core` and `align` read neither sidecar (rev-D OQ3 = A), so
+      this is an audit-surface shape, not a pipeline contract. The
+      `inputs` list is in the same canonical order as the merge itself
+      (sorted by first timestamp), so it does not depend on how the
+      caller ordered the config either.
+
+      The land-mask and ISMN sensor sidecars are **copied forward
+      byte-for-byte** from the inputs, after the spatial-equality check
+      above. A per-input disagreement, or a sidecar present in some
+      inputs and absent from others, is an error rather than a silent
+      pick — either one means the inputs are not slices of one store.
+      `align` (rev B) and `preprocess` (Task 45a) already carry
+      `land_mask.json` forward the same way. `chunk_hint.json` and
+      `source.json` are the only sidecars a merge writes rather than
+      copies.
     - **Chunk shape recomputed from the merged `T`.** Data arrays are
       chunked `(min(n_t, 365), min(n_p, chunk_hint_pixels))`
       (`writer.py:43,135,296`). The merged store chunks against the
@@ -1163,7 +1206,12 @@ Decisions resolved by user confirmation during draft review:
     composite step. The config envelope is fixed as
     `{version, inputs[], output, chunk_hint_pixels?}` with `--dry-run`
     and `--overwrite`; input order is not significant, since the merged
-    time axis is the sorted concatenation either way.
+    time axis is the sorted concatenation either way. The merged store's
+    sidecars are pinned in the same decision: `chunk_hint.json`
+    recomputed from the merged shape, a `source.json` that is a *merge*
+    provenance record (input paths and windows) rather than a
+    convert-shaped one, and land-mask / ISMN-sensor sidecars copied
+    forward byte-for-byte.
   - **#12 sensor-level ISMN metadata** (per
     [ADR-0044](../docs/decisions/0044-ismn-sensor-level-metadata.md)) —
     renames `depth_m` to `depth_from` and adds `depth_to` and

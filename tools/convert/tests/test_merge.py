@@ -77,12 +77,16 @@ def _build_store(
     with_flag: bool = False,
     with_source: bool = True,
     var_value: float = 1.5,
+    land_mask_tag: str = "test",
+    ismn_rows: list[list] | None = None,
 ) -> Path:
     """Write a small convert-style store via the real writers.
 
     ``with_source=False`` builds a store with only the minimal sidecars
     (no `.q4r/source.json`), which is how the "missing dataset identity"
-    precondition case is produced.
+    precondition case is produced. ``land_mask_tag`` varies only the
+    sidecar payload (never the arrays), for the carry-over
+    disagreement case; ``ismn_rows`` writes `.q4r/ismn_stations.json`.
     """
     t = int(times_ns.shape[0])
     lat = np.linspace(10.0, 20.0, n_p, dtype=np.float64) + lat_offset
@@ -112,15 +116,23 @@ def _build_store(
             land_pixel_ids=land_pixel_ids,
             land_mask_payload={
                 "version": 1,
-                "target_grid": "test",
+                "target_grid": land_mask_tag,
                 "n_full_pixels": 5000,
                 "n_land_pixels": n_p,
                 "land_pixel_ids": land_pixel_ids.tolist(),
             },
+            ismn_stations=ismn_rows,
         )
     else:
         write_dataset_zarr(**common)
     return path
+
+
+def _ismn_rows(n_p: int, tag: str) -> list[list]:
+    """Opaque per-N rows of the right width, marked so they can be told apart."""
+    from next_qa4raster_convert.writer import ISMN_STATIONS_COLUMNS
+
+    return [[tag] + [i] * (len(ISMN_STATIONS_COLUMNS) - 1) for i in range(n_p)]
 
 
 def _merge_config_for(tmp_path: Path, inputs, **overrides):
@@ -694,3 +706,275 @@ def test_merge_peak_allocation_does_not_scale_with_the_merged_t(tmp_path):
     axis_growth = (large_rows - small_rows) * 8 * 8
     assert large < full_large_bytes // 2, (small, large, full_large_bytes)
     assert large - small < axis_growth + (1 << 20), (small, large, axis_growth)
+
+
+# ---------------------------------------------------------------------------
+# Sidecars and the overwrite guard (SPEC-convert.md rev I #11 § Sidecars)
+# ---------------------------------------------------------------------------
+
+
+def test_merge_recomputes_chunk_hint_from_the_merged_shape(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1), chunk_hint=64)
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3), chunk_hint=64)
+    merge_stores(_merge_config_for(tmp_path, [a, b]))
+
+    hint = json.loads((tmp_path / "merged.zarr" / ".q4r" / "chunk_hint.json").read_text())
+    assert hint["pixels_per_chunk"] == 64
+    assert "T=4" in hint["rationale"]
+
+    # Byte-identical to what a direct convert of the merged window writes:
+    # same compute_chunk_hint call, same serialisation.
+    n_p = 3
+    write_sparse_dataset_zarr(
+        output_dir=tmp_path / "one_shot.zarr",
+        time_ns=_days(0, 1, 2, 3),
+        lat=np.linspace(10.0, 20.0, n_p, dtype=np.float64),
+        lon=np.linspace(110.0, 120.0, n_p, dtype=np.float64),
+        gpi=np.arange(n_p, dtype=np.int64),
+        land_pixel_ids=np.arange(1000, 1000 + n_p, dtype=np.int64),
+        values={"soil_moisture": np.zeros((4, n_p), dtype=np.float64)},
+        chunk_hint_pixels=64,
+        land_mask_payload={
+            "version": 1,
+            "target_grid": "test",
+            "n_full_pixels": 5000,
+            "n_land_pixels": n_p,
+            "land_pixel_ids": np.arange(1000, 1000 + n_p, dtype=np.int64).tolist(),
+        },
+    )
+    assert (tmp_path / "merged.zarr" / ".q4r" / "chunk_hint.json").read_bytes() == (
+        tmp_path / "one_shot.zarr" / ".q4r" / "chunk_hint.json"
+    ).read_bytes()
+
+
+def test_merge_source_json_records_inputs_and_windows(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1, 2), with_flag=True)
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(3, 4), with_flag=True)
+    # Listed in reverse: the provenance must come out canonical, not as given.
+    merge_stores(_merge_config_for(tmp_path, [b, a]))
+
+    src = json.loads((tmp_path / "merged.zarr" / ".q4r" / "source.json").read_text())
+    assert src["merged"] is True
+    assert src["short_name"] == "demo"
+    assert src["form"] == "sparse"
+    assert src["variables"] == ["soil_moisture", "soil_moisture_flag"]
+    assert src["n_pixels"] == 3
+    assert src["n_timesteps"] == 5
+    assert src["chunk_hint_pixels"] == 64
+    assert src["time_range"][0].startswith("2020-01-01T00:00:00")
+    assert src["time_range"][1].startswith("2020-01-05T00:00:00")
+    assert [Path(i["path"]).name for i in src["inputs"]] == ["a.zarr", "b.zarr"]
+    assert [i["n_timesteps"] for i in src["inputs"]] == [3, 2]
+    assert src["inputs"][0]["time_range"][0].startswith("2020-01-01T00:00:00")
+    assert src["inputs"][1]["time_range"][0].startswith("2020-01-04T00:00:00")
+    # A merge read no raw files, so it must not claim convert-shaped provenance.
+    assert "source_path" not in src
+    assert "source_file_hashes" not in src
+
+
+def test_merge_copies_the_land_mask_sidecar_byte_for_byte(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1))
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3))
+    merge_stores(_merge_config_for(tmp_path, [a, b]))
+
+    assert (tmp_path / "merged.zarr" / ".q4r" / "land_mask.json").read_bytes() == (
+        a / ".q4r" / "land_mask.json"
+    ).read_bytes()
+
+
+def test_merge_copies_the_ismn_stations_sidecar_byte_for_byte(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1), ismn_rows=_ismn_rows(3, "a"))
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3), ismn_rows=_ismn_rows(3, "a"))
+    merge_stores(_merge_config_for(tmp_path, [a, b]))
+
+    assert (tmp_path / "merged.zarr" / ".q4r" / "ismn_stations.json").read_bytes() == (
+        a / ".q4r" / "ismn_stations.json"
+    ).read_bytes()
+
+
+def test_dense_merge_writes_no_land_mask_sidecar(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1), form="dense")
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3), form="dense")
+    merge_stores(_merge_config_for(tmp_path, [a, b]))
+
+    assert not (tmp_path / "merged.zarr" / ".q4r" / "land_mask.json").exists()
+    assert (tmp_path / "merged.zarr" / ".q4r" / "source.json").exists()
+
+
+def test_merge_rejects_a_sidecar_present_in_only_some_inputs(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1), ismn_rows=_ismn_rows(3, "a"))
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3))
+    with pytest.raises(ConvertError):
+        merge_stores(_merge_config_for(tmp_path, [a, b]))
+    assert not (tmp_path / "merged.zarr").exists()
+
+
+def test_merge_rejects_differing_land_mask_sidecars(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1), land_mask_tag="grid_a")
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3), land_mask_tag="grid_b")
+    with pytest.raises(ConvertError):
+        merge_stores(_merge_config_for(tmp_path, [a, b]))
+    assert not (tmp_path / "merged.zarr").exists()
+
+
+def test_merge_refuses_to_replace_an_existing_output(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1))
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3))
+    out = tmp_path / "merged.zarr"
+    out.mkdir()
+    (out / "sentinel").write_text("previous store", encoding="utf-8")
+
+    with pytest.raises(FileExistsError):
+        merge_stores(_merge_config_for(tmp_path, [a, b]))
+
+    assert (out / "sentinel").read_text(encoding="utf-8") == "previous store"
+
+
+def test_merge_replaces_an_existing_output_with_overwrite(tmp_path):
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1))
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3))
+    out = tmp_path / "merged.zarr"
+    out.mkdir()
+    (out / "sentinel").write_text("previous store", encoding="utf-8")
+
+    merge_stores(_merge_config_for(tmp_path, [a, b]), overwrite=True)
+
+    assert not (out / "sentinel").exists()
+    assert (out / ".q4r" / "source.json").exists()
+
+
+def test_failed_merge_leaves_the_previous_store_intact_and_no_tmp(tmp_path, monkeypatch):
+    """The publish is atomic: a mid-write failure restores what was there."""
+    from next_qa4raster_convert import writer as writer_mod
+    from next_qa4raster_convert.merge import merge_stores
+
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1))
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3))
+    out = tmp_path / "merged.zarr"
+    merge_stores(_merge_config_for(tmp_path, [a, b]))
+    before = (out / ".q4r" / "source.json").read_bytes()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("injected failure")
+
+    monkeypatch.setattr(writer_mod, "create_coordinate_arrays", boom)
+    with pytest.raises(ConvertError):
+        merge_stores(_merge_config_for(tmp_path, [a, b]), overwrite=True)
+
+    assert not out.with_name(out.name + ".tmp").exists()
+    assert (out / ".q4r" / "source.json").read_bytes() == before
+
+
+# ---------------------------------------------------------------------------
+# The CLI surface (SPEC-convert.md rev I #11 § Surface)
+# ---------------------------------------------------------------------------
+
+
+def _cli_main(argv):
+    from next_qa4raster_convert import cli
+
+    return cli.main(argv)
+
+
+def test_cli_merge_is_a_sibling_of_convert(tmp_path):
+    from next_qa4raster_convert.cli import _build_parser
+
+    parser = _build_parser()
+    subparsers = [
+        action for action in parser._actions if hasattr(action, "choices") and action.choices
+    ]
+    commands = {name for action in subparsers for name in action.choices}
+    assert {"convert", "merge"} <= commands
+
+
+def test_cli_merge_writes_the_store(tmp_path, capsys):
+    _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1))
+    _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3))
+    config = _write_json(tmp_path, _merge_blob(tmp_path), "merge.json")
+
+    rc = _cli_main(["merge", "--config", str(config)])
+
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert (tmp_path / "merged.zarr" / ".q4r" / "source.json").exists()
+    assert str(tmp_path / "merged.zarr") in captured.out
+    assert "T=4" in captured.out
+
+
+def test_cli_merge_dry_run_writes_nothing_and_reports_the_plan(tmp_path, capsys):
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1, 2))
+    b = _build_store(tmp_path / "b.zarr", times_ns=_days(3, 4))
+    config = _write_json(tmp_path, _merge_blob(tmp_path), "merge.json")
+
+    rc = _cli_main(["merge", "--config", str(config), "--dry-run"])
+
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "dry run" in captured.out
+    assert "T=5" in captured.out
+    assert "soil_moisture" in captured.out
+    assert str(a) in captured.out
+    assert str(b) in captured.out
+    assert not (tmp_path / "merged.zarr").exists()
+    assert not (tmp_path / "merged.zarr.tmp").exists()
+
+
+def test_cli_merge_refuses_an_existing_output_without_overwrite(tmp_path, capsys):
+    _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1))
+    _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3))
+    config = _write_json(tmp_path, _merge_blob(tmp_path), "merge.json")
+    (tmp_path / "merged.zarr").mkdir()
+
+    rc = _cli_main(["merge", "--config", str(config)])
+
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert "overwrite" in captured.err
+    assert "Traceback" not in captured.err
+
+    rc = _cli_main(["merge", "--config", str(config), "--overwrite"])
+    assert rc == 0
+    assert (tmp_path / "merged.zarr" / ".q4r" / "source.json").exists()
+
+
+def test_cli_merge_exits_2_on_an_unparseable_config(tmp_path, capsys):
+    config = tmp_path / "not_json.json"
+    config.write_text("{ not json", encoding="utf-8")
+
+    rc = _cli_main(["merge", "--config", str(config)])
+
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert "error:" in captured.err
+
+
+def test_cli_merge_reports_a_precondition_failure_as_exit_1(tmp_path, capsys):
+    _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1, 2))
+    _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3))  # overlaps a
+    config = _write_json(tmp_path, _merge_blob(tmp_path), "merge.json")
+
+    rc = _cli_main(["merge", "--config", str(config)])
+
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "error:" in captured.err
+    assert "Traceback" not in captured.err
+    assert not (tmp_path / "merged.zarr").exists()
