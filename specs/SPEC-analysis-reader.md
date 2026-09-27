@@ -5,7 +5,7 @@
 > Parent capability map: `specs/SPEC.md` (v2)
 > Depends on: `specs/SPEC-rust-core.md`, `specs/SPEC-pyo3-bindings.md`,
 > `specs/SPEC-convert.md`, `specs/SPEC-align.md`
-> Status: approved (open questions resolved: Q1=A single validate subcommand, Q2=A one-per-field-per-session warnings, Q3=A auxiliary lat/lon coords; rev per ADR-0031 adds ISMN re-bucketing responsibility: aggregate_by_station / aggregate_by_network / aggregate_by_pixel + ismn_aggregate_by config field; rev per ADR-0032 pins how the ISMN station table is located — result-zarr `inherits-from` pointers + a bounded provenance walk)
+> Status: approved (open questions resolved: Q1=A single validate subcommand, Q2=A one-per-field-per-session warnings, Q3=A auxiliary lat/lon coords; rev per ADR-0031 adds ISMN re-bucketing responsibility: aggregate_by_station / aggregate_by_network / aggregate_by_pixel + ismn_aggregate_by config field; rev per ADR-0032 pins how the ISMN station table is located — result-zarr `inherits-from` pointers + a bounded provenance walk; rev per ADR-0044 moves the ISMN re-bucketing identity to sensor level — `depth_from` / `depth_to` / `sensor_type` replace `depth_m` in the filters and grouping keys)
 
 ## Objective
 
@@ -23,15 +23,15 @@ responsibilities:
    without writing Python.
 
 
-4. **ISMN re-bucketing (rev per ADR-0031).** When a comparison is
-   ISMN-derived, the analysis layer reads
-   `.q4r/ismn_stations.json` (per `SPEC-convert.md` rev D) and
+4. **ISMN re-bucketing (rev per ADR-0031; sensor-level per ADR-0044).**
+   When a comparison is ISMN-derived, the analysis layer reads
+   `.q4r/ismn_stations.json` (per `SPEC-convert.md` rev I) and
    re-buckets the per-N-entry metric results by `(pixel_id,
-   network, depth, station_id)` so the validation report can show
-   per-pixel, per-network, and per-depth aggregates. The kernel
-   emits uniform `(T, N)` per pixel; the per-station × network ×
-   depth identity is recovered here from the sidecar, not in the
-   kernel.
+   network, depth_from, depth_to, sensor_type, station_id)` so the
+   validation report can show per-pixel, per-network, and per-depth
+   aggregates. The kernel
+   emits uniform `(T, N)` per pixel; the per-sensor identity is
+   recovered here from the sidecar, not in the kernel.
 
 `analysis-reader` does **not** compute metrics, do I/O orchestration
 inside the streaming loop, or define the on-disk format. Those
@@ -216,23 +216,37 @@ class ResultReader:
         not preserve every zarr-specific detail.
         """
 
-    # NEW (rev per ADR-0031)
+    # NEW (rev per ADR-0031; sensor-level key per ADR-0044)
     def aggregate_by_station(
         self,
         metric: str,
         *,
         network: str | None = None,
-        depth_m: float | None = None,
+        depth_from: float | None = None,
+        depth_to: float | None = None,
+        sensor_type: str | None = None,
     ) -> pandas.DataFrame:
-        """Per-station aggregates for ISMN comparisons.
+        """Per-sensor aggregates for ISMN comparisons.
 
-        Returns a DataFrame indexed by
-        `(land_pixel_id, network, depth_m, station_id)` with one
+        Returns a DataFrame indexed by `(land_pixel_id, network,
+        depth_from, depth_to, sensor_type, station_id)` with one
         row per unique combination, columns for the requested
         metric's mean / std / count / n_nan.
 
+        **One row per sensor, not per station** (ADR-0044). `convert`
+        writes one `.q4r/ismn_stations.json` row per `.stm` file, so two
+        sensors of one station that share a network and a depth band
+        appear as two rows and are never collapsed. The method name is
+        carried over from the station-level era; the grouping key, not
+        the name, is the contract.
+
         If `network` is given, filter to that network only.
-        If `depth_m` is given, filter to that depth only.
+        If `depth_from` is given, filter to that `depth_from` only.
+        If `depth_to` is given, filter to that `depth_to` only.
+        If `sensor_type` is given, filter to that sensor type only.
+        Every filter is an exact-value match on the corresponding
+        sidecar column — no tolerance, and no band reconciliation
+        between `depth_from` and `depth_to`.
         Locates `.q4r/ismn_stations.json` through the result zarr's
         `.q4r/inherits-from/` chain (ADR-0032; see § Station-table
         resolution below) — it is not copied into the result zarr.
@@ -246,16 +260,26 @@ class ResultReader:
         self,
         metric: str,
         *,
-        depth_m: float | None = None,
+        depth_from: float | None = None,
+        depth_to: float | None = None,
+        sensor_type: str | None = None,
     ) -> pandas.DataFrame:
         """Per-network aggregates for ISMN comparisons.
 
-        Returns a DataFrame indexed by
-        `(land_pixel_id, network, depth_m)` with one row per
+        Returns a DataFrame indexed by `(land_pixel_id, network,
+        depth_from, depth_to, sensor_type)` with one row per
         unique combination, columns for the requested metric's
-        mean / std / count / n_nan / n_stations.
+        mean / std / count / n_nan / n_sensors.
 
-        If `depth_m` is given, filter to that depth only.
+        The key is widened to the full sensor identity (ADR-0044) for
+        the same reason as :meth:`aggregate_by_station`: without
+        `depth_to` and `sensor_type`, two distinct sensors would share a
+        row and their values would be silently combined. The count
+        column is `n_sensors`, not `n_stations`, for the same reason.
+
+        If `depth_from` is given, filter to that `depth_from` only.
+        If `depth_to` is given, filter to that `depth_to` only.
+        If `sensor_type` is given, filter to that sensor type only.
         Raises `KeyError` if the comparison is not ISMN-derived.
         """
 
@@ -267,7 +291,7 @@ class ResultReader:
 
         Returns a DataFrame indexed by `land_pixel_id` with
         columns for the requested metric's
-        mean / std / count / n_nan / n_stations / n_networks.
+        mean / std / count / n_nan / n_sensors / n_networks.
 
         Works for any comparison, but for non-ISMN comparisons
         the per-pixel value is the single metric value at that
@@ -414,10 +438,12 @@ The payload is a JSON object:
           "metric": "pearson_r",
           "aggregates": {
             "station": {
-              "columns": ["land_pixel_id", "network", "depth_m", "station_id",
+              "columns": ["land_pixel_id", "network", "depth_from", "depth_to",
+                          "sensor_type", "station_id",
                           "mean", "std", "count", "n_nan"],
               "records": [
-                {"land_pixel_id": 3, "network": "COSMOS", "depth_m": 0.05,
+                {"land_pixel_id": 3, "network": "COSMOS", "depth_from": 0.0,
+                 "depth_to": 0.05, "sensor_type": "Cosmic-ray-Probe",
                  "station_id": "COSMOS-001", "mean": 0.1, "std": 0.0,
                  "count": 1, "n_nan": 0}
               ]
@@ -453,9 +479,10 @@ Every ISMN-specific feature in this module — `ismn_aggregate_by`,
 `aggregate_by_station`, `aggregate_by_network`, and the
 `.q4r/ismn_aggregates.json` sidecar — keys off an ISMN-derived
 **comparison**. ADR-0032 fixed that deliberately: the aggregation
-re-buckets the *comparison* index onto
-`(land_pixel_id, network, depth_m, station_id)`, which is what makes the
-per-station and per-network tables meaningful.
+re-buckets the *comparison* index onto the sensor identity
+`(land_pixel_id, network, depth_from, depth_to, sensor_type,
+station_id)`, which is what makes the per-station and per-network tables
+meaningful.
 
 An **ISMN-referenced** run therefore has none of them. In
 
@@ -511,7 +538,7 @@ signature is pinned above). Pinned resolution rule:
   pixel coordinate (the auxiliary `gpi` array when present, else
   the `pixel` index), `mean` is the value, `std` is `0.0` for a
   finite value and `NaN` otherwise, `count` is `1` / `0`,
-  `n_stations` and `n_networks` are `1`.
+  `n_sensors` and `n_networks` are `1`.
 - `.q4r/land_mask.json` is read for full-grid corroboration from
   the nearest chain member that carries it. The returned
   `DataFrame.attrs` records `ismn_stations_path`,
@@ -526,13 +553,14 @@ signature is pinned above). Pinned resolution rule:
 Aggregation semantics (all three methods):
 
 - The index columns are **grouping keys**, so a `station`-level row
-  aggregates only the N entries that share all four of
-  `(land_pixel_id, network, depth_m, station_id)`. In the ISMN flat
-  2-D layout each station × network × depth is its own N entry, so a
-  station-level row is normally a single entry (`count + n_nan == 1`);
-  two stations at the same pixel/network/depth stay distinct rows.
-  Collapsing them is what the `network` level is for
-  (`n_stations` counts how many were collapsed).
+  aggregates only the N entries that share all six of
+  `(land_pixel_id, network, depth_from, depth_to, sensor_type,
+  station_id)`. In the ISMN flat 2-D layout each `.stm` sensor is its own
+  N entry, so a station-level row is normally a single entry
+  (`count + n_nan == 1`); two sensors at the same pixel/network/depth
+  band stay distinct rows — including two sensors of the *same station*
+  that differ only in `sensor_type`. Collapsing them is what the
+  `network` level is for (`n_sensors` counts how many were collapsed).
 - `mean` / `std` skip non-finite entries — `nanmean` /
   `nanstd(ddof=0)` semantics. A single finite value therefore has
   `std == 0.0`.
@@ -541,10 +569,19 @@ Aggregation semantics (all three methods):
 - An all-non-finite group yields `mean = std = NaN` and
   `count = 0` (written as `null` in `.q4r/ismn_aggregates.json`).
 - `network=` filters on the sidecar's `network` string exactly.
-  `depth_m=` filters on the sidecar's `depth_m` **exact value** —
-  no tolerance, and no `depth_from` / `depth_to` reconciliation.
-  The value the sidecar carries is the contract (`convert` fills
-  it from the sensor's `depth_from`).
+  `depth_from=`, `depth_to=` and `sensor_type=` each filter on the
+  corresponding sidecar column's **exact value** — no tolerance, and no
+  reconciliation between `depth_from` and `depth_to`. The value the
+  sidecar carries is the contract.
+- **Every grouping key is the full sensor identity** (ADR-0044):
+  `(land_pixel_id, network, depth_from, depth_to, sensor_type,
+  station_id)` at the station level, and the same minus `station_id` at
+  the network level. This is what stops two sensors of one station from
+  collapsing into a single aggregate — the same "no mean, no collapse"
+  guarantee `convert` gives on the N axis (`SPEC-convert.md` rev-D #8),
+  now honoured at the analysis layer as well. A key narrower than this
+  (in particular one carrying only `depth_from`) would silently average
+  distinct sensors.
 
 ### v1 backwards-compatibility with `neo_qa4raster` config
 
@@ -785,11 +822,37 @@ Decisions resolved by user confirmation during draft review:
    `ResultReader.aggregate_by_network`,
    `ResultReader.aggregate_by_pixel` for ISMN comparisons. All
    three read `.q4r/ismn_stations.json` and `.q4r/land_mask.json`
-   to map back from sparse N to `(land_pixel_id, network,
-   depth_m, station_id)`. The `ismn_aggregate_by` config field
+   to map back from sparse N to the sensor identity (see #6).
+   The `ismn_aggregate_by` config field
    controls which of these are pre-computed and written to the
    result zarr's `.q4r/ismn_aggregates.json` sidecar during
    `run_validation`.
+
+6. **ISMN aggregation keys are the full sensor identity, not the
+   station (per ADR-0044).** `SPEC-convert.md` rev I #12 renamed the
+   sidecar's `depth_m` to `depth_from` and added `depth_to` and
+   `sensor_type`, because one `.stm` file is one sensor and a station
+   may carry several. The aggregation keys therefore widen to
+   `(land_pixel_id, network, depth_from, depth_to, sensor_type,
+   station_id)` at the station level and the same minus `station_id`
+   at the network level. `depth_m=` is replaced by three exact-match
+   filters — `depth_from=`, `depth_to=`, `sensor_type=` — and the
+   network-level count column becomes `n_sensors`, not `n_stations`.
+
+   **Why widening is not optional.** The old key
+   `(land_pixel_id, network, depth_m, station_id)` groups two sensors
+   of one station that share a depth band into a single row, and the
+   aggregator would combine their values silently. That is precisely
+   the collapse `SPEC-convert.md` rev-D #8 forbids at the N axis: the
+   narrow key was correct only while the unit was the station.
+
+   **This is a breaking change to a public Python surface**, taken with
+   the user's explicit approval and safe because v1 has not been
+   released. `aggregate_by_station` / `aggregate_by_network` **keep
+   their names** — the grouping key, not the name, is the contract —
+   even though each row is now one sensor. Renaming them was judged a
+   larger break than the accuracy gain justified, and is a candidate
+   for v2 rather than v1.
 
 ## Open Questions
 
@@ -799,6 +862,26 @@ considerations and should be proposed as new decisions, not
 silently changed in place.
 
 ## Changelog
+
+- **rev per ADR-0044 (sensor-level ISMN identity):** ISMN aggregation
+  moves from station-level to sensor-level identity, matching
+  `SPEC-convert.md` rev I #12. `aggregate_by_station` and
+  `aggregate_by_network` replace the `depth_m=` parameter with
+  `depth_from=`, `depth_to=` and `sensor_type=`, each an exact-value
+  filter; the station key becomes `(land_pixel_id, network, depth_from,
+  depth_to, sensor_type, station_id)` and the network key the same minus
+  `station_id`; the network-level count column becomes `n_sensors`; and
+  the `.q4r/ismn_aggregates.json` example record is updated to the
+  widened shape. Resolved Decision #6 states the contract and why the
+  narrow key was a **silent-collapse bug** rather than a cosmetic
+  mismatch: two sensors of one station sharing a depth band would have
+  been combined without warning. **Breaking public Python surface**,
+  taken with the user's explicit approval and safe because v1 is
+  unreleased. Method names are deliberately unchanged. Implementation
+  follows in `src/next_qa4raster/reader.py` (`ISMN_STATIONS_COLUMNS`,
+  `_STATION_INDEX`, `_NETWORK_INDEX`, `_DEPTH_POS`, and the
+  `aggregate_by_*` signatures). **Existing ISMN results are stale** —
+  they were built against a COSMOS-only, station-level sidecar.
 
 - **Task 44 implementation correction (station-level grouping):** the
   `.q4r/ismn_aggregates.json` example record for

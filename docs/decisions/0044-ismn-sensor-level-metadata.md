@@ -1,7 +1,7 @@
 ---
 status: ACCEPTED
 date: 2026-09-27
-source-of-truth: specs/SPEC-convert.md § Resolved Decisions #12 and rev I
+source-of-truth: specs/SPEC-convert.md § Resolved Decisions #12 and rev I; specs/SPEC-analysis-reader.md § Resolved Decisions #6
 ---
 
 # ADR-0044: the ISMN sidecar identifies the sensor, not the station
@@ -261,28 +261,43 @@ code.**
   the number of such rows, because coverage varies enormously across
   networks.
 
-- Watch for: **this decision is not contained in `convert`.**
+- **This decision deliberately does not stop at `convert`.**
   `SPEC-analysis-reader.md` documents a public
-  `aggregate_by_station(..., depth_m=None)` /
-  `aggregate_by_network(..., depth_m=None)` surface and a
-  `(land_pixel_id, network, depth_m, station_id)` bucketing key. Two
-  consequences follow, both requiring that spec's own revision and both
-  raising AGENTS.md "Ask first" (public Python surface): the parameter
-  name no longer matches this sidecar, and — more seriously — the key
-  **would group two distinct sensors of one station into a single
-  aggregate**, breaching the "no mean, no collapse" principle at the
-  analysis layer rather than at `convert`.
-- Watch for: `n_stations` in the same sidecar now counts sensors, not
-  stations. Left unchanged in rev I to avoid widening the break; it is a
-  candidate for the same treatment.
+  `aggregate_by_station(...)` / `aggregate_by_network(...)` surface and
+  the bucketing keys behind them. Left alone, its
+  `(land_pixel_id, network, depth_m, station_id)` key would **group two
+  distinct sensors of one station into a single aggregate** —
+  breaching the "no mean, no collapse" principle at the analysis layer
+  immediately after `convert` had carefully preserved it. That spec
+  therefore carries a matching revision in the same change (its
+  Resolved Decision #6): the parameters become `depth_from=` /
+  `depth_to=` / `sensor_type=`, the keys widen to the full sensor
+  identity, and the network-level count column becomes `n_sensors`.
+  Because this alters a documented public Python surface it is an
+  AGENTS.md "Ask first" item, and was put to the user and approved
+  before being made.
+- Watch for: the analysis-layer method **names** are unchanged
+  (`aggregate_by_station`, `aggregate_by_network`) even though each row
+  is now one sensor. The grouping key, not the name, is the contract;
+  renaming was judged a larger break than the accuracy gain justified.
+  Treat the names as historical.
+- Watch for: `n_stations` in `convert`'s sidecar still counts sensors,
+  not stations. Left unchanged in rev I to avoid widening the break; it
+  is a candidate for the same treatment. The *analysis* layer's count
+  column was renamed to `n_sensors` because it is computed per result
+  and had no compatibility to preserve.
 
 ## Cross-references
 
 - `specs/SPEC-convert.md` § Resolved Decisions #12, and rev I
 - `specs/SPEC-convert.md` § `.q4r/ismn_stations.json` — the column
-  contract, with the cross-spec debt noted inline
-- `specs/SPEC-analysis-reader.md` — the public surface this ripples into
-  (`aggregate_by_station` / `aggregate_by_network`), still to be revised
+  contract
+- `specs/SPEC-analysis-reader.md` § Resolved Decisions #6 and its
+  Changelog entry per this ADR — the analysis-layer half of the same
+  decision
+- `src/next_qa4raster/reader.py` — `ISMN_STATIONS_COLUMNS`,
+  `_STATION_INDEX`, `_NETWORK_INDEX`, `_DEPTH_POS`, and the
+  `aggregate_by_*` signatures that must follow the spec
 - `docs/intent/full-archive-validation-campaign.md` — the campaign that
   requires sensor-level metadata
 - `tools/convert/src/next_qa4raster_convert/readers/schema_ismn.py:35-73`

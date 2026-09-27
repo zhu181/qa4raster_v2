@@ -39,7 +39,7 @@ next_qa4raster/
 │   ├── SPEC-align.md          ← build order 4/8 — pair-aligned zarr producer (APPROVED, rev C per ADR-0036)
 │   ├── SPEC-preprocess.md     ← build order 5/8 — optional CDF / anomaly transforms (APPROVED, rev C per ADR-0031)
 │   ├── SPEC-ref-tests.md      ← build order 6/8 — integration gate (APPROVED)
-│   ├── SPEC-analysis-reader.md← build order 7/8 — user-facing Python surface (APPROVED, rev per ADR-0031)
+│   ├── SPEC-analysis-reader.md← build order 7/8 — user-facing Python surface (APPROVED, rev per ADR-0031; sensor-level ISMN keys per ADR-0044)
 │   └── SPEC-dist.md           ← build order 8/8 — packaging + CI + release (APPROVED)
 └── tasks/                     ← (planned, populated after planning-and-task-breakdown)
 ```

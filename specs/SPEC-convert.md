@@ -370,13 +370,15 @@ not a silent drop: inventing an id would defer the failure to an
   per-pixel / per-network / per-depth aggregates. **No
   aggregation happens in `convert` or `rust-core`** — every
   sensor × network × depth stays distinct.
-  > **Cross-spec debt (rev I #12).** `SPEC-analysis-reader.md`
-  > documents a `(land_pixel_id, network, depth_m, station_id)`
-  > bucketing key and a public `depth_m=` parameter. That key
-  > **collapses two sensors** of one station sharing a depth band, and
-  > the parameter name no longer matches this sidecar. That spec needs a
-  > matching revision before its documented aggregates are correct for
-  > sensor-level data.
+  > **Cross-spec change (rev I #12).** `SPEC-analysis-reader.md`
+  > carried a `(land_pixel_id, network, depth_m, station_id)` bucketing
+  > key and a public `depth_m=` parameter. That key **collapsed two
+  > sensors** of one station sharing a depth band, and the parameter
+  > name no longer matched this sidecar. Both are fixed: that spec
+  > carries a matching revision in the same change (its Resolved
+  > Decision #6), widening its keys to the full sensor identity and
+  > replacing `depth_m=` with `depth_from=` / `depth_to=` /
+  > `sensor_type=`.
 
 ### Sidecar hint format (`.q4r/chunk_hint.json`)
 
