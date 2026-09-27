@@ -285,7 +285,7 @@ exhaustively in `tests/test_error_mapping.py`.
 | `InvalidBootstrapConfig(_)` (`n_resamples == 0`, etc.) | `ValueError` |
 | `InvalidFilter(_)` (inverted time range, inverted bbox, non-finite bbox, malformed ISO date) | `ValueError` |
 | `OutputDir { path, .. }` (atomic rename failed, parent dir not writable) | `RuntimeError` |
-| `Numerical { metric, pixel, .. }` | logged at WARNING; the run continues; the affected pixel is counted in `error_pixels`. **Never raises** — this is part of the per-pixel error budget. |
+| `Numerical { metric, pixel, .. }` | logged at WARNING; the run continues; the affected pixel is counted in `error_pixels`. **Never raises** — this is part of the per-pixel error budget. Note (Task 69, 2026-09-26): `error_pixels` is not *only* this — it is the complement of `ok_pixels` (`n_pixels - ok_pixels`), so pixels with insufficient data are counted there too. This variant is currently never constructed; `.q4r/run.json` carries `n_pixels_with_any_metric` to distinguish "sparse but healthy" from a real failure. |
 | `Internal(_)` (should never happen; panic-free catch-all) | `RuntimeError` |
 
 The mapping above is the **current** table. It was tightened during

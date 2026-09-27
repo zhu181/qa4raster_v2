@@ -184,3 +184,6 @@ def test_rust_core_result_opens_in_zarr_python(tmp_path):
     run_json = json.loads((Path(g.store.root) / ".q4r" / "run.json").read_text(encoding="utf-8"))
     assert run_json["n_pixels"] == 4
     assert run_json["ok_pixels"] + run_json["error_pixels"] == 4
+    # Task 69: additive health signal. The committed fixture is fully
+    # finite, so every pixel produced a metric.
+    assert run_json["n_pixels_with_any_metric"] == 4

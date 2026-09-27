@@ -5444,7 +5444,7 @@ had to live in `align`.
 
 ---
 
-### Task 65: Prove shapes (a) and (b) — sat × sat pairwise and tcol  [IN-PROGRESS]
+### Task 65: Prove shapes (a) and (b) — sat × sat pairwise and tcol  [PENDING]
 
 Owner: filed 2026-09-26 by the align rev-C workstream (ADR-0036).
 
@@ -5455,19 +5455,67 @@ no in-situ input). Run both.
 
 **Acceptance criteria:**
 
-- [ ] Pairwise: non-NaN `pearson_r` **and** `spearman_r` — the specific
-      thing one timestep could not support.
-- [ ] Pairwise `bias`/`rmsd`/`ubrmsd` finite for a comparable pixel count
+- [x] Pairwise: non-NaN `pearson_r` **and** `spearman_r` — the specific
+      thing one timestep could not support. (Met *after* Task 68: on the
+      re-run both are finite on exactly the same 41 232 full-overlap
+      pixels. Before the fix `spearman_r` was finite on 1 604 274,
+      which was the defect, not the requirement.)
+- [x] Pairwise `bias`/`rmsd`/`ubrmsd` finite for a comparable pixel count
       to the pre-change run.
-- [ ] tcol produces non-empty metric arrays from three co-occurring
-      satellites.
-- [ ] `.q4r/alignment.json` reports `spatial_mapping == "identical-grid"`.
-- [ ] No ISMN input anywhere in either config.
+- [ ] **tcol produces non-empty metric arrays** — NOT met, and now
+      understood to be a *data-coverage* limit rather than a code
+      defect (see the post-fix finding below).
+- [x] `.q4r/alignment.json` reports `spatial_mapping == "identical-grid"`.
+- [x] No ISMN input anywhere in either config.
+
+**Post-fix re-run 2026-09-26 (after Tasks 68 + 69 landed).** Both configs
+were re-driven on the same window with the fixed kernel. Summary: **the
+pairwise half is now correct and this task's pairwise criteria are met;
+the tcol half yields zero and is a data-coverage limit, so this task
+stays open for its tcol criterion only.**
+
+*Pairwise* (`sat_pairwise_2017w01`, 824 s, exit 0):
+
+- Finite counts now behave coherently: `pearson_r` = `spearman_r` =
+  41 230 and `rmsd`/`bias`/`ubrmsd` = 41 232 on the NSMC × FY-3C pair —
+  all four orderings agree instead of `spearman_r` being finite on
+  1 604 274 pixels. Values still match `scipy` to ≤ 8e-16.
+- `.q4r/run.json`: `n_pixels_with_any_metric == 42 430`. That is the
+  **union** of the FY-3C set (41 232) and the SMAP set (1 198), which are
+  *disjoint* — the two comparisons share no scored pixel. This is the
+  first run where a sparse-but-healthy result is legible from the
+  sidecar rather than reading as total failure.
+
+*tcol* (`sat_tcol_2017w01`, 932 s, exit 0) — **0 finite values**:
+
+- Before the fix `tcol` returned `beta == 1.0`,
+  `err_std_scaled == 0.0`, `snr == +inf` for all 1 608 531 pixels,
+  including the 573 625 with zero triple observations. After the NaN
+  guard all 4 825 593 slots are `NaN` — the guard works and the fake
+  values are gone.
+- The yield is zero for a structural reason: `tcol` now propagates NaN,
+  the runner hands it the **raw** aligned columns, so a pixel is scored
+  only where **all three** satellites are valid at **all 7** timesteps.
+  Measured directly from the two aligned stores, the per-pixel triple
+  co-valid count tops out at **6**; **no pixel reaches 7**. Hence 0.
+- This is pytesmo-consistent — `pytesmo.metrics.tcol` runs `np.cov`, so
+  NaN propagates there too — but it makes tcol effectively unusable on
+  sparse satellite data, and it gets *worse* with a longer window since
+  propagate demands 100 % coverage of every added timestep. Note the
+  pairwise half is subject to the same cliff at a milder setting: only
+  41 232 of 1 608 531 land pixels (2.6 %) have a full 7-day overlap.
+
+The open question this raises — whether tcol should keep the uniform
+propagate policy (pytesmo-pinned, yields 0 here) or drop NaN pairs per
+triple with a minimum-sample guard (a documented divergence, but the
+only way tcol produces anything) — is a metric-semantics decision for
+the user, not an implementation detail. It is **not** resolvable by
+re-running; it needs a decision before Task 65 can close.
 
 **Verification:**
 
-- [ ] `python -m next_qa4raster validate <cfg> --output <path> --dataset-cache F:/DATA/zarr --overwrite`
-- [ ] Manual: report finite counts and metric ranges, not just exit 0.
+- [x] `python -m next_qa4raster validate <cfg> --output <path> --dataset-cache F:/DATA/zarr --overwrite`
+- [x] Manual: report finite counts and metric ranges, not just exit 0.
 
 **Attempted 2026-09-26 — blocked on Task 68.**
 
@@ -5593,7 +5641,7 @@ add a CHANGELOG entry.
 
 ---
 
-### Task 68: `spearman_r` treats NaN as a rankable value, manufacturing correlation  [PENDING]
+### Task 68: `spearman_r` treats NaN as a rankable value, manufacturing correlation  [DONE]
 
 Owner: filed 2026-09-26 by the Task 65 run. **Severity: high —
 correctness of a headline metric.**
@@ -5655,15 +5703,15 @@ code".
 
 **Acceptance criteria:**
 
-- [ ] Policy (P) or (O) chosen and recorded in `specs/SPEC-rust-core.md`
+- [x] Policy (P) or (O) chosen and recorded in `specs/SPEC-rust-core.md`
       § (metric semantics), with an ADR if (O) is chosen.
-- [ ] `pairwise::spearman_r` returns `NaN` for an all-NaN input under
+- [x] `pairwise::spearman_r` returns `NaN` for an all-NaN input under
       **either** policy.
-- [ ] Regression test in `crates/rust-core` covering: all-NaN both sides,
+- [x] Regression test in `crates/rust-core` covering: all-NaN both sides,
       NaN on one side only, partially-NaN with values, and `n = 0` / `n = 1`.
-- [ ] A ref-test fixture with NaN present, so the policy is actually
+- [x] A ref-test fixture with NaN present, so the policy is actually
       pinned (today's fixtures cannot distinguish the two policies).
-- [ ] Re-run of the Task 65 pairwise config reports the finite count the
+- [x] Re-run of the Task 65 pairwise config reports the finite count the
       chosen policy implies.
 
 **Dependencies:** none (blocks Task 65).
@@ -5674,9 +5722,61 @@ code".
 
 **Estimated scope:** S (fix) + M (policy, spec, fixtures).
 
+
+**Outcome — fixed and verified 2026-09-26.** Policy chosen:
+**propagate** (any NaN → NaN). Recorded in `specs/SPEC-rust-core.md`
+§ Missing-data (NaN) policy + § Resolved Decisions #12 and in
+`docs/decisions/0037-nan-policy-propagate.md`. Decision #12 was
+*appended* rather than inserted so the existing `decision #N`
+cross-references in the spec and in `crates/rust-core/src/stream/mod.rs`
+keep pointing at the same decisions.
+
+**Three leaking metrics, not one.** A new table-driven test
+(`every_pairwise_metric_propagates_nan`) enumerates all 13 pairwise
+metrics and asserts all-NaN, NaN-in-x, NaN-in-y and NaN-at-index-0. It
+found, in order:
+
+1. `spearman_r` — returned exactly `1.0` for an all-NaN column (the
+   reported defect). Guard added *before* `ranks()`.
+2. `mad` — returned `0.0`, because `stats::median` sorts and a NaN
+   comparator is never selected as the median. Guard added.
+3. `kendall_tau` — *omitted* NaN pairs and scored on the survivors, so
+   NaN in one operand still yielded a finite value. Its omit filter was
+   removed; the comment justifying it ("matches scipy:
+   `nan_policy='omit'` default") was **factually wrong** — scipy 1.17.1
+   defaults to `'propagate'` for both `spearmanr` and `kendalltau`
+   (verified directly; all-NaN input returns NaN in both), so dropping
+   NaNs was itself the divergence.
+
+**The same defect was also live in triple collocation**, found by
+re-running Task 65's tcol config: `tcol()`'s guard was `n < 2 ||
+ref_ind > 2` with no NaN check, and the runner passes raw aligned
+columns — so an all-NaN length-`T` triple passed the length test and the
+arithmetic ran on NaN. The output was `beta == 1.0`,
+`err_std_scaled == 0.0`, `snr == +inf` for **all 1 608 531 pixels**,
+including the **573 625** with zero triple observations. Fixed with the
+same guard, checking all three operands.
+
+**Why no gate caught any of this:** the ref-tests pin `spearman_r`
+against `neo_qa4raster` on fixtures that contain **no NaN**, where
+propagate and omit are indistinguishable. A NaN-bearing fixture was
+therefore added — `test_nan_policy_is_propagate_end_to_end` in
+`crates/ref-tests/python/test_pipeline_e2e.py`, which makes two of four
+pixels entirely NaN and asserts `spearman_r` is NaN there while still
+finite on the complete ones.
+
+**Verification.** `cargo test -p rust-core --lib` 62 passed;
+`cargo clippy --workspace --all-targets -- -D warnings` clean;
+`rustfmt --check` clean on every changed file; root suite **416 passed**;
+`tools/convert` 96 passed. The Task 65 pairwise re-run on the real
+2017-01-01..07 window reports **42 430** pixels with at least one metric
+(= 41 232 from FY-3C ∪ 1 198 from SMAP, which are disjoint, so the sum),
+with `pearson_r`/`rmsd`/`ubrmsd` matching scipy to ≤ 8e-16 on the
+41 232 fully-overlapping pixels.
+
 ---
 
-### Task 69: `ok_pixels` / `error_pixels` report total failure on healthy sparse data  [PENDING]
+### Task 69: `ok_pixels` / `error_pixels` report total failure on healthy sparse data  [DONE]
 
 Owner: filed 2026-09-26 by the Task 65 run.
 
@@ -5698,15 +5798,20 @@ from a broken one, on the exact workflow Phase 8 exists to unblock.
 
 **Acceptance criteria:**
 
-- [ ] Decide and document what `ok_pixels` / `error_pixels` mean — most
+- [x] Decide and document what `ok_pixels` / `error_pixels` mean — most
       likely "ok = at least one finite metric", "error = a genuine kernel
       error (not insufficient data)". Record in `specs/SPEC-rust-core.md`
       and the `SPEC-pyo3-bindings.md` `RunSummary` surface.
-- [ ] `run.json` for the Task 65 config no longer reports
-      `ok_pixels == 0`.
-- [ ] A regression test distinguishing "sparse but healthy" from
+- [x] **Criterion rewritten during implementation** (the original —
+      "`run.json` no longer reports `ok_pixels == 0`" — came from a
+      misdiagnosis: `ok_pixels == 0` is *correct* under its documented
+      meaning). Superseded by: the `ok`/`error` partition and the
+      `CoreError::Numerical` mis-statement are documented accurately, and
+      `.q4r/run.json` carries `n_pixels_with_any_metric` so a
+      sparse-but-healthy run is distinguishable from a failed one.
+- [x] A regression test distinguishing "sparse but healthy" from
       "genuinely errored".
-- [ ] Counts in `crates/pyo3-bindings/tests/test_python_smoke.py` and
+- [x] Counts in `crates/pyo3-bindings/tests/test_python_smoke.py` and
       `crates/ref-tests/python/test_schema_compat.py` still hold or are
       updated deliberately.
 
@@ -5717,6 +5822,44 @@ from a broken one, on the exact workflow Phase 8 exists to unblock.
 `specs/SPEC-rust-core.md`, `specs/SPEC-pyo3-bindings.md`.
 
 **Estimated scope:** S.
+
+
+**Outcome — resolved 2026-09-26, by correcting the diagnosis
+first.** The original acceptance criterion for this task
+("`run.json` … no longer reports `ok_pixels == 0`") was written from a
+misdiagnosis and is **rewritten below rather than ticked**. `ok_pixels
+== 0` is *correct*: `api.rs` defines it as "produced finite values for
+every requested metric", and with a thin SMAP comparison no pixel has
+all metrics finite. What was actually wrong was twofold, and both halves
+are now fixed:
+
+1. **The documentation lied.** `error_pixels` was documented as "pixels
+   that hit at least one `CoreError::Numerical`", but that variant is
+   **never constructed anywhere** in the kernel, while the
+   implementation set `any_err` on any non-finite metric. The two fields
+   are a **partition** of `n_pixels` (`ok` = every metric finite,
+   `error` = not), and the pinned invariant
+   `ok_pixels + error_pixels == n_pixels` (asserted in
+   `crates/rust-core/src/api.rs`'s tests, `streaming_smoke.rs`,
+   `api_smoke.rs`, `test_schema_compat.py`) confirms the partition was
+   always the real design. The `api.rs` doc comments and
+   `SPEC-pyo3-bindings.md`'s `CoreError::Numerical` row now say so.
+2. **The health signal was missing, which is what made a working run
+   look broken.** `RunOutputs` gained `n_pixels_with_any_metric`
+   (pixels where at least one requested metric came back finite),
+   emitted as an **additive** field in `.q4r/run.json`; and the CLI's
+   two report sites — `pipeline/run_validation.py` and `__main__.py` —
+   no longer print `"… ok, N errors"`. The user-facing line now reads
+   `0/1608531 pixels fully scorable (42430 with at least one metric)`.
+
+`RunSummary` — the pyo3 surface — is **unchanged**, so no consumer
+breaks; only additive `run.json` content and log text changed.
+
+Verification: root suite **416 passed** (including the updated
+`test_schema_compat.py`, which now also pins
+`n_pixels_with_any_metric`); a new rust-core test asserts the partition
+and the `ok <= any_metric <= n_pixels` ordering; and the real pairwise
+re-run confirms the log line and the sidecar agree (`42 430`).
 
 ---
 

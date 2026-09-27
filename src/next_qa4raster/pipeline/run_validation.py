@@ -225,12 +225,20 @@ def run_validation(
             },
         ) from err
 
+    # Task 69: `error_pixels` is the complement of `ok_pixels`, not a
+    # failure count — a pixel with insufficient co-valid observations is
+    # counted there because its output slot is NaN. Logging it as "errors"
+    # made a healthy sparse run read as a total failure (the first
+    # satellite x satellite run printed "0/1608531 ok, 1608531 errors"
+    # while 41232 pixels held correct metrics). Report it as "not fully
+    # scorable" and mirror the `n_pixels_with_any_metric` field the kernel
+    # writes into `.q4r/run.json`.
     _LOGGER.info(
-        "run %s complete: %s/%s ok, %s errors, %.2fs",
+        "run %s complete: %s/%s pixels fully scorable (%s with at least one metric), %.2fs",
         summary.run_id,
         summary.ok_pixels,
         summary.n_pixels,
-        summary.error_pixels,
+        _pixels_with_any_metric(output),
         summary.duration_seconds,
     )
 
@@ -530,6 +538,21 @@ def _bbox_tuple(bbox: Any) -> tuple[float, float, float, float] | None:
     if bbox is None:
         return None
     return (bbox.south, bbox.west, bbox.north, bbox.east)
+
+
+def _pixels_with_any_metric(output: Path) -> str:
+    """Read ``n_pixels_with_any_metric`` from the result's
+    ``.q4r/run.json`` (Task 69).
+
+    Returns the count as a string, or ``"?"`` when the sidecar or the
+    field is absent — e.g. a store written by an older kernel. The log
+    line must never fail because a *diagnostic* could not be read.
+    """
+    try:
+        payload = json.loads((output / ".q4r" / "run.json").read_text(encoding="utf-8"))
+        return str(payload["n_pixels_with_any_metric"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "?"
 
 
 def _bootstrap_from_metrics(metrics: MetricsConfig) -> NativeBootstrapConfig | None:

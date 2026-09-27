@@ -586,12 +586,19 @@ fn write_run_sidecar(stage_path: &Path, outputs: &RunOutputs) -> CoreResult<()> 
             source,
         });
     }
+    // Task 69: `n_pixels_with_any_metric` is additive, and is what makes a
+    // sparse-but-healthy run distinguishable from a broken one.
+    // `ok_pixels` / `error_pixels` are a partition of `n_pixels` (`ok` =
+    // every requested metric finite, `error` = not), so on gappy real data
+    // `ok_pixels` is legitimately 0 and `error_pixels` legitimately all of
+    // them — neither by itself implies failure.
     let body = format!(
-        "{{\n  \"run_id\": \"{}\",\n  \"n_pixels\": {},\n  \"ok_pixels\": {},\n  \"error_pixels\": {},\n  \"duration_seconds\": {}\n}}\n",
+        "{{\n  \"run_id\": \"{}\",\n  \"n_pixels\": {},\n  \"ok_pixels\": {},\n  \"error_pixels\": {},\n  \"n_pixels_with_any_metric\": {},\n  \"duration_seconds\": {}\n}}\n",
         outputs.summary.run_id,
         outputs.summary.n_pixels,
         outputs.summary.ok_pixels,
         outputs.summary.error_pixels,
+        outputs.n_pixels_with_any_metric,
         outputs.summary.duration_seconds,
     );
     std::fs::write(sidecar_dir.join("run.json"), body).map_err(|source| CoreError::OutputDir {

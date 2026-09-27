@@ -140,12 +140,29 @@ pub struct RunSummary {
     pub run_id: String,
     /// Total pixels the streaming runner attempted.
     pub n_pixels: usize,
-    /// Pixels that produced finite metric values for every requested
-    /// metric.
+    /// Pixels that produced finite metric values for **every**
+    /// requested metric.
+    ///
+    /// On real gappy data this is legitimately 0 whenever one comparison
+    /// is thinner than the others: the pixel must be complete for *all*
+    /// metrics and *all* comparisons to count. It is **not** an error
+    /// signal — see [`RunOutputs::n_pixels_with_any_metric`] for the
+    /// "did this run produce anything at all" counter.
+    ///
+    /// [`RunOutputs::n_pixels_with_any_metric`]: crate::stream::RunOutputs::n_pixels_with_any_metric
     pub ok_pixels: usize,
-    /// Pixels that hit at least one [`CoreError::Numerical`] (the
-    /// kernel continues; the failed pixel's slot is `NaN` in the
-    /// output zarr).
+    /// Pixels that did **not** produce finite values for every requested
+    /// metric — i.e. `n_pixels - ok_pixels`. This is a partition, not an
+    /// error count: insufficient data is counted here, because a pixel
+    /// whose slot is `NaN` in the output zarr is a pixel that cannot be
+    /// used downstream.
+    ///
+    /// (Task 69, 2026-09-26: this previously claimed to count pixels that
+    /// "hit at least one [`CoreError::Numerical`]", but that variant is
+    /// never constructed anywhere in the kernel, so the documented meaning
+    /// and the implementation's `any_err` flag disagreed. The
+    /// implementation's partition is the accurate description and is what
+    /// is documented here now.)
     pub error_pixels: usize,
     /// Wall-clock seconds between the first pixel job starting and
     /// the last pixel job finishing.
@@ -188,7 +205,10 @@ pub const DEFAULT_BOOTSTRAP_SEED: u64 = 0xC0FFEE;
 /// Per-pixel numerical failures are **not** an error — they show
 /// up in [`RunSummary::error_pixels`] and as `NaN` slots in the
 /// output zarr. This is by design (see SPEC-rust-core.md §
-/// Streaming runner: continue-on-error).
+/// Streaming runner: continue-on-error). Note that
+/// [`RunSummary::error_pixels`] therefore counts "not fully scorable",
+/// not "kernel failure"; `.q4r/run.json` carries
+/// `n_pixels_with_any_metric` to separate the two.
 pub fn run(config: ValidationConfig, output: &Path) -> CoreResult<RunSummary> {
     // Top-level wiring: validate config, run the streaming
     // pipeline, atomically write the result store, return summary.

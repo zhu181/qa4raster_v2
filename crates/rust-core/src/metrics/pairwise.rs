@@ -23,11 +23,21 @@ pub fn pearson_r(x: &[f64], y: &[f64]) -> f64 {
     stats::pearson_r(x, y)
 }
 
-/// Spearman rank correlation: Pearson on ranks. `NaN` for `n < 2`.
+/// Spearman rank correlation: Pearson on ranks. `NaN` for `n < 2`, for
+/// zero rank variance, and — per `specs/SPEC-rust-core.md`
+/// § Missing-data (NaN) policy — whenever any element of either input
+/// is `NaN`.
+///
+/// The NaN guard **must** precede [`ranks`]. `ranks` detects ties with
+/// `==`, and `NaN == NaN` is `false`, so a NaN is never grouped with
+/// anything: it gets its own singleton rank group and is assigned a
+/// distinct rank. An all-NaN column therefore ranks to `[1, 2, …, n]` on
+/// *both* sides, and `pearson_r` on those ranks returns exactly `1.0` —
+/// a perfect correlation computed from entirely missing data (Task 68).
 #[must_use]
 pub fn spearman_r(x: &[f64], y: &[f64]) -> f64 {
     let n = x.len();
-    if n != y.len() || n < 2 {
+    if n != y.len() || n < 2 || super::stats::any_nan(x, y) {
         return f64::NAN;
     }
     // Rank via argsort of argsort (1-based, fractional-rank averaging
@@ -189,7 +199,10 @@ pub fn aad(x: &[f64], y: &[f64]) -> f64 {
 #[must_use]
 pub fn mad(x: &[f64], y: &[f64]) -> f64 {
     let n = x.len();
-    if n != y.len() || n == 0 {
+    // Median-based, so NaN does not propagate on its own: `stats::median`
+    // sorts, and a NaN comparator is never selected as the median. Guard
+    // explicitly per SPEC-rust-core.md § Missing-data (NaN) policy.
+    if n != y.len() || n == 0 || super::stats::any_nan(x, y) {
         return f64::NAN;
     }
     let mut diffs: Vec<f64> = x.iter().zip(y).map(|(a, b)| (a - b).abs()).collect();
@@ -457,5 +470,120 @@ mod tests {
     fn index_of_agreement_identity_is_one() {
         let x = [1.0, 2.0, 4.0, 7.0, 11.0];
         assert!((index_of_agreement(&x, &x) - 1.0).abs() < 1.0e-12);
+    }
+
+    // -----------------------------------------------------------------
+    // NaN propagation (SPEC-rust-core.md § Missing-data (NaN) policy,
+    // Resolved Decision #12). Task 68.
+    //
+    // Every pairwise metric must return NaN if ANY element of either
+    // operand is NaN. `&&f64::NAN` and NaN arithmetic propagate on their
+    // own, but the rank/order-based metrics do not: a rank helper that
+    // detects ties with `==` gives each NaN its own singleton rank and
+    // can manufacture a perfect correlation out of pure missing data.
+    // -----------------------------------------------------------------
+
+    /// A `(name, metric function)` row of the NaN-propagation table.
+    type ScalarMetric = (&'static str, fn(&[f64], &[f64]) -> f64);
+
+    /// All-NaN on both sides, and NaN on exactly one side only.
+    #[test]
+    fn every_pairwise_metric_propagates_nan() {
+        let nan4 = [f64::NAN; 4];
+        let num4 = [1.0, 2.0, 3.0, 4.0];
+        // `(name, closure)` for every metric that returns a single f64.
+        let scalar_metrics: [ScalarMetric; 12] = [
+            ("pearson_r", pearson_r),
+            ("spearman_r", spearman_r),
+            ("kendall_tau", kendall_tau),
+            ("bias", bias),
+            ("rmsd", rmsd),
+            ("ubrmsd", ubrmsd),
+            ("nrmsd", nrmsd),
+            ("aad", aad),
+            ("mad", mad),
+            ("msd", msd),
+            ("nash_sutcliffe", nash_sutcliffe),
+            ("index_of_agreement", index_of_agreement),
+        ];
+
+        for (name, f) in scalar_metrics {
+            // Both sides all-NaN: this is the case that returned exactly
+            // 1.0 for `spearman_r` before the fix.
+            assert!(
+                f(&nan4, &nan4).is_nan(),
+                "{name}: all-NaN input must be NaN (got {})",
+                f(&nan4, &nan4)
+            );
+            // NaN on the x side only.
+            let x = [1.0, 2.0, f64::NAN, 4.0];
+            assert!(
+                f(&x, &num4).is_nan(),
+                "{name}: NaN in x must propagate (got {})",
+                f(&x, &num4)
+            );
+            // NaN on the y side only.
+            let y = [1.0, 2.0, 3.0, f64::NAN];
+            assert!(
+                f(&num4, &y).is_nan(),
+                "{name}: NaN in y must propagate (got {})",
+                f(&num4, &y)
+            );
+            // A single NaN at position 0 must also propagate.
+            let x0 = [f64::NAN, 2.0, 3.0, 4.0];
+            assert!(
+                f(&x0, &num4).is_nan(),
+                "{name}: NaN at index 0 must propagate (got {})",
+                f(&x0, &num4)
+            );
+        }
+
+        // mse_decomposition returns 4 slots; all must be NaN.
+        let mse = mse_decomposition(&nan4, &nan4);
+        assert!(
+            mse.iter().all(|v| v.is_nan()),
+            "mse_decomposition: all-NaN input must be all-NaN (got {mse:?})"
+        );
+        let mse_one_side = mse_decomposition(&[1.0, 2.0, f64::NAN, 4.0], &num4);
+        assert!(
+            mse_one_side.iter().all(|v| v.is_nan()),
+            "mse_decomposition: NaN in x must propagate (got {mse_one_side:?})"
+        );
+    }
+
+    /// The specific regression: an all-NaN column must not rank to
+    /// `[1, 2, …, n]` and correlate with itself.
+    #[test]
+    fn spearman_r_all_nan_is_not_one() {
+        let nan7 = [f64::NAN; 7];
+        let got = spearman_r(&nan7, &nan7);
+        assert!(
+            got.is_nan(),
+            "spearman_r on an all-NaN column returned {got}; the \
+             Task 68 defect returned exactly 1.0 here because ranks() \
+             treats each NaN as its own tie group"
+        );
+    }
+
+    /// A partially-NaN column must not silently score on the surviving
+    /// ranks either — the policy is propagate, not omit.
+    #[test]
+    fn spearman_r_partial_nan_does_not_mask_the_gap() {
+        // Without NaN this is a perfect positive correlation.
+        let x = [1.0, 2.0, 3.0, 4.0];
+        let y = [10.0, 20.0, 30.0, 40.0];
+        assert!((spearman_r(&x, &y) - 1.0).abs() < 1.0e-12);
+        // Introduce one gap: the whole metric must go NaN, not 0.8.
+        let x_gap = [1.0, 2.0, f64::NAN, 4.0];
+        assert!(spearman_r(&x_gap, &y).is_nan());
+    }
+
+    /// Guard against the guard: clean input must still compute.
+    #[test]
+    fn nan_guard_does_not_break_clean_input() {
+        let x = [1.0, 2.0, 4.0, 7.0, 11.0];
+        assert!((pearson_r(&x, &x) - 1.0).abs() < 1.0e-12);
+        assert!((spearman_r(&x, &x) - 1.0).abs() < 1.0e-12);
+        assert!((kendall_tau(&x, &x) - 1.0).abs() < 1.0e-12);
     }
 }

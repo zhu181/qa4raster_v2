@@ -99,6 +99,13 @@ The divergence ADRs at the time of writing:
 These are reflected in the tables below. Every other metric's
 **Reference** is `pytesmo`.
 
+Independently of those divergences, **NaN handling is uniform across
+every metric in the pairwise family**: any NaN in either operand yields
+NaN, and the guard runs before any ranking (ADR-0037). This matches
+scipy's `nan_policy='propagate'` default for `spearmanr` / `kendalltau`,
+so it introduces no divergence and is deliberately absent from the list
+above.
+
 ## Pairwise metrics
 
 The pairwise family computes one value per (pixel, comparison) pair
@@ -112,9 +119,9 @@ value column byte-for-byte.
 | Name                 | Shape tag | Pixel-batch shape | Reference                                        | Notes |
 |----------------------|-----------|-------------------|--------------------------------------------------|-------|
 | `pearson_r`          | `scalar`  | `(N,)`            | pytesmo                                         |       |
-| `spearman_r`         | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: scipy-style average ranks; `neo_qa4raster`'s PyTorch path uses ordinal ranks and diverges from pytesmo on tied data. |
-| `kendall_tau`        | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: scipy-style τ-b; `neo_qa4raster` uses hand-rolled O(N²) concordance that diverges on tied ranks. |
-| `bias`               | `scalar`  | `(N,)`            | pytesmo                                         | Mean error (comparison − reference). |
+| `spearman_r`         | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: scipy-style average ranks; `neo_qa4raster`'s PyTorch path uses ordinal ranks and diverges from pytesmo on tied data. NaN: **propagate** (any NaN → NaN) per ADR-0037. |
+| `kendall_tau`        | `scalar`  | `(N,)`            | per-metric simpler-Python ref + ADR-0014         | Tie-handling: scipy-style τ-b; `neo_qa4raster` uses hand-rolled O(N²) concordance that diverges on tied ranks. NaN: **propagate** per ADR-0037 (it previously dropped NaN pairs). |
+| `bias`               | `scalar`  | `(N,)`            | pytesmo                                         | Mean error (comparison − reference). NaN: propagate per ADR-0037. |
 | `rmsd`               | `scalar`  | `(N,)`            | pytesmo                                         | Root-mean-square deviation. |
 | `ubrmsd`             | `scalar`  | `(N,)`            | pytesmo                                         | Unbiased RMSD (after bias removal). |
 | `mse_decomposition`  | `tuple4`  | `(N, 4)`          | pytesmo                                         | The 4-tuple is `(mse, mse_corr, mse_bias, mse_var)` — pytesmo's **documented return order** (ADR-0033). The only pairwise metric that is not a scalar. Index 0 is the MSE itself; index 0 is also the only component the result zarr stores (the streaming runner reads slot 0 only). |

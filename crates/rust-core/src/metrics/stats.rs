@@ -158,6 +158,23 @@ pub fn drop_nans(x: &[f64]) -> Vec<f64> {
 }
 
 // ---------------------------------------------------------------------------
+// Shared NaN policy
+// ---------------------------------------------------------------------------
+
+/// True if any element of either slice is `NaN`.
+///
+/// Implements the § Missing-data (NaN) policy of `specs/SPEC-rust-core.md`
+/// (Resolved Decision #12): every pairwise metric propagates NaN, so each
+/// entry point returns `NaN` when this is true. The check must run
+/// **before** any ranking or sorting — order-based helpers assign NaN an
+/// arbitrary position, which is how Task 68 manufactured a correlation of
+/// exactly `1.0` from an all-NaN column.
+#[must_use]
+pub fn any_nan(x: &[f64], y: &[f64]) -> bool {
+    x.iter().chain(y).any(|v| v.is_nan())
+}
+
+// ---------------------------------------------------------------------------
 // Pearson product-moment correlation
 // ---------------------------------------------------------------------------
 
@@ -205,7 +222,8 @@ pub fn pearson_r(x: &[f64], y: &[f64]) -> f64 {
 ///
 /// Returns `NaN` when:
 /// - either input has fewer than 2 elements,
-/// - any element is `NaN`,
+/// - any element of either input is `NaN` (propagate, per
+///   `specs/SPEC-rust-core.md` § Missing-data (NaN) policy),
 /// - the inputs are perfectly rank-correlated (`|τ| == 1`) and `n < 4`.
 ///
 /// Algorithm: count `(concordant, discordant)` pairs via Knight's
@@ -213,16 +231,16 @@ pub fn pearson_r(x: &[f64], y: &[f64]) -> f64 {
 #[must_use]
 pub fn kendall_tau(x: &[f64], y: &[f64]) -> f64 {
     let n = x.len();
-    if n != y.len() || n < 2 {
+    if n != y.len() || n < 2 || any_nan(x, y) {
         return f64::NAN;
     }
-    // Drop NaNs (matches scipy: nan_policy='omit' default).
-    let mut pairs: Vec<(f64, f64)> = x
-        .iter()
-        .zip(y)
-        .filter(|(a, b)| !a.is_nan() && !b.is_nan())
-        .map(|(&a, &b)| (a, b))
-        .collect();
+    // No NaN filtering here: the guard above already rejected any NaN,
+    // so the pairs are exactly the inputs. This previously dropped NaN
+    // pairs and scored on the survivors, citing "scipy's
+    // `nan_policy='omit'` default" — which was wrong. scipy defaults to
+    // `'propagate'` for `kendalltau` (verified against scipy 1.17.1), so
+    // dropping was itself the divergence (see Resolved Decision #12).
+    let mut pairs: Vec<(f64, f64)> = x.iter().copied().zip(y.iter().copied()).collect();
     let m = pairs.len();
     if m < 2 {
         return f64::NAN;

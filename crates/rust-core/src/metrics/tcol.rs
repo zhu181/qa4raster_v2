@@ -44,11 +44,23 @@ impl TcolResult {
 /// All-NaN result on:
 /// - empty / non-equal-length inputs,
 /// - `ref_ind` outside `{0, 1, 2}`,
-/// - `n < 2`.
+/// - `n < 2`,
+/// - **any `NaN` in any of `x`, `y`, `z`** (propagate, per
+///   `specs/SPEC-rust-core.md` § Missing-data (NaN) policy / ADR-0037).
 #[must_use]
 pub fn tcol(x: &[f64], y: &[f64], z: &[f64], ref_ind: usize) -> TcolResult {
     let n = x.len();
     if n != y.len() || n != z.len() || n < 2 || ref_ind > 2 {
+        return TcolResult::nan();
+    }
+    // NaN propagate (ADR-0037). Without this guard `tcol` computes on
+    // all-NaN columns — the streaming runner hands it the raw aligned
+    // columns, so a pixel with no data has length `T` but every value
+    // NaN, which passes the `n < 2` check above. The arithmetic then
+    // yields degenerate *finite-looking* output (beta == 1.0,
+    // err_std_scaled == 0.0) plus `snr == +inf`, i.e. a confident result
+    // from no data at all — the same defect class as Task 68.
+    if crate::metrics::stats::any_nan(x, y) || crate::metrics::stats::any_nan(x, z) {
         return TcolResult::nan();
     }
     // Covariance matrix (3x3), ddof=1.
@@ -142,6 +154,70 @@ mod tests {
         assert!(tcol(&[1.0], &[1.0], &[1.0], 0).snr[0].is_nan());
         assert!(tcol(&[1.0, 2.0], &[1.0], &[1.0, 2.0], 0).snr[0].is_nan());
         assert!(tcol(&[1.0, 2.0], &[1.0, 2.0], &[1.0, 2.0], 3).snr[0].is_nan());
+    }
+
+    /// ADR-0037 / Task 68 (found on the real tcol run): NaN must
+    /// propagate, in *any* of the three operands.
+    ///
+    /// The bug this pins: the streaming runner passes raw aligned
+    /// columns, so a pixel with no data arrives as a length-`T` all-NaN
+    /// triple. `n < 2` passes, the arithmetic runs on NaN, and the result
+    /// was `beta == 1.0`, `err_std_scaled == 0.0`, `snr == +inf` for
+    /// **every one of 1 608 531 pixels** including the 573 625 with zero
+    /// triple observations — a confident-looking result from no data.
+    #[test]
+    fn nan_in_any_operand_propagates() {
+        let nan4 = [f64::NAN; 4];
+        let num4 = [1.0, 2.0, 3.0, 4.0];
+
+        // All three all-NaN — the real-world case.
+        let all_nan = tcol(&nan4, &nan4, &nan4, 0);
+        assert!(all_nan.snr.iter().all(|v| v.is_nan()), "snr: {all_nan:?}");
+        assert!(
+            all_nan.err_std_scaled.iter().all(|v| v.is_nan()),
+            "err_std: {all_nan:?}"
+        );
+        assert!(all_nan.beta.iter().all(|v| v.is_nan()), "beta: {all_nan:?}");
+
+        // NaN in exactly one operand must also sink the whole triple.
+        let one_nan = [1.0, 2.0, f64::NAN, 4.0];
+        for (label, r) in [
+            ("x", tcol(&one_nan, &num4, &num4, 0)),
+            ("y", tcol(&num4, &one_nan, &num4, 0)),
+            ("z", tcol(&num4, &num4, &one_nan, 0)),
+        ] {
+            assert!(
+                r.snr.iter().all(|v| v.is_nan()),
+                "NaN in {label} must propagate to snr (got {:?})",
+                r.snr
+            );
+            assert!(
+                r.err_std_scaled.iter().all(|v| v.is_nan()),
+                "NaN in {label} must propagate to err_std (got {:?})",
+                r.err_std_scaled
+            );
+            assert!(
+                r.beta.iter().all(|v| v.is_nan()),
+                "NaN in {label} must propagate to beta (got {:?})",
+                r.beta
+            );
+        }
+    }
+
+    /// The guard must not disturb clean input.
+    #[test]
+    fn nan_guard_preserves_clean_tcol() {
+        let x = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let y = [1.1, 1.9, 3.2, 3.8, 5.1, 5.9];
+        let z = [0.9, 2.2, 2.8, 4.1, 4.9, 6.2];
+        let r = tcol(&x, &y, &z, 0);
+        assert_eq!(r.beta[0], 1.0, "beta[ref_ind] is 1.0 by construction");
+        assert!(r.snr.iter().all(|v| v.is_finite()), "snr: {:?}", r.snr);
+        assert!(
+            r.err_std_scaled.iter().all(|v| v.is_finite()),
+            "err_std: {:?}",
+            r.err_std_scaled
+        );
     }
 
     #[test]

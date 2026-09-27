@@ -106,6 +106,46 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **`rust-core`: `tcol` computed a confident result from no data.**
+  `tcol()`'s guard was `n < 2 || ref_ind > 2` with **no** NaN check, and
+  the runner passes raw aligned columns — so a pixel with no data
+  arrived as a full-length all-NaN triple, passed the length test, and
+  the arithmetic ran on NaN. Triple collocation then returned
+  `beta == 1.0`, `err_std_scaled == 0.0` and `snr == +inf` for **every
+  one of 1 608 531 pixels**, including the **573 625** with zero triple
+  observations; because `snr` was `+inf` the run also reported
+  `n_pixels_with_any_metric: 0`, so output that looked fully populated
+  with confident numbers was in fact entirely unusable. Fixed by the same
+  NaN-propagate guard as `spearman_r` (ADR-0037), now checking all three
+  operands.
+- **`rust-core`: `spearman_r` invented a correlation from missing
+  data.** `ranks()` detects ties with `==`, and `NaN == NaN` is
+  `false`, so every NaN became its own singleton rank group and was
+  assigned a distinct rank. An all-NaN column therefore ranked to
+  `[1, 2, …, n]` on both operands and `pearson_r` on those ranks
+  returned exactly `1.0`. On the first real cross-validation run
+  (NSMC × FY-3C, 2017-01-01..07) `spearman_r` was finite for
+  **1 604 274 of 1 608 531** pixels (99.7 %), including **287 409**
+  all-NaN pixels reporting `1.0`. Every metric now **propagates** NaN
+  with the guard applied before any ranking (ADR-0037); `mad` had the
+  same defect via `median` and is fixed too. `kendall_tau` previously
+  dropped NaN pairs, citing a `scipy` default of `nan_policy='omit'`
+  that does not exist — scipy defaults to `'propagate'` for both
+  `spearmanr` and `kendalltau` — and now propagates as well. No pinned
+  reference value moved: the ref-test fixtures contain no NaN, which is
+  exactly why no gate caught this, so a NaN-bearing integration fixture
+  was added.
+- **`rust-core`: `ok_pixels` / `error_pixels` read as total failure on
+  healthy sparse data.** The two fields partition `n_pixels` (`ok` =
+  every requested metric finite), so on real gappy data `ok_pixels` is
+  legitimately `0` and `error_pixels` legitimately all of them — but
+  the docs claimed `error_pixels` counted `CoreError::Numerical`, a
+  variant that is never constructed, and the CLI logged it as
+  `"0/1608531 ok, 1608531 errors"` while 41 232 pixels held correct
+  metrics. `.q4r/run.json` now also carries
+  `n_pixels_with_any_metric`, and the CLI reports "pixels fully
+  scorable … with at least one metric". `RunSummary` itself is
+  unchanged, so no consumer breaks.
 - **`convert`: the SMAP (`hdf5_smap`) read path misindexed every
   pixel.** The HDF5 flat-index branch inside `_read_native` was gated
   on `arr.ndim != 2`, but SMAP's `soil_moisture` *is* 2-D

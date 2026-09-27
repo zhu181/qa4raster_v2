@@ -52,6 +52,44 @@ ADR-0031 #8), not multi-dimensional.
 - Exposes a stable Rust API for `pyo3-bindings` to wrap; this API is
   a separate `pub` surface from internal modules.
 
+### Missing-data (NaN) policy
+
+**Every metric propagates NaN.** If any element of any operand is NaN,
+the metric returns `NaN`. This is a hard contract, not an implementation
+detail: it applies to the rank-based metrics exactly as it does to the
+arithmetic ones, and to triple collocation as well as the pairwise
+family.
+
+- **Rationale.** `convert` and `align` use NaN for "no observation at
+  this timestep" (see `SPEC-align.md` § Aligned Zarr Shape). A metric that
+  silently reinterprets those gaps is reporting on data that does not
+  exist. NaN is therefore contagious by design, and a pixel is scored only
+  where **every** operand is valid at **every** timestep in the window.
+  The streaming runner passes raw aligned columns to the kernels, so a
+  pixel with no data arrives as a full-length all-NaN column: length
+  checks alone (`n < 2`) do **not** catch it, which is how both Task 68
+  defects (pairwise and tcol) survived.
+- **scipy agreement.** `scipy.stats.spearmanr` and
+  `scipy.stats.kendalltau` both default to `nan_policy='propagate'`, under
+  which an all-NaN input returns `NaN` (verified against scipy 1.17.1).
+  Propagate is consequently the pytesmo/scipy-consistent choice and adds
+  no new divergence to record in `specs/SCHEMA.md`.
+- **Rank metrics must never rank NaN.** `NaN` compares neither equal nor
+  ordered to anything, so a rank helper that detects ties with `==` or
+  orders with `partial_cmp(..).unwrap_or(Equal)` will assign NaNs
+  *distinct, arbitrary ranks* and manufacture a correlation from missing
+  data. The guard must run **before** ranking. This defect is recorded as
+  Task 68 and was live in `spearman_r`.
+- **Not "omit".** Scoring on the available (NaN-dropped) pairs is a
+  rejected alternative — see § Resolved Decisions #12. It is deliberately
+  not implemented anywhere in the kernel, so that no two metrics can
+  disagree about whether a pixel was scored.
+
+Because the policy is uniform, per-metric finite counts on a sparse store
+are expected to be *comparable* rather than differing by orders of
+magnitude. A grossly larger count for one metric is the signature of a
+NaN-handling defect, not of a better metric.
+
 ### Out of scope (for this module)
 
 - Reading raw HDF5 / NetCDF / ISMN files. That belongs to `convert`.
@@ -521,6 +559,34 @@ resolved by user confirmation:
     not learn a new tensor rank and the public API
     (`ValidationConfig`, `DatasetRef`) is unchanged.
 
+12. **NaN handling: (A) propagate, uniformly.** Any NaN in either operand
+    makes the metric `NaN` (§ Missing-data (NaN) policy), with the guard
+    applied *before* any ranking. Decided 2026-09-26 while fixing Task 68.
+    This is appended rather than inserted so that the existing
+    `decision #N` cross-references in this spec and in
+    `crates/rust-core/src/stream/mod.rs` keep pointing at the same
+    decisions — the numbering is effectively append-only.
+    - **(B) "omit" — drop NaN pairs, then require ≥2 — was rejected.**
+      It is standard practice in some tooling and the sibling
+      `kendall_tau` had been doing it, and it would have raised the
+      scored-pixel count on the Task 65 satellite × satellite run from
+      41 230 to roughly 1.6 M. It was rejected anyway because (i) it
+      silently changes what a pixel *means* — no longer "both products
+      observed at the same times" but "whatever pairs happened to
+      survive" — so a highly gappy pixel would score as confidently as a
+      complete one; (ii) it contradicts scipy's `'propagate'` default for
+      `spearmanr` / `kendalltau`; (iii) it would have to be applied to
+      `pearson_r` / `bias` / `rmsd` / `ubrmsd` as well, moving every
+      metric's values and finite count in one step; and (iv) the yield
+      problem it solves is better addressed by improving window /
+      compositing coverage in `convert` than by scoring on thinner data.
+      If omit is ever wanted it belongs behind an explicit per-run
+      option with its own ADR — never as an implicit per-metric accident,
+      which is exactly how Task 68 arose.
+    - **Per-metric NaN policies were rejected outright.** Letting each
+      metric decide produced the defect this decision resolves: four
+      metrics propagated, one dropped NaN pairs, and one did neither.
+
 ## Handoff
 
 Downstream specs that consume this module's contract:
@@ -571,6 +637,52 @@ follows its own spec approval.
   `DatasetRef`, `MetricSpec`) is unchanged. The per-pixel-batch
   streaming model (decision #4) and the metric catalog
   (`specs/SCHEMA.md` / ADR-0029) are unchanged.
+- Task 68 (2026-09-26): **NaN policy pinned to "propagate" and a
+  `spearman_r` correctness defect fixed.** § Missing-data (NaN) policy is
+  new and Resolved Decision #12 records it (appended, not inserted, so
+  existing `decision #N` references stay valid): every pairwise metric
+  returns `NaN` if any element of either operand is NaN, and the guard
+  runs *before* any ranking. Previously no policy was stated and the
+  kernel was incoherent — `pearson_r` / `bias` / `rmsd` / `ubrmsd`
+  propagated, `kendall_tau` explicitly dropped NaN pairs, and
+  `spearman_r` did neither: `ranks()` detected ties with `==`, so each
+  NaN became its own singleton rank group and an all-NaN column ranked to
+  `[1, 2, …, n]` on both sides, making `pearson_r` on the ranks return
+  exactly `1.0`. On the first real satellite × satellite run
+  (`nsmc` × `fy3c`, 2017-01-01..07) that produced a spurious finite
+  `spearman_r` for 1 604 274 of 1 608 531 pixels — 99.7 % — including
+  287 409 all-NaN pixels reporting `1.0`. Changes:
+  `pairwise::spearman_r` (and every other pairwise entry point) takes the
+  shared propagate guard; `stats::kendall_tau`'s NaN-dropping filter is
+  removed, since "scipy's default is `nan_policy='omit'`" was factually
+  wrong — scipy defaults to `'propagate'` for both `spearmanr` and
+  `kendalltau` (verified against scipy 1.17.1), so dropping NaNs was
+  itself the divergence. The public API (`ValidationConfig`,
+  `DatasetRef`, `MetricSpec`, `run`) is unchanged; only metric *values*
+  on NaN-bearing input move, and the ref-test fixtures contain no NaN, so
+  no existing pinned value changed.
+- Task 69 (2026-09-26): `ok_pixels` / `error_pixels` documented
+  accurately and the missing health signal added. The two fields are a
+  **partition of `n_pixels`** — `ok` = "produced finite values for every
+  requested metric", `error` = "not ok" — and the implementation was
+  already consistent with that; the *documentation* was not. It claimed
+  `error_pixels` counted pixels that "hit at least one
+  `CoreError::Numerical`", but that variant is never constructed anywhere
+  in the kernel, so the stated and actual meanings disagreed. On real
+  gappy data `ok_pixels` is legitimately 0 (a pixel must be complete for
+  *all* metrics and *all* comparisons) and `error_pixels` legitimately
+  all of them, so `.q4r/run.json` for the satellite × satellite run read
+  `ok_pixels: 0, error_pixels: 1608531` while 41 232 pixels held
+  `pearson_r` / `rmsd` / `ubrmsd` values correct to 1e-16 — a successful
+  run indistinguishable from a broken one, which is the defect this task
+  resolves. Changes: `RunOutputs` gains
+  `n_pixels_with_any_metric` (pixels where at least one requested metric
+  came back finite), emitted as an additive field in `.q4r/run.json`;
+  the `RunSummary` doc comments and `SPEC-pyo3-bindings.md`'s
+  `CoreError::Numerical` row are corrected to describe the partition.
+  `RunSummary` itself — the pyo3 surface — is **unchanged**, so no
+  consumer breaks and the pinned `ok_pixels + error_pixels == n_pixels`
+  invariant still holds.
 - Task 43 (2025): `serde_json = "1.0"` added as a direct dependency
   (see § Tech Stack) to parse the `.q4r/land_mask.json` sidecar; it
   was already a transitive dep in `Cargo.lock`, so no new crate

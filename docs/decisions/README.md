@@ -106,6 +106,8 @@ references and supersedes the old one (use the `Supersedes` /
 
 | 0036 | [`align` owns spatial identity resolution, keyed on `land_pixel_id`, so a point reference can pair with a raster comparison](0036-align-spatial-identity-resolution.md) | `specs/SPEC-align.md` rev C § Spatial identity resolution + Resolved Decisions #4; `specs/SPEC.md` `align` capability row |
 
+| 0037 | [NaN propagates through every metric](0037-nan-policy-propagate.md) | `specs/SPEC-rust-core.md` § Missing-data (NaN) policy + Resolved Decisions #12; `specs/SCHEMA.md` `spearman_r` / `kendall_tau` / `mad` rows |
+
 > **Note — ADR numbering.** `0034` was assigned to the vendoring decision
 > above, which was originally written as a second `0030` by a different
 > workstream. The tcol `err_std * beta` ADR keeps `0030`: it is the more

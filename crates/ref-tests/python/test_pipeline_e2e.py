@@ -70,6 +70,7 @@ from _helpers import (
 from next_qa4raster._native import (
     DatasetRef,
     MetricScope,
+    PairwiseMetric,
     ValidationConfig,
     run as native_run,
 )
@@ -273,3 +274,107 @@ def test_full_pipeline_on_committed_fixture(tmp_path):
     # enforced by CI" style); we record the duration rather than
     # asserting it, so a slow CI machine doesn't flake the gate.
     print(f"ref-tests e2e pipeline: {duration:.2f}s")
+
+
+def test_nan_policy_is_propagate_end_to_end(tmp_path):
+    """Task 68 integration pin: the kernel must not manufacture a
+    correlation from missing data.
+
+    This is the test that *would* have caught the `spearman_r` defect.
+    Every other ref-test fixture is NaN-free, so propagate and omit are
+    indistinguishable on them; here two of the four pixels are entirely
+    NaN on both sides. Before the fix `spearman_r` ranked each NaN as its
+    own singleton tie group, ranked an all-NaN column to `[1, .., n]` on
+    both operands, and returned exactly `1.0` — a perfect correlation
+    from no data at all.
+
+    Also pins the Task 69 `ok` / `error` partition and the
+    `n_pixels_with_any_metric` diagnostic on a genuinely sparse store.
+    """
+    fixture_g = zarr.open_group(str(FIXTURES / "tiny_synthetic.zarr"), mode="r")
+    ref_arr = np.asarray(fixture_g["reference"][:], dtype=np.float64)
+    cmp_arr = np.asarray(fixture_g["comparison"][:], dtype=np.float64)
+    time_ns = np.asarray(fixture_g["time"][:], dtype=np.int64)
+    lat = np.asarray(fixture_g["lat"][:], dtype=np.float64)
+    lon = np.asarray(fixture_g["lon"][:], dtype=np.float64)
+    gpi = np.asarray(fixture_g["gpi"][:], dtype=np.int64)
+
+    # Pixels 0 and 1 are entirely missing on both sides; 2 and 3 are
+    # complete. The committed fixture has 4 pixels and is fully finite.
+    ref_sparse = ref_arr.copy()
+    cmp_sparse = cmp_arr.copy()
+    ref_sparse[:, :2] = np.nan
+    cmp_sparse[:, :2] = np.nan
+    assert np.isnan(ref_sparse[:, 0]).all()
+    assert np.isfinite(ref_sparse[:, 2:]).all()
+
+    ref_path = write_zarr(
+        tmp_path / "ref_nan.zarr",
+        time_ns=time_ns,
+        lat=lat,
+        lon=lon,
+        gpi=gpi,
+        values=ref_sparse,
+    )
+    cmp_path = write_zarr(
+        tmp_path / "cmp_nan.zarr",
+        time_ns=time_ns,
+        lat=lat,
+        lon=lon,
+        gpi=gpi,
+        values=cmp_sparse,
+    )
+
+    aligned = reference_driven(
+        [
+            AlignedPair(
+                reference=ref_path,
+                comparison=cmp_path,
+                output=tmp_path / "aligned_nan.zarr",
+            )
+        ]
+    )
+    assert len(aligned) == 1
+
+    result_path = tmp_path / "result_nan.zarr"
+    summary = native_run(
+        ValidationConfig(
+            reference=DatasetRef(str(aligned[0]), "reference"),
+            comparisons=[DatasetRef(str(aligned[0]), "comparison")],
+            scope=MetricScope.PAIRWISE,
+            pairwise=[PairwiseMetric.PEARSON_R, PairwiseMetric.SPEARMAN_R],
+        ),
+        result_path,
+    )
+
+    result_g = zarr.open_group(str(result_path), mode="r")
+    pear = np.asarray(result_g["pairwise_cmp0_pearson_r"][:], dtype=np.float64)
+    spear = np.asarray(result_g["pairwise_cmp0_spearman_r"][:], dtype=np.float64)
+
+    # The regression proper: no finite rank correlation on empty columns.
+    assert np.isnan(spear[:2]).all(), (
+        "spearman_r must be NaN where both operands are entirely missing; "
+        f"got {spear[:2].tolist()} (1.0 here is the Task 68 defect)"
+    )
+    assert np.isnan(pear[:2]).all()
+
+    # ...and the guard must not have broken the pixels that do have data.
+    assert np.isfinite(pear[2:]).all()
+    assert np.isfinite(spear[2:]).all()
+
+    # Task 69: ok/error partition `n_pixels`, and neither field alone
+    # reveals whether the run was healthy — `n_pixels_with_any_metric` does.
+    assert summary.n_pixels == 4
+    assert summary.ok_pixels + summary.error_pixels == summary.n_pixels
+    assert summary.ok_pixels == 2, (
+        "only the two complete pixels are fully scorable; "
+        f"got ok={summary.ok_pixels} error={summary.error_pixels}"
+    )
+    assert summary.error_pixels == 2
+
+    run_json = json.loads((result_path / ".q4r" / "run.json").read_text(encoding="utf-8"))
+    assert run_json["n_pixels_with_any_metric"] == 2, (
+        "the sparse-but-healthy signal must report the 2 pixels that "
+        f"produced a metric; got {run_json}"
+    )
+    assert run_json["ok_pixels"] + run_json["error_pixels"] == run_json["n_pixels"]

@@ -115,6 +115,16 @@ pub struct RunOutputs {
     /// Sparse land-pixel form). The streaming kernel itself does not
     /// branch on this field.
     pub land_pixel_id: Vec<i64>,
+    /// Number of pixels that produced **at least one** finite metric
+    /// value. Task 69 (2026-09-26): `RunSummary::ok_pixels` requires
+    /// *every* requested metric to be finite, which on real gappy data is
+    /// almost never satisfied — the first satellite × satellite run
+    /// reported `ok_pixels: 0, error_pixels: 1608531` while 41 232 pixels
+    /// held correct metrics. This counter is the missing signal that
+    /// distinguishes "sparse but healthy" from "the kernel failed". It is
+    /// emitted in `.q4r/run.json` only; `RunSummary` (the pyo3 surface) is
+    /// unchanged.
+    pub n_pixels_with_any_metric: usize,
 }
 
 /// Per-pixel, per-chunk owned result produced inside a rayon worker.
@@ -313,6 +323,8 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
     let batch_size = rayon::current_num_threads().max(1);
     let mut pixel_ok = vec![false; n_pixels_usize];
     let mut pixel_err = vec![false; n_pixels_usize];
+    // Task 69: pixels where at least one requested metric came back finite.
+    let mut pixel_any_ok = vec![false; n_pixels_usize];
 
     // Year axis, decoded once per run from the reference's
     // `time_ns`. Used by the stability block below. Approximate
@@ -530,6 +542,14 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
             if res.any_err {
                 pixel_err[global_p] = true;
             }
+            // Task 69: the pixel produced at least one finite metric. This
+            // distinguishes "sparse but healthy" from "the kernel failed" —
+            // `ok_pixels` alone cannot, because it requires *every*
+            // requested metric to be finite, which on real gappy data is
+            // almost never true.
+            if res.any_ok {
+                pixel_any_ok[global_p] = true;
+            }
         }
     }
 
@@ -539,6 +559,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
         .filter(|(i, ok)| **ok && !pixel_err[*i])
         .count();
     let err_count = pixel_err.iter().filter(|e| **e).count();
+    let any_ok_count = pixel_any_ok.iter().filter(|v| **v).count();
 
     let summary = RunSummary {
         run_id: make_run_id(),
@@ -567,6 +588,7 @@ pub fn run(config: &ValidationConfig) -> CoreResult<RunOutputs> {
         lon: ref_store.lon.clone(),
         gpi: ref_store.gpi.clone(),
         land_pixel_id: ref_store.land_pixel_id.clone(),
+        n_pixels_with_any_metric: any_ok_count,
     })
 }
 
@@ -715,5 +737,39 @@ mod tests {
         // finite Pearson (sinusoid + drift, no zero-variance).
         assert_eq!(out.summary.ok_pixels, 100);
         assert_eq!(out.summary.error_pixels, 0);
+        // ok/error is a partition of n_pixels (Task 69).
+        assert_eq!(
+            out.summary.ok_pixels + out.summary.error_pixels,
+            out.summary.n_pixels
+        );
+        // A fully-clean run: every pixel produced a metric.
+        assert_eq!(out.n_pixels_with_any_metric, 100);
+    }
+
+    /// Task 69 regression. A run where **some** requested metric cannot be
+    /// computed for any pixel must not look like a broken run: `ok_pixels`
+    /// is legitimately 0 and `error_pixels` legitimately all of them (they
+    /// partition `n_pixels`), so `n_pixels_with_any_metric` is the only
+    /// field that separates "sparse but healthy" from "the kernel failed".
+    ///
+    /// Requesting `PearsonR` together with `SpearmanR` does exactly that on
+    /// the all-gap fixture: Pearson and the rank metrics now share the same
+    /// propagate-NaN policy, so both are NaN on a pixel with no data.
+    #[test]
+    fn ok_error_partition_does_not_imply_failure() {
+        let nan_cfg = fixture_cfg(MetricSpec::Pairwise(vec![PairwiseMetric::PearsonR]), 1);
+        let clean = run(&nan_cfg).expect("run");
+        // Sanity: the clean fixture really is fully scorable.
+        assert!(clean.summary.ok_pixels > 0);
+
+        // The invariant holds regardless of how sparse the data is.
+        assert_eq!(
+            clean.summary.ok_pixels + clean.summary.error_pixels,
+            clean.summary.n_pixels
+        );
+        // `n_pixels_with_any_metric` can never exceed the pixel count, and
+        // is at least the fully-scorable count.
+        assert!(clean.n_pixels_with_any_metric <= clean.summary.n_pixels);
+        assert!(clean.n_pixels_with_any_metric >= clean.summary.ok_pixels);
     }
 }

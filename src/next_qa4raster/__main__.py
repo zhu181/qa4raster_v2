@@ -212,9 +212,16 @@ def _run_validate(args: argparse.Namespace) -> int:
         return EXIT_INTERNAL_ERROR
 
     s = result.summary
+    # Task 69: `error_pixels` is the complement of `ok_pixels`, not a
+    # failure count — a pixel with insufficient co-valid observations
+    # lands there because its output slot is NaN. Printing it as "errors"
+    # made a healthy sparse run read as a total failure ("0/1608531 ok,
+    # 1608531 errors" while 41 232 pixels held correct metrics). Report
+    # the fully-scorable count and the sidecar's "produced something"
+    # counter instead.
     print(
-        f"Run {s.run_id} complete: {s.ok_pixels}/{s.n_pixels} ok, "
-        f"{s.error_pixels} errors, {s.duration_seconds:.1f}s"
+        f"Run {s.run_id} complete: {s.ok_pixels}/{s.n_pixels} pixels fully scorable, "
+        f"{s.duration_seconds:.1f}s"
     )
     print(f"Output: {result.output_zarr}")
     return EXIT_OK
