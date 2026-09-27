@@ -177,6 +177,16 @@ Notes on the surface:
   east)` tuples respectively. The Python side does validation
   before crossing the FFI boundary; the Rust side trusts what it
   receives.
+- **`time_range` end bounds are normalised here, not in the kernel**
+  (ADR-0040). A bare date (`"2017-01-07"`, what `date.isoformat()`
+  produces and therefore what every config supplies) parses to midnight,
+  and the kernel's window is inclusive at both ends, so a bare end date
+  is expanded to `23:59:59.999999999` and a date range means the days
+  named. A bound carrying a time component keeps its exact-instant
+  meaning; the start bound stays at midnight. This belongs in the
+  binding because `TimeRange` carries only `{start_ns, end_ns}` — the
+  kernel cannot tell an intentional midnight boundary from a defaulted
+  one.
 - `RunSummary` is the only return value. Bulk metric data lives in
   the output zarr at `output/` — the Python caller opens it via
   `analysis-reader` after `run` returns. The binding does not

@@ -209,6 +209,25 @@ fn py_bootstrap_method_to_rust(m: crate::PyBootstrapMethod) -> AdapterResult<Rus
 /// and convert to nanoseconds-since-Unix-epoch. Validation errors
 /// become `CoreError::InvalidFilter`, which maps to `ValueError`
 /// (see `error.rs`).
+///
+/// **Bare-date end bounds are expanded to the end of that day
+/// (ADR-0040).** A bare date parses to midnight, and the kernel's window
+/// is inclusive at both ends, so `["2017-01-01", "2017-01-07"]` would
+/// otherwise select six whole days plus a single instant of the seventh.
+/// The end bound is therefore nudged to `23:59:59.999999999` when — and
+/// only when — the caller wrote a bare date. A bound carrying a time
+/// component keeps its exact-instant meaning, so a precise boundary is
+/// still expressible.
+///
+/// The **start** bound is deliberately left at midnight: that is already
+/// the beginning of the day, and expanding it backwards would silently
+/// pull in the previous day. Only the end was ambiguous, and only in the
+/// direction that loses data.
+///
+/// The kernel keeps a purely instant-based `[start_ns, end_ns]` contract
+/// (see `SPEC-rust-core.md` Resolved Decisions #8); this normalisation is
+/// the binding's job precisely because `TimeRange` carries no record of
+/// which bounds came from bare dates.
 pub(crate) fn parse_time_range(start_iso: &str, end_iso: &str) -> AdapterResult<TimeRange> {
     let start_ns = iso_to_unix_ns(start_iso).map_err(|e| {
         rust_core::error::CoreError::InvalidFilter(format!(
@@ -222,12 +241,30 @@ pub(crate) fn parse_time_range(start_iso: &str, end_iso: &str) -> AdapterResult<
             end_iso, e
         ))
     })?;
+    let end_ns = normalise_end_bound(end_iso, end_ns);
     if start_ns > end_ns {
         return Err(rust_core::error::CoreError::InvalidFilter(format!(
             "time_range start ({start_iso}) is after end ({end_iso})",
         )));
     }
     Ok(TimeRange { start_ns, end_ns })
+}
+
+/// Nanoseconds in a day. The end-of-day adjustment is `this - 1`, i.e.
+/// the last representable instant of the day.
+const NS_PER_DAY: i64 = 86_400 * 1_000_000_000;
+
+/// Apply ADR-0040: expand a bare-date end bound to the end of that day.
+///
+/// "Bare date" means the caller wrote no time component. Anything with a
+/// `T` (or a trailing `Z` / offset, which `iso_to_unix_ns` accepts only
+/// as part of a full timestamp) is left exactly as parsed.
+fn normalise_end_bound(end_iso: &str, end_ns: i64) -> i64 {
+    if end_iso.contains('T') {
+        end_ns
+    } else {
+        end_ns.saturating_add(NS_PER_DAY - 1)
+    }
 }
 
 /// Parse the `(south, west, north, east)` bbox tuple.
@@ -607,9 +644,73 @@ mod tests {
     #[test]
     fn parse_time_range_accepts_date_only() {
         let tr = parse_time_range("2020-01-01", "2020-12-31").unwrap();
-        // 2020 was a leap year; 366 days total.
+        // 2020 was a leap year; 366 days total. The end bound is expanded
+        // to the end of 2020-12-31 (ADR-0040), so the span is 365 days
+        // plus one nanosecond short of a further day — which still
+        // truncates to 365 whole days.
         let span_days = (tr.end_ns - tr.start_ns) / 86_400 / 1_000_000_000;
         assert_eq!(span_days, 365);
+        // The whole of the final day is inside the window.
+        assert_eq!(tr.end_ns % NS_PER_DAY, NS_PER_DAY - 1);
+    }
+
+    // -----------------------------------------------------------------
+    // ADR-0040: a bare-date end bound means the end of that day.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn bare_date_end_bound_is_expanded_to_end_of_day() {
+        let tr = parse_time_range("2017-01-01", "2017-01-07").unwrap();
+        let start_midnight = iso_to_unix_ns("2017-01-01").unwrap();
+        let end_midnight = iso_to_unix_ns("2017-01-07").unwrap();
+        assert_eq!(tr.start_ns, start_midnight, "start must stay at midnight");
+        assert_eq!(
+            tr.end_ns,
+            end_midnight + NS_PER_DAY - 1,
+            "bare end date must reach the last nanosecond of that day"
+        );
+        // The span is now a full 7 days (minus a nanosecond).
+        assert_eq!(tr.end_ns - tr.start_ns, 7 * NS_PER_DAY - 1);
+    }
+
+    #[test]
+    fn single_day_bare_date_range_covers_the_whole_day() {
+        let tr = parse_time_range("2017-01-01", "2017-01-01").unwrap();
+        assert_eq!(tr.end_ns - tr.start_ns, NS_PER_DAY - 1);
+    }
+
+    #[test]
+    fn full_timestamp_end_bound_keeps_its_exact_instant() {
+        // An explicit boundary must NOT be expanded — otherwise a caller
+        // could not express one at all.
+        let tr = parse_time_range("2017-01-01T00:00:00Z", "2017-01-07T06:00:00Z").unwrap();
+        assert_eq!(tr.end_ns, iso_to_unix_ns("2017-01-07T06:00:00Z").unwrap());
+        // A midnight timestamp is deliberately distinguishable from a
+        // bare date: the bare date covers the day, the timestamp does not.
+        let bare = parse_time_range("2017-01-01", "2017-01-07").unwrap();
+        let stamped = parse_time_range("2017-01-01", "2017-01-07T00:00:00Z").unwrap();
+        assert_eq!(bare.end_ns - stamped.end_ns, NS_PER_DAY - 1);
+    }
+
+    #[test]
+    fn end_bound_expansion_does_not_rescue_an_inverted_range() {
+        // 2017-01-08 still starts after 2017-01-07 ends, even expanded.
+        let err = parse_time_range("2017-01-08", "2017-01-07").unwrap_err();
+        assert!(matches!(err, rust_core::error::CoreError::InvalidFilter(_)));
+    }
+
+    #[test]
+    fn end_bound_expansion_admits_a_later_start_on_the_same_day() {
+        // Before ADR-0040 this was inverted (start 12:00 > end 00:00).
+        // It is now the second half of the 7th, which is what the caller
+        // asked for.
+        let tr = parse_time_range("2017-01-07T12:00:00Z", "2017-01-07").unwrap();
+        assert_eq!(tr.start_ns, iso_to_unix_ns("2017-01-07T12:00:00Z").unwrap());
+        assert_eq!(
+            tr.end_ns,
+            iso_to_unix_ns("2017-01-07").unwrap() + NS_PER_DAY - 1
+        );
+        assert!(tr.start_ns <= tr.end_ns);
     }
 
     #[test]

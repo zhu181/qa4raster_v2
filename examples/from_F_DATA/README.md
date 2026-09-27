@@ -19,13 +19,12 @@ share one time axis and can be aligned against each other. Only ISMN
 spans the full archive (2010-01-01..2018-12-31) and FY-3D is a
 single-day 2018-01-01 extract, so those two are the exceptions.
 
-`time_range` is **inclusive at both ends and the end bound is
-midnight**: `["2017-01-01", "2017-01-07"]` admits timesteps up to and
-including `2017-01-07T00:00:00`. For the midnight-stamped satellite
-stores that is exactly 7 rows, which is what the configs intend. On an
-hourly point reference the last day contributes only its first instant
-(145 ISMN rows rather than 168). This is under review as Task 74 — do
-not assume a date range means "the whole of the last day".
+`time_range` is **inclusive at both ends**, and a bare-date end bound
+means the **end of that day** (ADR-0040). So
+`["2017-01-01", "2017-01-07"]` is the seven whole days, which is what
+these configs intend. The start bound is midnight; a bound carrying a
+time component (`"2017-01-07T06:00:00"`) keeps its exact-instant meaning
+if you need a precise boundary.
 
 ## The three shapes
 

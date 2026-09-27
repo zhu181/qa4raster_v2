@@ -80,23 +80,31 @@ deliberately different:
   cannot be expressed as a runner-level pair compaction, so its drop and
   floor live in `metrics::tcol::tcol` (ADR-0038).
 
-- **Window semantics caveat.** `time_range` is inclusive at **both**
-  ends, and the end bound is midnight: `["2017-01-01", "2017-01-07"]`
-  admits timesteps up to and including `2017-01-07T00:00:00`, so on an
-  hourly point reference the last day contributes only its first instant
-  (145 ISMN rows, not the 168 a half-open reading implies). Satellite
-  axes are all midnight-stamped, so they are unaffected. This is
-  surprising enough to be worth a decision of its own and is filed as
-  Task 74.
+- **Window semantics.** `time_range` is inclusive at both ends
+  (`start_ns <= t <= end_ns`), and the **end bound is normalised to the
+  end of the day when it is a bare date** (ADR-0040). So
+  `["2017-01-01", "2017-01-07"]` means the seven whole days
+  `2017-01-01T00:00:00.000000000` through
+  `2017-01-07T23:59:59.999999999`, which is what a date range is
+  normally understood to mean. A bound that carries a time component
+  (`..."T06:00:00"`) keeps its exact-instant meaning, so an explicit
+  timestamp is still available when the boundary matters. The **start**
+  bound is *not* expanded: midnight is already the beginning of the day.
+  Before ADR-0040 a bare end date parsed to midnight and the range
+  admitted only the first instant of the final day, so a 7-day request on
+  an hourly axis silently selected 6 days plus one instant (145 ISMN rows
+  instead of 168). Midnight-stamped satellite axes were never affected,
+  which is why the defect survived as long as it did — every satellite ×
+  satellite window selected exactly the rows intended.
 - **Why available-case.** The aligned axis is a NaN-padded union of
   sources that sample at different rates. `align` is reference-driven and
   keeps the **whole** reference time axis, so on a satellite × ISMN run
-  the axis is 77 593 rows (145 in-window) while the satellite contributes
+  the axis is 77 593 rows (168 in-window) while the satellite contributes
   7 daily values, and ISMN reports roughly hourly. Requiring every
   timestep to be finite therefore cannot be satisfied by *any* station on
   *any* window, and lengthening the window makes it strictly worse. Under
-  propagate, shape (c) produced 0 pixels from 771 co-valid pairs, with
-  the best-covered station holding 84 of 145 valid rows — good data
+  propagate, shape (c) produced 0 pixels from 874 co-valid pairs, with
+  the best-covered station holding 107 of 168 valid rows — good data
   discarded entirely. On satellite × satellite it produced 2.6 % of land
   pixels. Available-case is also what pytesmo/pandas use for
   pairwise-complete statistics.
@@ -134,7 +142,7 @@ which pairs were used. The one case that actually occurs is **degenerate
 variance**: a correlation is `0/0` when either operand is constant over
 the available pairs, while `bias` / `rmsd` / `ubrmsd` stay well defined.
 On SMAP × ISMN that is exactly the gap observed — `pearson_r` /
-`spearman_r` finite on 13 of 56 stations against `bias` / `rmsd` /
+`spearman_r` finite on 14 of 56 stations against `bias` / `rmsd` /
 `ubrmsd` on 17 (24 vs 25 on FY-3B × ISMN), with every one of the extra
 pixels having a constant comparison series. Per-metric counts on a
 sparse store should therefore be read as equal *up to degeneracy*: a
@@ -575,6 +583,10 @@ resolved by user confirmation:
    computation: rank-based and Theil-Sen metrics operate on the
    filtered series, matching the semantics of "restrict analysis to
    this window". If `time_range` is `None`, behaviour is unchanged.
+   **Amended by ADR-0040:** the `end_ns` this decision receives is
+   already end-of-day-normalised for a bare date, in the binding's ISO
+   parser — the inclusive `[start_ns, end_ns]` contract here is
+   unchanged and still operates on exact instants.
    This supersedes the earlier note in the `TimeRange` docstring that
    the filter was "parsed but not yet consumed" by the runner.
 
@@ -628,7 +640,7 @@ resolved by user confirmation:
     yield problem "is better addressed by improving window / compositing
     coverage in `convert`". Two further runs falsified both halves.
     *First*, availability is not a property `convert` can supply: on
-    satellite × ISMN the aligned axis is 77 593 rows (145 in-window)
+    satellite × ISMN the aligned axis is 77 593 rows (168 in-window)
     against 7 daily satellite values, so requiring complete coverage
     cannot be met by **any** station on **any** window, and extending the
     window makes it strictly worse. Compositing therefore cannot rescue
@@ -639,10 +651,10 @@ resolved by user confirmation:
     is computed from an identical, well-defined observation set, and the
     finite counts agree up to the one legitimate exception — a
     correlation is `0/0` on a constant series while the deviation
-    metrics are not (measured: 13 vs 17 of 56 stations).
-    The measured effect is decisive: shape (c) produced 0 pixels from 771
-    co-valid pairs, with the best-covered station holding 84 of 145 valid
-    rows; available-case yields 13 of 56 SMAP stations and 24 of 56 FY-3B
+    metrics are not (measured: 14 vs 17 of 56 stations).
+    The measured effect is decisive: shape (c) produced 0 pixels from 874
+    co-valid pairs, with the best-covered station holding 107 of 168 valid
+    rows; available-case yields 14 of 56 SMAP stations and 24 of 56 FY-3B
     stations. The point about the *metric* diverging from scipy (old reason
     (ii)) is also now moot, because the divergence sits in the runner's
     pair selection rather than in the metric functions — they stay
@@ -723,8 +735,8 @@ follows its own spec approval.
   `align` keeps the whole reference axis (77 593 rows, 168 in-window)
   while the satellite supplies 7 daily values and ISMN reports hourly, so
   no station on any window qualifies — the best-covered station held 84
-  of 145 rows and the run produced 0 pixels from 771 co-valid pairs. The
-  shape now yields 13 of 56 SMAP stations and 24 of 56 FY-3B stations. The
+  of 168 rows and the run produced 0 pixels from 874 co-valid pairs. The
+  shape now yields 14 of 56 SMAP stations and 24 of 56 FY-3B stations. The
   compaction is applied **once per pixel × comparison** in the streaming
   runner, before the metric is dispatched, and the same compacted pair is
   reused for the bootstrap CI, so every metric on a pixel shares one

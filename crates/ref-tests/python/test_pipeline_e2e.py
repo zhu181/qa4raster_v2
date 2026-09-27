@@ -428,3 +428,151 @@ def test_pairwise_is_available_case_end_to_end(tmp_path):
         f"produced a metric; got {run_json}"
     )
     assert run_json["ok_pixels"] + run_json["error_pixels"] == run_json["n_pixels"]
+
+
+def _ns(dt: np.datetime64) -> int:
+    """Nanoseconds since the Unix epoch, as the stores record time."""
+    return int(np.datetime64(dt, "ns").astype(np.int64))
+
+
+def test_time_range_end_bound_is_end_of_day_on_both_axis_types(tmp_path):
+    """ADR-0040, pinned on a midnight-stamped **and** an hourly axis.
+
+    A bare-date `time_range` end bound means the end of that day, so
+    `["2017-01-01", "2017-01-07"]` covers all seven days. Before
+    ADR-0040 the bare date parsed to midnight and the inclusive window
+    admitted only the first instant of the 7th, which silently truncated
+    a 7-day request on any sub-daily axis while leaving midnight-stamped
+    axes untouched — which is exactly why the defect survived.
+
+    The probe is `bias`, whose value is the mean over the selected rows.
+    Each store is built so that the reference is `1.0` on days 1–6 and
+    `0.0` on the 7th, with the comparison all `0.0`; `bias` is therefore
+    the share of selected rows that fall on days 1–6, and the row count
+    is readable straight off the value:
+
+    - midnight axis (7 rows): 6/7 either way — **the ADR must not move
+      this**, because every satellite store looks like this.
+    - hourly axis (168 rows): 6/7 under the ADR, but 144/145 before it.
+    """
+    last_day = np.datetime64("2017-01-07T00:00:00")
+    n_pixels = 2
+    lat = np.array([10.0, 20.0])
+    lon = np.array([30.0, 40.0])
+    gpi = np.array([0, 1], dtype=np.int64)
+
+    midnight_t = np.array(
+        [_ns(np.datetime64("2017-01-01") + np.timedelta64(d, "D")) for d in range(7)],
+        dtype=np.int64,
+    )
+    hourly_t = np.array(
+        [
+            _ns(np.datetime64("2017-01-01T00:00:00") + np.timedelta64(h, "h"))
+            for h in range(7 * 24)
+        ],
+        dtype=np.int64,
+    )
+    assert midnight_t.size == 7
+    assert hourly_t.size == 168
+
+    def build(time_ns: np.ndarray, path: Path) -> Path:
+        """reference 1.0 before the 7th, 0.0 on the 7th; comparison 0.0."""
+        after = (time_ns >= _ns(last_day)).astype(np.float64)
+        ref = np.tile(1.0 - after, (n_pixels, 1)).T
+        cmp_ = np.zeros((time_ns.size, n_pixels), dtype=np.float64)
+        write_zarr(path / "ref.zarr", time_ns=time_ns, lat=lat, lon=lon, gpi=gpi, values=ref)
+        write_zarr(path / "cmp.zarr", time_ns=time_ns, lat=lat, lon=lon, gpi=gpi, values=cmp_)
+        return path
+
+    cases = {
+        "midnight": (midnight_t, 6 / 7, "unchanged by ADR-0040"),
+        # 144 rows on days 1-6 out of 168; the pre-ADR-0040 window kept
+        # only 145 rows (144 + 2017-01-07T00:00), giving 144/145.
+        "hourly": (hourly_t, 144 / 168, "must NOT be 144/145"),
+    }
+
+    for name, (time_ns, expected_bias, note) in cases.items():
+        case_dir = tmp_path / name
+        build(time_ns, case_dir)
+
+        result_path = case_dir / "result.zarr"
+        native_run(
+            ValidationConfig(
+                reference=DatasetRef(str(case_dir / "ref.zarr"), "soil_moisture"),
+                comparisons=[DatasetRef(str(case_dir / "cmp.zarr"), "soil_moisture")],
+                scope=MetricScope.PAIRWISE,
+                pairwise=[PairwiseMetric.BIAS],
+                time_range=("2017-01-01", "2017-01-07"),
+            ),
+            result_path,
+        )
+
+        g = zarr.open_group(str(result_path), mode="r")
+        bias = np.asarray(g["pairwise_cmp0_bias"][:], dtype=np.float64)
+        assert np.isfinite(bias).all(), f"{name}: bias must be finite, got {bias!r}"
+        assert bias == pytest.approx(expected_bias, rel=1e-12), (
+            f"{name} axis: the window must select every timestep through the "
+            f"end of 2017-01-07 ({note}); expected bias {expected_bias!r}, "
+            f"got {bias.tolist()!r}"
+        )
+
+    # Spell out the regression the ADR fixes, so a revert is unambiguous.
+    hourly_expected = 144 / 168
+    hourly_before_adr_0040 = 144 / 145
+    assert hourly_expected != pytest.approx(hourly_before_adr_0040, rel=1e-12)
+    assert hourly_expected == pytest.approx(6 / 7, rel=1e-12)
+
+
+def test_time_range_end_bound_normalisation_reaches_the_binding(tmp_path):
+    """A bare end date and an explicit midnight stamp must differ.
+
+    This is the binding-level counterpart to the axis test above: the
+    normalisation lives in `parse_time_range`, so it is visible as a
+    difference in selected rows rather than only in a Rust unit test.
+    Both runs use an hourly axis; `["2017-01-01", "2017-01-07"]` keeps
+    all 168 rows while `["2017-01-01", "2017-01-07T00:00:00"]` keeps 145.
+    """
+    n_pixels = 1
+    lat, lon, gpi = np.array([10.0]), np.array([30.0]), np.array([0], dtype=np.int64)
+    hourly_t = np.array(
+        [
+            _ns(np.datetime64("2017-01-01T00:00:00") + np.timedelta64(h, "h"))
+            for h in range(7 * 24)
+        ],
+        dtype=np.int64,
+    )
+    after = (hourly_t >= _ns(np.datetime64("2017-01-07T00:00:00"))).astype(np.float64)
+    ref = (1.0 - after).reshape(-1, n_pixels)
+    cmp_ = np.zeros((hourly_t.size, n_pixels), dtype=np.float64)
+    write_zarr(tmp_path / "ref.zarr", time_ns=hourly_t, lat=lat, lon=lon, gpi=gpi, values=ref)
+    write_zarr(tmp_path / "cmp.zarr", time_ns=hourly_t, lat=lat, lon=lon, gpi=gpi, values=cmp_)
+
+    def bias_for(end: str) -> float:
+        out = tmp_path / f"result_{end.replace(':', '')}.zarr"
+        native_run(
+            ValidationConfig(
+                reference=DatasetRef(str(tmp_path / "ref.zarr"), "soil_moisture"),
+                comparisons=[DatasetRef(str(tmp_path / "cmp.zarr"), "soil_moisture")],
+                scope=MetricScope.PAIRWISE,
+                pairwise=[PairwiseMetric.BIAS],
+                time_range=("2017-01-01", end),
+            ),
+            out,
+        )
+        a = np.asarray(
+            zarr.open_group(str(out), mode="r")["pairwise_cmp0_bias"][:], dtype=np.float64
+        )
+        assert np.isfinite(a).all()
+        return float(a[0])
+
+    bare = bias_for("2017-01-07")
+    stamped = bias_for("2017-01-07T00:00:00")
+
+    assert bare == pytest.approx(144 / 168, rel=1e-12), (
+        f"a bare end date must cover the whole of the 7th; got bias {bare!r}"
+    )
+    assert stamped == pytest.approx(144 / 145, rel=1e-12), (
+        "an explicit midnight timestamp must keep its exact-instant meaning; "
+        f"got bias {stamped!r}"
+    )
+    assert bare < stamped, "the bare date must select strictly more rows"

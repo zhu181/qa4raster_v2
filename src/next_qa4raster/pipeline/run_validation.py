@@ -521,7 +521,14 @@ def _pairwise_from_metrics(
 
 def _time_range_tuple(time_range: tuple[date, date] | None) -> tuple[str, str] | None:
     """Render the pydantic ``time_range`` as ISO date strings for
-    the binding's ISO parser. ``None`` propagates."""
+    the binding's ISO parser. ``None`` propagates.
+
+    ``date.isoformat()`` yields a bare ``YYYY-MM-DD``, which the binding
+    expands to the **end of that day** for the end bound (ADR-0040), so
+    ``["2017-01-01", "2017-01-07"]`` means the seven whole days. The
+    start bound stays at midnight. Pass a full timestamp in the config to
+    request an exact-instant boundary.
+    """
     if time_range is None:
         return None
     start, end = time_range

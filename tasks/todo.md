@@ -5636,8 +5636,8 @@ This first attempt **failed metrically** and exposed the real blocker:
 under the then-current propagate rule a pixel needed both products
 present at *every* timestep in the window, which no station can satisfy
 when `align` keeps the whole 77 593-row ISMN axis against 7 daily
-satellite values. The best-covered station held 84 of 145 valid rows and
-the run produced **0** pixels from 771 co-valid pairs. That was escalated
+satellite values. The best-covered station held 107 of 168 valid rows and
+the run produced **0** pixels from 874 co-valid pairs. That was escalated
 as a decision rather than patched, and **ADR-0039** switched the pairwise
 family to available-case with `MIN_VALID_TIMESTEPS = 5`.
 
@@ -5645,7 +5645,7 @@ Measured outcome under ADR-0039 (`--log-level WARNING`, exit 0):
 
 | run | fully scorable | with any metric | `pearson_r` finite | `rmsd` finite |
 |---|---|---|---|---|
-| SMAP × ISMN | **13 / 56** | 17 / 56 | 13 | 17 |
+| SMAP × ISMN | **14 / 56** | 17 / 56 | 14 | 17 |
 | FY-3B × ISMN | **24 / 56** | 25 / 56 | 24 | 25 |
 
 The 4-station gap between `pearson_r` and `rmsd` on SMAP (and 1 on FY-3B)
@@ -5653,7 +5653,7 @@ is **degenerate variance, not a defect**: those stations have a constant
 comparison series over their available pairs, so the correlation is `0/0`
 while the deviation metrics remain defined. The kernel's own output was
 independently reproduced with NumPy: applying the kernel's window
-semantics (`time_range` inclusive at both ends, so 145 rows) and the same
+semantics (`time_range` inclusive at both ends, so 168 rows) and the same
 compacted pairs reproduces the stored `pearson_r` on **56/56** stations.
 
 What this proves, against the acceptance criteria:
@@ -5764,7 +5764,7 @@ make true:
 
 | Config | Result |
 |---|---|
-| `validate_smap_ismn.json` | 13 / 56 stations fully scorable, 17 with any metric |
+| `validate_smap_ismn.json` | 14 / 56 stations fully scorable, 17 with any metric |
 | `validate_fy3b_ismn.json` | 24 / 56 stations fully scorable, 25 with any metric |
 | `validate_smap_fy3b_ismn.json` | tcol: 5 / 56 fully scorable, 5 with any metric |
 | `validate_fy3_all_ismn.json` | 3 comparisons; 26 / 56 with any metric (FY-3B 25, FY-3C 25, FY-3D 10); 0 fully scorable |
@@ -6177,33 +6177,104 @@ became a metric-semantics change requiring an ADR).
 
 ---
 
-### Task 74: Decide the `time_range` end-bound semantics  [PENDING]
+### Task 74: Decide the `time_range` end-bound semantics  [DONE]
 
 Owner: filed 2026-09-26 by the Task 66 verification.
 
-**Description.** `time_range` is inclusive at **both** ends and the end
-bound is midnight, so `["2017-01-01", "2017-01-07"]` admits timesteps up
-to and including `2017-01-07T00:00:00`. On a midnight-stamped satellite
-axis that is harmless (7 stamps, 7 rows), but on an hourly point
-reference the last day contributes only its first instant: the window
-holds **145** ISMN rows, not the 168 a half-open reading implies. This
-was found by being unable to reproduce a stored metric value, and then
-confirmed by reproducing the kernel's output 56/56 under the inclusive
-filter versus 51/56 under the half-open one.
+**Decided and implemented 2026-09-27 — ADR-0040.**
 
-Decide whether the end bound should be end-of-day (`2017-01-07T23:59:59`)
-so that a date range means the days named, or whether inclusive-midnight
-is intended and should simply be documented loudly in
-`SPEC-rust-core.md` and the CLI help. Note that changing it would move
-every satellite × satellite pinned value that depends on window width.
+**A bare-date end bound now means the end of that day.** `["2017-01-01",
+"2017-01-07"]` is the seven whole days. A bound carrying a time component
+(`"2017-01-07T06:00:00"`) keeps its exact-instant meaning, so a precise
+boundary is still expressible. The **start** bound is deliberately left
+at midnight: that is already the beginning of the day, and expanding it
+backwards would silently pull in the previous day. Only the end was
+ambiguous, and only in the direction that loses data.
+
+The mechanism, traced end to end before deciding:
+
+- pydantic types `time_range` as `tuple[date, date]`, and
+  `run_validation._time_range_tuple` renders it with `date.isoformat()`,
+  so the binding receives a bare `YYYY-MM-DD`.
+- `iso_to_unix_ns` parses that as **midnight**.
+- `DatasetStore::time_row_indices` applies `t >= start_ns && t <= end_ns`
+  — inclusive at both ends.
+
+So the final day contributed a single instant. `["2017-01-01",
+"2017-01-01"]`, a one-day request, selected one row.
+
+**Why it survived so long.** Every satellite store is midnight-stamped,
+so the truncated window still selected exactly the intended rows and
+every satellite × satellite result was correct. The defect is only
+observable on an axis with sub-daily resolution, and the only such axis
+here is ISMN — which, until Task 66, had never produced a metric at all.
+A wrong `N` was therefore indistinguishable from the then-current
+"produces nothing" state. It surfaced sideways: a stored metric value
+could not be reproduced with NumPy until the row set was restricted to
+the inclusive-midnight reading (145 rows) rather than the half-open one
+(168). Reproducing the kernel's `pearson_r` on 56 of 56 stations under
+the inclusive filter, against 51 of 56 under the half-open one,
+confirmed the kernel was right and the config reading was wrong.
+
+The implementation is confined to `parse_time_range` in the binding,
+because that is the only layer that knows whether a bound came from a
+bare date — `TimeRange` is just `{start_ns, end_ns}`, so the kernel
+cannot distinguish an intentional midnight boundary from a defaulted
+one. The kernel's inclusive-instants contract (Resolved Decisions #8) is
+untouched.
+
+**No satellite × satellite pinned value moves.** Verified rather than
+assumed: all seven midnights were already inside the old window, so the
+selected row set is identical. ISMN results move upward, and were
+re-measured in the same change rather than left to drift:
+
+| | before ADR-0040 | after |
+|---|---|---|
+| in-window ISMN rows | 145 | **168** |
+| co-valid pairs | 771 | **874** |
+| best-covered station | 84 of 145 | **107 of 168** |
+| SMAP × ISMN fully scorable | 13 / 56 | **14 / 56** |
+| FY-3B × ISMN fully scorable | 24 / 56 | 24 / 56 |
+| satellite × satellite | 543 623 | unchanged |
+
+**Tests.** Five Rust unit tests on the parser (bare date expands,
+single-day range covers the whole day, an explicit timestamp is *not*
+expanded and differs from the bare date by exactly one day minus a
+nanosecond, an inverted range is still rejected, and a same-day later
+start is now admitted), plus two Python end-to-end tests in
+`test_pipeline_e2e.py` that pin the acceptance criterion directly: the
+same config is run on a **midnight-stamped** 7-row axis and an **hourly**
+168-row axis, and the selected row count is read off `bias` (the mean
+over selected rows) by giving the final day a distinctive value.
+
+- Midnight axis: `6/7` before and after — the no-regression half.
+- Hourly axis: `6/7` after, `144/145` before — the fix half.
+- Bare date vs explicit midnight timestamp on the same hourly axis:
+  `6/7` vs `144/145`, so the normalisation is observable through the
+  binding and not just in a parser unit test.
+
+**Documentation.** `SPEC-rust-core.md` § Missing-data (NaN) policy
+(Window semantics) records the rule and Resolved Decisions #8 is amended;
+`SPEC-pyo3-bindings.md`'s time-range section, the `validate --help`
+epilog and the `_time_range_tuple` docstring all state it. Every figure
+that depended on the old window was updated across `SPEC-rust-core.md`,
+ADR-0039 (with a correction note — its decision stands, its ISMN numbers
+were re-measured), the CHANGELOG, Task 66's record and the examples
+README.
+
+**Watch-items recorded in the ADR:** `["2017-01-01", "2017-01-01"]`
+changes meaning from one instant to one whole day, so anything relying on
+the old behaviour to select a single timestamp must now pass a full
+timestamp; and this does not address the coverage mismatch between an
+hourly reference and a daily comparison, which remains Task 71.
 
 **Acceptance criteria:**
 
-- [ ] The intended semantics are recorded, with the rationale, in
+- [x] The intended semantics are recorded, with the rationale, in
       `SPEC-rust-core.md` (and an ADR if the bound changes).
-- [ ] The chosen behaviour is pinned by a test using both a
+- [x] The chosen behaviour is pinned by a test using both a
       midnight-stamped and an hourly axis.
-- [ ] `--help` and the examples' `README.md` state the semantics.
+- [x] `--help` and the examples' `README.md` state the semantics.
 
 **Estimated scope:** S (documentation) or M (if the bound changes).
 

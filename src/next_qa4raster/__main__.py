@@ -87,6 +87,14 @@ def _build_parser() -> argparse.ArgumentParser:
             "drive the full pipeline (``align`` → ``_native.run``), "
             "and write the result zarr at the requested path."
         ),
+        epilog=(
+            "time_range semantics: the range is inclusive at both ends, "
+            "and a bare-date end bound means the END of that day, so "
+            '["2017-01-01", "2017-01-07"] is the seven whole days. '
+            "The start bound is midnight. A bound carrying a time "
+            'component ("2017-01-07T06:00:00") keeps its exact-instant '
+            "meaning. See ADR-0040."
+        ),
     )
     val.add_argument(
         "config",

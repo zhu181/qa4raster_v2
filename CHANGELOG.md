@@ -125,16 +125,33 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **`validate`: a bare-date `time_range` end bound silently truncated the
+  final day (ADR-0040).** `time_range` is typed as a pair of dates and is
+  rendered with `date.isoformat()`, so it reaches the binding as a bare
+  `YYYY-MM-DD`, which parsed to **midnight** — and the kernel's window is
+  inclusive at both ends. `["2017-01-01", "2017-01-07"]` therefore
+  selected six whole days plus a single instant of the seventh: on an
+  hourly axis, 145 rows instead of 168. A 7-day request returned 6 days.
+  A bare-date end bound is now expanded to `23:59:59.999999999`, so a
+  date range means the days named; a bound carrying a time component
+  keeps its exact-instant meaning, and the start bound stays at midnight
+  (expanding it backwards would pull in the previous day). **No satellite
+  × satellite pinned value moves** — those axes are midnight-stamped, so
+  the selected rows are identical, which is exactly why this survived.
+  ISMN results move upward: SMAP × ISMN went from 13 to 14 of 56
+  stations, and the 2017 window from 145 to 168 rows / 771 to 874
+  co-valid pairs. The implementation is confined to the binding's
+  `parse_time_range`; the kernel's instant-based contract is unchanged.
 - **`rust-core`: the pairwise family scored nothing on a point reference,
   and only 2.6 % of a satellite pair (ADR-0039).** The propagate rule
   required both products to be present at *every* timestep in the window.
   Because `align` is reference-driven and keeps the whole reference time
-  axis, the SMAP × ISMN run aligned to 77 593 rows (145 in-window)
+  axis, the SMAP × ISMN run aligned to 77 593 rows (168 in-window)
   against 7 daily satellite values — and since ISMN reports roughly
   hourly, a satellite observation at every ISMN timestep is impossible
   for **any** station on **any** window, with longer windows strictly
-  worse. The run produced **0** of 56 stations from 771 co-valid pairs,
-  the best-covered station holding 84 of 145 valid rows. The streaming
+  worse. The run produced **0** of 56 stations from 874 co-valid pairs,
+  the best-covered station holding 107 of 168 valid rows. The streaming
   runner is now **available-case**: it compacts each
   `(reference, comparison)` pixel pair to its mutually-finite timesteps,
   once per pixel × comparison, and requires `MIN_VALID_TIMESTEPS = 5`,
@@ -152,7 +169,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
   of its comparisons (FY-3C 539 034 + SMAP 8 711), because available-case
   lets a pixel be scored for both, so the sets overlap by 4 122 where
   propagate made them disjoint. SMAP × ISMN now
-  scores 13 of 56 stations and FY-3B × ISMN 24 of 56, where both were
+  scores 14 of 56 stations and FY-3B × ISMN 24 of 56, where both were
   previously **0**.
 - **`rust-core`: `tcol` computed a confident result from no data.**
   `tcol()`'s guard was `n < 2 || ref_ind > 2` with **no** NaN check, and

@@ -71,7 +71,17 @@ The cost of the status quo is now measured on every shape:
 | sat × sat tcol | **0** px (fixed by ADR-0038) | 13 580 px |
 
 Every figure above is **measured**, not projected. The two ISMN rows
-are the acceptance evidence for Task 66. On the satellite × satellite
+are the acceptance evidence for Task 66.
+
+> **Corrected by [ADR-0040](0040-bare-date-end-bound-is-end-of-day.md).**
+> The ISMN figures above were measured while a bare-date end bound still
+> truncated the final day, so the window held 145 rows rather than 168.
+> With the window fixed the same runs give **14** of 56 SMAP stations
+> (not 13), 24 of 56 FY-3B stations (unchanged), **107 of 168** valid rows
+> for the best-covered station and **874** co-valid pairs. The decision
+> itself is unaffected — the numbers were already decisive, and the
+> truncation only made them smaller. The satellite × satellite figures
+> are unchanged, because that axis is midnight-stamped. On the satellite × satellite
 run the per-comparison counts are FY-3C 539 034 and SMAP 8 711 while the
 run total is 543 623 — deliberately *not* the sum, because under
 available-case a pixel with pairs from both comparisons is scored for
@@ -174,7 +184,7 @@ if at least `MIN_VALID_TIMESTEPS = 5` pairs survive.**
   "comparable". The one legitimate exception is degenerate variance — a
   correlation is `0/0` when one operand is constant over the available
   pairs while `bias` / `rmsd` / `ubrmsd` stay defined (measured on
-  SMAP × ISMN: 13 vs 17 of 56 stations, the extra 4 all having a constant
+  SMAP × ISMN: 14 vs 17 of 56 stations, the extra 3 all having a constant
   comparison series). Any *other* divergence is now unambiguous evidence
   of a defect — a stronger invariant than propagate gave.
 - Positive: no metric changes its reference target, no pinned reference
@@ -182,7 +192,7 @@ if at least `MIN_VALID_TIMESTEPS = 5` pairs survive.**
   coincide), and no new per-metric reference is needed.
 - Negative: a metric value no longer implies "both products were observed
   across the whole window". A pixel scored at 5 pairs and one scored at
-  145 are both reported as a number, and the output does not record how
+  168 are both reported as a number, and the output does not record how
   many pairs were used. Comparing gappy runs requires knowing the window
   and the coverage; this is the most likely future "wait, why is this
   value like that?" moment, and it is why the floor is a documented
