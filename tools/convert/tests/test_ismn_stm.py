@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from next_qa4raster_convert.readers import (
@@ -74,6 +75,7 @@ def _make_dataset(
     network_filter: list[str] | None = None,
     quality_flags: object = _UNSET,
     land_snap: str | None = None,
+    time_aggregation: str | None = None,
 ) -> Dataset:
     options: dict = {}
     if bbox is not None:
@@ -88,6 +90,8 @@ def _make_dataset(
         options["network_filter"] = network_filter
     if land_snap is not None:
         options["land_snap"] = land_snap
+    if time_aggregation is not None:
+        options["time_aggregation"] = time_aggregation
     # ``_UNSET`` means "leave the key out entirely" so the reader's
     # G-only default applies; an explicit ``None`` is the documented
     # accept-every-flag opt-out and must reach the reader as a key.
@@ -672,6 +676,153 @@ def test_land_snap_skip_is_a_noop_when_everything_places(tmp_path) -> None:
     result = reader.read(grid.gpis, grid.lons, grid.lats, _MIXED_PERIOD)
     assert result.data["soil_moisture"].shape == (1, 1)
     assert result.data["soil_moisture"][0, 0] == pytest.approx(0.171)
+
+
+# ---------------------------------------------------------------------------
+# ``time_aggregation: daily`` (rev M, Task 94)
+#
+# NSMC, SMAP and FY-3 are all already daily; ISMN hourly was the only
+# mismatch. Collapsing ISMN to a daily mean of its accepted (quality-G)
+# observations puts every campaign product on one cadence, and cuts the
+# dense output from 16.7 GB to ~687 MB.
+# ---------------------------------------------------------------------------
+
+
+def _write_daily_fixture(root: Path) -> Path:
+    """Three days x 4 hours for one sensor, plus a bad-flag row and a
+    sentinel row that must both stay out of the mean."""
+    stm = root / "COSMOS" / "ARM-1" / _stm_filename("COSMOS", "ARM-1", "20100101", "20100723")
+    rows = [
+        # 2010-07-22: 0.10, 0.20, 0.30 -> mean 0.20
+        ("2010/07/22", "00:00", 0.10, "G"),
+        ("2010/07/22", "06:00", 0.20, "G"),
+        ("2010/07/22", "12:00", 0.30, "G"),
+        # 2010-07-23: a sentinel (not a measurement) and a bad flag.
+        # Only 0.50 is an accepted observation -> mean 0.50.
+        ("2010/07/23", "00:00", -9999.0, "G"),
+        ("2010/07/23", "06:00", 0.50, "G"),
+        ("2010/07/23", "12:00", 9.99, "D"),
+        # 2010-07-24: a single accepted observation, no coverage floor.
+        ("2010/07/24", "00:00", 0.70, "G"),
+    ]
+    _write_stm(
+        stm,
+        network="COSMOS",
+        station="ARM-1",
+        lat=36.60540,
+        lon=-97.48780,
+        rows=rows,
+    )
+    return stm
+
+
+_DAY_PERIOD = (datetime(2010, 1, 1), datetime(2010, 12, 31))
+
+
+def _read_daily(root: Path):
+    reader = IsmnStmReader(_make_dataset(root, time_aggregation="daily"))
+    grid = reader.grid
+    return reader.read(grid.gpis, grid.lons, grid.lats, _DAY_PERIOD)
+
+
+def test_daily_collapses_hours_into_one_row_per_day(tmp_path) -> None:
+    """8 hourly rows over 3 days become 3 daily rows."""
+    _write_daily_fixture(tmp_path)
+    result = _read_daily(tmp_path)
+    arr = result.data["soil_moisture"]
+    assert arr.shape == (3, 1)
+    # Midnight UTC of each day, sorted.
+    assert list(result.times) == [
+        pd.Timestamp("2010-07-22"),
+        pd.Timestamp("2010-07-23"),
+        pd.Timestamp("2010-07-24"),
+    ]
+
+
+def test_daily_mean_uses_only_accepted_observations(tmp_path) -> None:
+    """The mean is over quality-G, non-sentinel values only.
+
+    Day 1: (0.10 + 0.20 + 0.30) / 3 = 0.20
+    Day 2: 0.50 alone -- the -9999 sentinel is not a measurement and the
+           9.99 row is quality-D, so neither is averaged in.
+    Day 3: 0.70 alone -- there is no coverage floor.
+    """
+    _write_daily_fixture(tmp_path)
+    arr = _read_daily(tmp_path).data["soil_moisture"]
+    assert arr[0, 0] == pytest.approx(0.20)
+    assert arr[1, 0] == pytest.approx(0.50)
+    assert arr[2, 0] == pytest.approx(0.70)
+
+
+def test_daily_excludes_non_g_rows_of_an_accepted_day(tmp_path) -> None:
+    """A non-G row must not be averaged in just because its day is
+    present on the time axis.
+
+    This is the bug the daily union key would introduce: the day is in
+    the pass-1 union because *some* row of it was accepted, so a union
+    membership test alone would let the 9.99 quality-D row through and
+    day 2's mean would be 3.4967 instead of 0.50.
+    """
+    _write_daily_fixture(tmp_path)
+    arr = _read_daily(tmp_path).data["soil_moisture"]
+    assert arr[1, 0] == pytest.approx(0.50)
+    assert arr[1, 0] < 1.0, "the quality-D value leaked into the daily mean"
+
+
+def test_daily_hourly_and_daily_agree_on_the_time_axis(tmp_path) -> None:
+    """Daily is a collapse of the same data, not a different dataset."""
+    _write_daily_fixture(tmp_path)
+    hourly_reader = IsmnStmReader(_make_dataset(tmp_path))
+    grid = hourly_reader.grid
+    hourly = hourly_reader.read(grid.gpis, grid.lons, grid.lats, _DAY_PERIOD)
+    daily = _read_daily(tmp_path)
+
+    # Every daily timestamp is midnight of a date the hourly axis covers.
+    hourly_days = {ts.normalize() for ts in hourly.times}
+    assert set(daily.times).issubset(hourly_days)
+
+    # And the mean equals the mean of that day's hourly values. Group the
+    # hourly array by normalised date -- ``.loc`` would be a label lookup
+    # and would return only the midnight row, not the day.
+    normalised = pd.Series(hourly.times).dt.normalize()
+    hourly_by_day = (
+        pd.DataFrame(hourly.data["soil_moisture"], index=normalised).groupby(level=0).mean()
+    )
+    for i, ts in enumerate(daily.times):
+        expected = hourly_by_day.loc[ts].iloc[0]
+        assert daily.data["soil_moisture"][i, 0] == pytest.approx(expected)
+
+
+def test_daily_original_timestamp_index_points_at_the_daily_axis(tmp_path) -> None:
+    """The sidecar indexes the *daily* axis, so the first accepted
+    observation is day 0 rather than the first hour of day 0."""
+    _write_daily_fixture(tmp_path)
+    result = _read_daily(tmp_path)
+    rows = result.ismn_stations
+    assert rows is not None
+    assert rows[0][8] == 0
+
+
+def test_daily_rejects_an_unknown_aggregation(tmp_path) -> None:
+    _write_daily_fixture(tmp_path)
+    with pytest.raises(ReaderError, match="time_aggregation must be"):
+        IsmnStmReader(_make_dataset(tmp_path, time_aggregation="weekly"))
+
+
+def test_hourly_remains_the_default(tmp_path) -> None:
+    """Omitting the option keeps the pre-rev-M hourly behaviour."""
+    _write_daily_fixture(tmp_path)
+    reader = IsmnStmReader(_make_dataset(tmp_path))
+    grid = reader.grid
+    result = reader.read(grid.gpis, grid.lons, grid.lats, _DAY_PERIOD)
+    # The fixture has 7 in-window rows; the quality-D one is rejected, so
+    # 6 timestamps reach the axis. The sentinel keeps its timestamp and
+    # surfaces as NaN.
+    assert len(result.times) == 6
+    assert result.data["soil_moisture"].shape[0] == 6
+    # The sentinel hour is present on the axis but holds NaN.
+    sentinel_at = list(result.times).index(pd.Timestamp("2010-07-23 00:00"))
+    assert np.isnan(result.data["soil_moisture"][sentinel_at, 0])
 
 
 def test_grid_walks_network_station_layout(tmp_path) -> None:

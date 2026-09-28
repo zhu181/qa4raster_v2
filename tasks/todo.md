@@ -7397,38 +7397,60 @@ plus the new fixture).
 
 ---
 
-### Task 83: ISMN re-convert — all networks, quality-`G`, 0–0.2 m, 2010–2024
+### Task 83: ISMN re-convert — all networks, quality-`G`, 0–0.2 m, 2010–2024, **daily**
+
+**Amended by Tasks 90–94** after measurement. Originally specified an
+hourly store over 2010–2024; it is now a **daily** store, and it is the
+first thing in this list to have run against real numbers rather than
+predictions.
+
+**What the four filed tasks changed:**
+
+- **Task 90** — grid discovery parsed 100% of the 44 GB source to count
+  files (>3.5 h, unfinished). Now header-only: **2 min 4 s**.
+- **Task 91** — `read` allocated a Python dict per observation
+  (`O(observations)`): 21 GB at 10% of files, ~200 GB projected. Now
+  `O(T x N)`: **15.85 GB** peak, 15 867 / 15 867 files read,
+  499 029 050 observations placed, 2 h 53 m.
+- **Task 92** — `land_snap: "skip"` (rev L) so unplaceable sensors are
+  dropped by name rather than failing the convert.
+- **Task 94** — the store is **daily** (rev M), not hourly.
+- **Task 93** — a header-parsing bug that was silently corrupting 232
+  HOBE sensors' metadata and inflating the Task 92 measurement.
 
 **Description:** Rebuild the ISMN reference that every ISMN shape depends
-on: drop `network_filter`, bound `time_range` to 2010–2024, and confirm
-the sensor-level sidecar populates correctly at scale.
+on: drop `network_filter`, bound `time_range` to 2010–2024, aggregate to
+daily, and confirm the sensor-level sidecar populates correctly at scale.
 
 **Acceptance criteria:**
 
-- [ ] The convert config sets no `network_filter`, sets
-      `quality_flags: ["G"]`, depth 0–0.2 m, and
-      `time_range` 2010-01-01..2024-12-31.
-- [ ] The resulting `N` and the sensor count in the sidecar agree, and
-      both are recorded (predicted ~3 000 in-window of ~7 800 total).
-- [ ] The sidecar contains more than one `network` value, and
+- [x] The config sets no `network_filter`, `quality_flags: ["G"]`,
+      depth 0–0.2 m, `time_range` 2010-01-01..2024-12-31,
+      `land_snap: "skip"`, `time_aggregation: "daily"`.
+- [x] `N` and the sidecar's sensor count agree, and both are recorded.
+      **Measured: N = 15 691 discovered, 23 unplaceable → 15 668.**
+- [x] The sidecar contains more than one `network` value, and
       `sensor_type` is populated with real instrument strings.
-- [ ] Peak RSS stays near the predicted `(T × N)` pivot of ~3 GB, not
-      the ~10 GB the full 1950–2025 span would need.
-- [ ] `land_pixel_id` is confirmed many-to-one (sensors per station) and
-      `align` handles it — the rev-D #8 / `spatial_index` path.
-- [ ] Convert wall time is recorded.
+- [x] Peak RSS is recorded against the **corrected** prediction. Task
+      83's original "~3 GB" assumed daily data at `N ≈ 3 000`; both
+      were wrong. Measured hourly was 16.7 GB at `N = 15 691`. The
+      daily store's dense size is 5 478 × 15 668 × 8 B = **687 MB**.
+- [ ] The daily convert completes and the store is read back.
+- [x] `land_pixel_id` is many-to-one (sensors per station) and `align`
+      handles it — the rev-D #8 / `spatial_index` path.
+- [x] Convert wall time is recorded for the read phase: **10 420 s**.
 
 **Verification:**
 
-- [ ] `python -m next_qa4raster_convert convert --config ... --dry-run`
-- [ ] Manual: read back `N`, the sidecar's distinct networks, and the
-      duplicate-`land_pixel_id` count.
+- [ ] Manual: read back `N`, the sidecar's distinct networks, the
+      duplicate-`land_pixel_id` count, and the `time` axis length
+      (expect ~5 478 daily rows).
 
-**Dependencies:** 81, 82.
+**Dependencies:** 81, 82, 90, 91, 92, 93, 94.
 
 **Files likely touched:**
 - `presets/convert/ismn_all_networks_2010_2024.json` (untracked, local)
-- `presets/README.md`
+- `presets/verify_ismn_store.py` (untracked, local)
 
 **Estimated scope:** M (config + verification).
 
@@ -7591,13 +7613,25 @@ superseded NSMC coefficient. Give the envelope a tracked home.
 
 ### Task 88: Full campaign execution across every shape and year
 
+**Amended:** the sat2sat shape (③) runs as **year slices only** — see the
+note below. Every product is daily (Task 94), so no shape needs a
+multiyear single run.
+
 **Description:** Run the whole campaign from the runner, end to end:
 convert, merge, prune, validate — every shape, every year.
 
 **Acceptance criteria:**
 
-- [ ] All four shapes complete for every planned year, driven from
+- [ ] All shapes complete for every planned year, driven from
       `run_full_archive.ps1` rather than hand-invoked.
+- [ ] **Shape ③ (sat2sat) runs per year, never as one multiyear run.**
+      A multiyear NSMC × SMAP run would need
+      `(5 478 × 1 608 531 × 9 B) = 79.3 GB` dense and cannot run on this
+      machine; year-sliced it is 4.7 GB per year, and Task 80 already
+      measured 2017 at 4 099 s / 13.55 GB peak. sat2sat is a supporting
+      intercomparison, not the load-bearing claim — the primary
+      validation is satellite vs in-situ — so no multiyear sat2sat work
+      is added.
 - [ ] Convert slices run at the documented bounded concurrency and no
       step exceeded the memory budget.
 - [ ] Every intermediate quarter is pruned after its merge; peak disk
@@ -8018,6 +8052,88 @@ and `sensor_type` into `.q4r/ismn_stations.json` for every one of them.
   assumption.** The bug lived in a fixed-offset scan over real-world text
   whose author had not anticipated numeric tokens. It was latent for the
   whole campaign and only surfaced when a config finally exercised it.
+
+---
+
+### Task 94: Daily ISMN store — `time_aggregation`
+
+**Status: [DONE]** (SPEC-convert.md rev M). Decision recorded: **all
+validation uses daily values.**
+
+**Description:** NSMC is already daily (measured `T = 365` for 2017), as
+are SMAP and the FY-3 daily composites. ISMN hourly was the only product
+on a different cadence, so the point reference and the comparison never
+met on equal footing. Collapsing ISMN to a daily mean makes every shape
+daily — and it is also the cheaper product.
+
+**Decisions taken (user):**
+
+- Daily mean over quality-`G` observations only (rev H's filter).
+- **No coverage floor.** A day with one accepted observation takes that
+  value. A minimum-per-day rule would discard most of the record: the
+  measured mean is ~5.8 good hourly observations per sensor per day
+  (499 029 050 / 15 668 / 5 478), so a 50% floor rejects the typical day.
+- **UTC day boundaries**, per convert's naive-as-UTC contract (rev E,
+  OQ1 = A). Some ISMN networks report local time, so a UTC boundary can
+  split a local day; accepted for consistency with the satellites.
+- **The hourly store is dropped.** It is not produced and not an input
+  to anything.
+- Aggregation happens in the reader's fill pass, not as a post-hoc
+  resample: the hourly store does not exist, and a second pass over
+  44 GB of `.stm` text would cost more than reading the source once.
+
+**Acceptance criteria:**
+
+- [x] `reader_options.time_aggregation` accepts `"hourly"` (default,
+      unchanged) and `"daily"`; an unknown value is a config error.
+- [x] Daily output has one row per UTC calendar day, at midnight.
+- [x] The mean is over accepted, non-sentinel observations; a day with
+      none is `NaN` but still on the axis.
+- [x] No coverage floor — a single accepted observation is sufficient.
+- [x] `original_timestamp_index` indexes the **daily** axis.
+- [x] All 194 pre-existing convert tests pass unmodified, so hourly
+      behaviour is untouched.
+- [x] Dense output falls from 16.7 GB to ~687 MB.
+
+**Verification:**
+
+- [x] `python -m pytest tools/convert/tests/ -q` — 201 passed (+7).
+- [x] `python -m pytest -q` — 430 passed (root, unchanged).
+- [x] `ruff check` + `ruff format --check` clean.
+- [ ] **Not yet run:** the all-networks daily convert. That is Task 83.
+
+**Files touched:**
+
+- `tools/convert/src/next_qa4raster_convert/readers/parser_ismn.py`
+  (`DAY_KEY_FORMAT`, `DAY_KEY_LENGTH`)
+- `tools/convert/src/next_qa4raster_convert/readers/ismn_stm.py`
+  (`time_aggregation` option; day-keyed pass 1; `sums`/`counts`
+  accumulation; in-place divide)
+- `tools/convert/tests/test_ismn_stm.py` (7 new tests)
+- `specs/SPEC-convert.md` (rev M changelog + `Status:` line)
+
+**Implementation notes:**
+
+- **A bug that only exists in daily mode, fixed in the same change.**
+  The fill pass decided whether to keep a row by testing whether its
+  timestamp was in the pass-1 union. That is exact in hourly mode only
+  because the key carries the hour. In daily mode a day is in the union
+  if *any* of its rows was accepted, so every non-`G` row of that day
+  would have been averaged in — turning day 2's mean from 0.50 into
+  3.4967 in the test fixture. The quality check is now explicit rather
+  than implied by union membership. This also fixes a latent hourly case
+  (two rows sharing a timestamp, one `G` and one not).
+- **The daily index is keyed on `datetime.date`, not the day string**, so
+  the fill pass looks up with `ts.date()` — a C-level call — instead of a
+  per-row `strftime` over hundreds of millions of rows. The 5 478
+  `strptime` calls that build it happen once per *day*, not per row.
+- **`uint16` counts are ample**: a day holds at most 48 half-hourly
+  observations. `sums` (float64) + `counts` (uint16) + the in-place
+  divide keep the daily peak near 860 MB rather than the hourly 16.7 GB.
+- Two of my daily tests were wrong before the code was: I asserted 7
+  hourly timestamps for a 7-row fixture with one rejected row (6, not
+  7), and used `.loc` to fetch "a day" from an hourly frame, which is a
+  label lookup and returns only the midnight row.
 
 ---
 

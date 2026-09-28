@@ -210,6 +210,12 @@ def iter_value_rows(
 #: Canonical key format for :func:`iter_timestamp_keys`.
 TIMESTAMP_KEY_FORMAT = "%Y/%m/%d %H:%M"
 
+#: The UTC calendar day inside a :data:`TIMESTAMP_KEY_FORMAT` key. Keys are
+#: fixed-width, so the day is always the first 10 characters — collapsing to
+#: a day is a string slice, not a parse (rev M).
+DAY_KEY_FORMAT = "%Y/%m/%d"
+DAY_KEY_LENGTH = len("YYYY/MM/DD")
+
 
 def iter_timestamp_keys(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
     """Yield ``(timestamp_key, flag)`` per data line, cheaply.

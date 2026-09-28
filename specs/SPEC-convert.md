@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments)
+> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`)
 
 ## Objective
 
@@ -1377,6 +1377,63 @@ Decisions resolved by user confirmation during draft review:
   Central-African stations in the Gulf of Guinea. Any earlier unplaceable
   figure quoted for ISMN is void, and grid-point counts moved with it
   (15 873 → 15 691).
+
+- **rev M (2026-09-30):** makes the ISMN store **daily**, so the whole
+  validation campaign runs on one temporal cadence (Task 94).
+
+  NSMC is already daily (measured `T = 365` for 2017), as are SMAP and
+  the FY-3 daily composites. ISMN hourly was the only product on a
+  different cadence, so the point-reference and the comparison never met
+  on equal footing. Collapsing ISMN to a daily mean makes every shape
+  daily, and it is also the cheaper product: `T` falls from 131 473
+  hourly timestamps to 5 478 calendar days, so the dense output falls
+  from 16.7 GB to ~687 MB.
+
+  - **New `reader_options.time_aggregation`**: `"hourly"` (default,
+      unchanged) or `"daily"`. Defaulting to `"hourly"` keeps every
+      existing config and test meaningful; campaign configs set
+      `"daily"` explicitly, and an unknown value is a config error.
+  - **Daily mean over quality-`G` observations only**, matching rev H's
+    flag filter. There is **no coverage floor**: a day with one accepted
+    observation takes that observation's value. A per-day minimum would
+    discard most of the record — the measured mean is ~5.8 good hourly
+    observations per sensor per day (499 029 050 observations over
+    15 668 sensors over 5 478 days), so a 50% floor would reject the
+    typical day.
+  - **The `-9999` sentinel is excluded from the average** rather than
+    treated as a value, and a day with no accepted observation is `NaN`.
+    The day still exists on the time axis if any observation defined it.
+  - **Day boundaries are UTC**, per convert's existing naive-as-UTC
+    contract (rev E, OQ1 = A). Some ISMN networks report local time, so
+    a UTC day boundary can split a local day; accepted for this
+    campaign for consistency with the satellite products.
+  - **Aggregation happens in the reader's fill pass**, not as a
+    post-hoc resample of the hourly store. The hourly store is not being
+    produced, and a second pass over 44 GB of `.stm` text to derive
+    daily from hourly would cost more than reading the source once.
+  - `original_timestamp_index` in the sidecar indexes the **daily** time
+    axis, not the hourly one.
+
+  **Bug fixed in the same change.** The fill pass decided whether to
+  keep a row by testing whether its timestamp was in the pass-1 union.
+  That is exact in hourly mode only because the key carries the hour.
+  In daily mode a day is in the union if *any* of its rows was
+  accepted, so a non-`G` row on that same day would have passed the
+  union test and been averaged in. The quality check is therefore now
+  explicit rather than implied by the union membership. This also fixes
+  a latent hourly case — two rows sharing one timestamp, one `G` and one
+  not.
+
+  **Measured effect on the campaign plan.** With every product daily,
+  the satellite-vs-satellite (sat2sat) shape no longer needs a
+  single multiyear run: a multiyear NSMC × SMAP run would need
+  `(5 478 × 1 608 531 × 9 B) = 79.3 GB` dense and cannot run on this
+  machine, whereas year-sliced sat2sat is 4.7 GB per year and is
+  already the established pattern (Task 80 measured 2017 at 4 099 s and
+  13.55 GB peak). sat2sat is a supporting intercomparison, not the
+  load-bearing claim — the primary validation is satellite vs in-situ —
+  so the campaign keeps sat2sat **as year slices only** and adds no
+  multiyear sat2sat work.
 
 ## Open Questions
 

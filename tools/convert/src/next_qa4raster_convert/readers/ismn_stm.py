@@ -66,6 +66,8 @@ import pandas as pd
 from next_qa4raster_convert.readers.base import BaseReader, ReaderError, ReadResult
 from next_qa4raster_convert.readers.models import Dataset, GridInfo
 from next_qa4raster_convert.readers.parser_ismn import (
+    DAY_KEY_FORMAT,
+    DAY_KEY_LENGTH,
     TIMESTAMP_KEY_FORMAT,
     iter_timestamp_keys,
     parse_stm_file,
@@ -160,6 +162,18 @@ class IsmnStmReader(BaseReader):
         if mode not in ("error", "skip"):
             raise ReaderError(f"reader_options.land_snap must be 'error' or 'skip', got {mode!r}")
         self._land_snap_mode = mode
+        # Temporal cadence of the output (rev M). "hourly" is the default
+        # and is unchanged; "daily" collapses each UTC calendar day to one
+        # mean of its accepted observations. Every satellite product in the
+        # campaign (NSMC, SMAP, FY-3) is already daily, so "daily" is what
+        # puts the ISMN reference on the same cadence.
+        aggregation = str(ro.get("time_aggregation", "hourly")).lower()
+        if aggregation not in ("hourly", "daily"):
+            raise ReaderError(
+                f"reader_options.time_aggregation must be 'hourly' or 'daily', got {aggregation!r}"
+            )
+        self._time_aggregation = aggregation
+        self._daily = aggregation == "daily"
         # Lazily built gpi -> (network, station) map; only the land-snap
         # error/skip path needs it. See _identify_gpi.
         self._gpi_ident_cache: dict[int, tuple[str, str]] | None = None
@@ -348,12 +362,26 @@ class IsmnStmReader(BaseReader):
         # rev H. The pass-2 loop below places nothing when ``t_index`` is
         # empty and costs one header parse per file.
         sorted_keys = sorted(t_keys)
-        t_index = {key: i for i, key in enumerate(sorted_keys)}
         n_index = {g: j for j, g in enumerate(aligned_gpis)}
         n_cols = len(aligned_gpis)
+        daily = self._daily
+        if daily:
+            # Key the index on ``datetime.date`` so the fill pass can look
+            # up with ``ts.date()`` -- a C-level call -- instead of a
+            # per-row ``strftime`` over hundreds of millions of rows. The
+            # conversion happens once per *day* (5 478), not per row.
+            day_index = {
+                datetime.strptime(key, DAY_KEY_FORMAT).date(): i  # noqa: DTZ007
+                for i, key in enumerate(sorted_keys)
+            }
+            t_index = day_index
+        else:
+            t_index = {key: i for i, key in enumerate(sorted_keys)}
+        unit = "day" if daily else "timestamp"
         _LOGGER.info(
-            "ismn_stm: time axis is %d distinct timestamp(s) x %d sensor(s) (= %.2f GB dense)",
+            "ismn_stm: time axis is %d distinct %s(s) x %d sensor(s) (= %.2f GB dense)",
             len(sorted_keys),
+            unit,
             n_cols,
             len(sorted_keys) * n_cols * 8 / 1e9,
         )
@@ -363,7 +391,19 @@ class IsmnStmReader(BaseReader):
         # a Python dict per observation first (~300 B each), which made
         # an all-networks convert project to ~200 GB regardless of how
         # small the final store is. See rev K in the changelog.
-        values = np.full((len(sorted_keys), n_cols), np.nan, dtype=np.float64)
+        #
+        # Daily mode (rev M) needs a running sum and count rather than a
+        # direct assignment, so it allocates those two and divides in
+        # place afterwards. ``uint16`` counts are ample: a day holds at
+        # most 48 half-hourly observations.
+        n_times = len(sorted_keys)
+        if daily:
+            sums = np.zeros((n_times, n_cols), dtype=np.float64)
+            counts = np.zeros((n_times, n_cols), dtype=np.uint16)
+            values = None
+        else:
+            sums = counts = None
+            values = np.full((n_times, n_cols), np.nan, dtype=np.float64)
         # Per-station metadata captured during the parse loop: gpi ->
         # ``(network, depth_from, depth_to, sensor_type, station_id)``.
         # ``sensor_type`` mirrors ``SensorId.instrument`` so the sidecar
@@ -409,20 +449,33 @@ class IsmnStmReader(BaseReader):
                 sensor_id.station,
             )
             for ts, value, ismn_flag, _orig_flag in sensors[0].rows:
-                key = ts.strftime(TIMESTAMP_KEY_FORMAT)
-                if key not in t_index:
-                    # Outside the pass-1 union: either out of period or
-                    # rejected by the quality filter. Both are dropped
-                    # before the output, so neither can appear.
-                    continue
+                # Explicit quality check, not implied by union membership
+                # (rev M). In hourly mode the union key carries the hour,
+                # so a non-G row sharing a timestamp with a G row was
+                # already an edge case; in daily mode the key is the whole
+                # day, so *every* non-G row of an accepted day would
+                # otherwise be averaged in.
                 if not self._accepts_flag(ismn_flag):
                     continue
-                t = t_index[key]
+                if daily:
+                    t = t_index.get(ts.date())
+                else:
+                    t = t_index.get(ts.strftime(TIMESTAMP_KEY_FORMAT))
+                if t is None:
+                    # Outside the pass-1 union: out of period, or a day no
+                    # accepted observation defined. Dropped either way.
+                    continue
                 if gpi not in first_seen or t < first_seen[gpi]:
                     # A recorded row counts even when the value is the
-                    # -9999 sentinel; the sentinel -> NaN mapping below
-                    # does not affect this.
+                    # -9999 sentinel; the sentinel handling below does not
+                    # affect this.
                     first_seen[gpi] = t
+                if daily:
+                    if value != _ISMN_FILL_VALUE:
+                        sums[t, col] += value
+                        counts[t, col] += 1
+                        n_written += 1
+                    continue
                 # ``pivot_table(aggfunc="first")`` semantics this
                 # replaces: a real value always wins over a NaN, and
                 # among real values the first wins. ``gpi`` is unique
@@ -448,15 +501,36 @@ class IsmnStmReader(BaseReader):
             n_written,
         )
         # Materialise the time axis from the pass-1 keys. ``strptime``
-        # runs once per distinct timestamp (thousands), not once per
+        # runs once per distinct key (thousands), not once per
         # observation (hundreds of millions).
-        times = pd.DatetimeIndex(
-            [
-                datetime.strptime(key, TIMESTAMP_KEY_FORMAT)  # noqa: DTZ007
-                for key in sorted_keys
-            ]
-        )
-        _LOGGER.info("ismn_stm: filled %d of %d output cell(s) in memory", n_written, values.size)
+        if daily:
+            # Midnight UTC of each day, matching convert's naive-as-UTC
+            # contract (rev E, OQ1 = A).
+            times = pd.DatetimeIndex(
+                [datetime.strptime(key, DAY_KEY_FORMAT) for key in sorted_keys]  # noqa: DTZ007
+            )
+            # sum / count in place; a day with no accepted observation
+            # (count == 0) becomes NaN. No coverage floor by decision --
+            # a day with one accepted observation takes that value.
+            values = np.divide(sums, counts, out=sums, where=counts > 0, casting="unsafe")
+            values[counts == 0] = np.nan
+            n_cells = int(np.count_nonzero(counts))
+            _LOGGER.info(
+                "ismn_stm: daily means over %d observation(s) into %d non-empty day-cell(s)",
+                n_written,
+                n_cells,
+            )
+            del sums, counts
+        else:
+            times = pd.DatetimeIndex(
+                [
+                    datetime.strptime(key, TIMESTAMP_KEY_FORMAT)  # noqa: DTZ007
+                    for key in sorted_keys
+                ]
+            )
+            _LOGGER.info(
+                "ismn_stm: filled %d of %d output cell(s) in memory", n_written, values.size
+            )
 
         station_rows = self._station_rows(
             aligned_gpis,
@@ -521,6 +595,12 @@ class IsmnStmReader(BaseReader):
         ``strptime``. The period filter is two string comparisons,
         valid because the key components are fixed-width and
         zero-padded, so lexicographic order is chronological order.
+
+        **Daily mode (rev M).** The key is ``"YYYY/MM/DD HH:MM"``; the
+        UTC calendar day is its first 10 characters, so collapsing to
+        days is a string slice — no extra parsing, and the period filter
+        still compares against the full hourly key so a day straddling
+        the window's edge is handled exactly as in hourly mode.
         """
         start, end = period
         # ``period`` arrives as whatever the caller built it from: a
@@ -534,6 +614,7 @@ class IsmnStmReader(BaseReader):
         keys: set[str] = set()
         n = len(requested_paths)
         step = max(1, n // 10) if n else 1
+        daily = self._daily
         for i, stm_path in enumerate(requested_paths, start=1):
             header, sensor_id = parse_stm_header(stm_path)
             if header is None or sensor_id is None:
@@ -548,21 +629,23 @@ class IsmnStmReader(BaseReader):
                             continue
                         if not self._accepts_flag(flag):
                             continue
-                        keys.add(key)
+                        keys.add(key[:DAY_KEY_LENGTH] if daily else key)
             except OSError as exc:
                 _LOGGER.warning("Could not read %s: %s", stm_path, exc)
                 continue
             if i % step == 0:
                 _LOGGER.info(
-                    "ismn_stm: timestamp scan %d/%d file(s), %d distinct timestamp(s) so far",
+                    "ismn_stm: timestamp scan %d/%d file(s), %d distinct %s(s) so far",
                     i,
                     n,
                     len(keys),
+                    "day" if daily else "timestamp",
                 )
         _LOGGER.info(
-            "ismn_stm: timestamp scan complete: %d file(s), %d distinct timestamp(s)",
+            "ismn_stm: timestamp scan complete: %d file(s), %d distinct %s(s)",
             n,
             len(keys),
+            "day" if daily else "timestamp",
         )
         return keys
 
