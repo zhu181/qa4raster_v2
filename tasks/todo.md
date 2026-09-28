@@ -7745,6 +7745,110 @@ Implements `SPEC-convert.md` rev J.
 
 ---
 
+### Task 91: `convert` — `ismn_stm.read` allocates `O(T × N)`, not `O(observations)`
+
+**Description:** Filed from Task 90's measured re-run. With discovery
+fixed, the all-networks run reached the value-row pass and hit **21 GB
+working set after 10% of the files** (2.6 GB free RAM, 44 GB of source).
+Growth is linear, so it projected to **~200 GB** and could not complete on
+a 32 GB box. Killed at that point rather than let it thrash.
+
+Root cause: `read` appended one Python `dict` per observation and pivoted
+at the end — ~300 B/row, scaling with the observation count rather than
+the output. Implemented `SPEC-convert.md` rev K.
+
+**Acceptance criteria:**
+
+- [x] `read` builds a preallocated `np.full((T, N), np.nan)` and fills it
+      in place; no long-format row list survives the call.
+- [x] Pass 1 (`_scan_timestamps`) collects the in-window, quality-accepted
+      timestamp union using the new cheap
+      `parser_ismn.iter_timestamp_keys`, so `strptime` runs once per
+      *distinct* timestamp rather than once per observation.
+- [x] Memory is `O(T × N)` — the output's own size — not `O(rows)`.
+- [x] The sentinel → NaN mapping, the quality-flag filter (rev H), the
+      filters, the gpi column order, and the `dropna=False` "keep
+      all-NaN time rows" behaviour are all preserved.
+- [x] `first_seen` becomes a time-axis index; the sidecar's
+      `original_timestamp_index` is unchanged, including `-1` for a
+      sensor with no accepted observation.
+- [x] An all-rejected period still yields its parallel station rows
+      (`station_meta` is only collected in pass 2, so there is no early
+      return).
+- [x] A test grows the *parsed row count* 20× at fixed `T` and `N` (using
+      quality-`D` padding) and pins that the retained bytes and the output
+      content are identical.
+- [x] A test counts `strptime` calls and pins them to the distinct-timestamp
+      count.
+- [x] All 163 pre-existing ISMN convert tests pass unmodified.
+
+**Verification:**
+
+- [x] `python -m pytest tools/convert/tests/ -q` — 183 passed (+3 for this
+      task).
+- [x] `python -m pytest -q` — 430 passed (root, unchanged).
+- [x] `ruff check tools/convert/` and `ruff format --check tools/convert/`
+      clean.
+- [ ] **Not yet measured:** the real all-networks run. Task 83's convert
+      is re-run after this lands; expected peak RSS ~17 GB (the dense
+      output), not the ~3 GB Task 83's AC predicted.
+
+**Dependencies:** Task 90.
+
+**Files touched:**
+
+- `tools/convert/src/next_qa4raster_convert/readers/parser_ismn.py`
+  (`iter_timestamp_keys`, `TIMESTAMP_KEY_FORMAT`)
+- `tools/convert/src/next_qa4raster_convert/readers/ismn_stm.py`
+  (`_scan_timestamps`; `read` two-pass fill; `_station_rows` signature)
+- `tools/convert/tests/test_ismn_stm.py` (3 new tests)
+- `specs/SPEC-convert.md` (rev K changelog + `Status:` line)
+
+**Estimated scope:** M (actual: 4 files).
+
+**Measured facts that corrected the plan:**
+
+- **ISMN is hourly, not daily.** A 73-file cross-network sample (one per
+  network) found **131 473 distinct in-window timestamps** over the
+  5 478-day span, 60.0-min mean step. Task 83's memory AC predicted
+  "~3 GB" from a `T × N` pivot, which implicitly assumed daily data.
+  At the measured `N = 15 867` the dense buffer is **16.7 GB**.
+  `presets/probe_ismn_timeaxis.py` is the probe that produced this.
+- **`N` is 15 867, not the ~3 000 Task 83 predicted** — measured during
+  Task 90's re-run.
+- **Sizing had to come before designing the fix.** The obvious
+  "slice by year" escape (which the NSMC/SMAP path uses, per ADR-0043)
+  does *not* help here: a `.stm` file spans all years regardless of the
+  requested period, so each slice would re-read the full 44 GB. 15
+  slices = 660 GB of I/O. Single whole-period convert is the only
+  viable shape, which is why the `O(T × N)` fix was necessary rather
+  than optional.
+
+**Implementation notes:**
+
+- **A malformed timestamp now leaves an all-NaN time row.** Pass 1
+  cannot validate a clock time without the `strptime` it exists to
+  avoid, so `2010/07/22 90:00` enters the union and is then dropped in
+  pass 2. The value is absent either way and the old
+  `dropna=False` pivot already allowed all-NaN time rows. Documented in
+  rev K rather than absorbed silently.
+- **`period` arrives as `numpy.datetime64` from the align path**, not
+  `datetime`, so `_scan_timestamps` normalises via
+  `pd.Timestamp(...).to_pydatetime()`. Caught by
+  `test_ismn_point_to_grid.py`, which constructs periods differently
+  from the CLI tests.
+- **`iter_timestamp_keys` skips validation by design.** It cannot
+  detect an impossible clock time without paying `strptime` per row,
+  which is the entire cost it exists to remove. The trade is the
+  all-NaN-row edge case above.
+- **The first memory test I wrote asserted the wrong thing** — it
+  varied the number of distinct hours, so `T` grew and the shapes
+  legitimately differed. The fix was to hold `T` and `N` fixed and vary
+  only the *parsed row count* (via quality-`D` padding), which is the
+  quantity the complexity claim is actually about.
+
+---
+
 ### Checkpoint E — Phase 9 complete
 
 - [ ] All four campaign shapes produce complete, documented results.

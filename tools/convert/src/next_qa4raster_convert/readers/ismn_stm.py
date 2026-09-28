@@ -65,7 +65,12 @@ import pandas as pd
 
 from next_qa4raster_convert.readers.base import BaseReader, ReaderError, ReadResult
 from next_qa4raster_convert.readers.models import Dataset, GridInfo
-from next_qa4raster_convert.readers.parser_ismn import parse_stm_file, parse_stm_header
+from next_qa4raster_convert.readers.parser_ismn import (
+    TIMESTAMP_KEY_FORMAT,
+    iter_timestamp_keys,
+    parse_stm_file,
+    parse_stm_header,
+)
 from next_qa4raster_convert.readers.schema_ismn import (
     SensorId,
     parse_sensor_filename,
@@ -279,7 +284,36 @@ class IsmnStmReader(BaseReader):
                 ismn_stations=[],
             )
 
-        rows: list[dict] = []
+        # Pass 1 (Task 91): collect the in-window timestamp union. The
+        # output array is (T, N) with T = |union|, so T has to be known
+        # before any value can be placed. ``iter_timestamp_keys`` yields
+        # the raw "YYYY/MM/DD HH:MM" string, which sorts
+        # lexicographically in chronological order, so the period filter
+        # is two string compares and no ``strptime`` runs per row.
+        t_keys = self._scan_timestamps(requested_paths, period)
+        # NB: no early return when ``t_keys`` is empty. An empty time axis
+        # still needs ``station_meta``, which only pass 2 collects — a
+        # period with no accepted observation must keep a parallel
+        # station row (``original_timestamp_index = -1``), per rev D #8 /
+        # rev H. The pass-2 loop below places nothing when ``t_index`` is
+        # empty and costs one header parse per file.
+        sorted_keys = sorted(t_keys)
+        t_index = {key: i for i, key in enumerate(sorted_keys)}
+        n_index = {g: j for j, g in enumerate(aligned_gpis)}
+        n_cols = len(aligned_gpis)
+        _LOGGER.info(
+            "ismn_stm: time axis is %d distinct timestamp(s) x %d sensor(s) (= %.2f GB dense)",
+            len(sorted_keys),
+            n_cols,
+            len(sorted_keys) * n_cols * 8 / 1e9,
+        )
+        # The single dense (T, N) float64 buffer. This is the *output*
+        # shape, so it is irreducible for this reader's contract -- but
+        # it is O(T x N), NOT O(observations). Pre-rev-J the reader built
+        # a Python dict per observation first (~300 B each), which made
+        # an all-networks convert project to ~200 GB regardless of how
+        # small the final store is. See rev K in the changelog.
+        values = np.full((len(sorted_keys), n_cols), np.nan, dtype=np.float64)
         # Per-station metadata captured during the parse loop: gpi ->
         # ``(network, depth_from, depth_to, sensor_type, station_id)``.
         # ``sensor_type`` mirrors ``SensorId.instrument`` so the sidecar
@@ -289,15 +323,16 @@ class IsmnStmReader(BaseReader):
         # station rows stay parallel to the N axis even for no-data
         # stations.
         station_meta: dict[int, tuple[str, float, float, str, str]] = {}
-        # gpi -> first observation timestamp in the period (a recorded
-        # row counts even when the value is the -9999 sentinel; the
-        # sentinel → NaN conversion below doesn't affect this). A row
-        # rejected by the quality-flag filter never gets here, so it
+        # gpi -> first observation timestamp index in the period (a
+        # recorded row counts even when the value is the -9999 sentinel;
+        # the sentinel -> NaN conversion below doesn't affect this). A
+        # row rejected by the quality-flag filter never gets here, so it
         # cannot become a station's first observation.
-        first_seen: dict[int, datetime] = {}
+        first_seen: dict[int, int] = {}
         n_read = len(requested_paths)
         read_step = max(1, n_read // 10) if n_read else 1
         read_done = 0
+        n_written = 0
         for stm_path in requested_paths:
             read_done += 1
             header, sensors = parse_stm_file(stm_path)
@@ -316,90 +351,63 @@ class IsmnStmReader(BaseReader):
                 sensor_id.instrument,
                 sensor_id.station,
             )
+            col = n_index[gpi]
             for ts, value, ismn_flag, _orig_flag in sensors[0].rows:
-                if ts < start or ts > end:
+                key = ts.strftime(TIMESTAMP_KEY_FORMAT)
+                if key not in t_index:
+                    # Outside the pass-1 union: either out of period or
+                    # rejected by the quality filter. Both are dropped
+                    # before the output, so neither can appear.
                     continue
                 if not self._accepts_flag(ismn_flag):
-                    # Quality-flag filter (rev H, per ADR-0042). Dropping
-                    # the row here — rather than NaN-mapping it — keeps the
-                    # observation out of ``first_seen`` and out of the
-                    # pivoted ``time`` axis entirely. The ``-9999.0``
-                    # sentinel below is a different case: a reported
-                    # "no measurement" that survives as NaN inside a
-                    # timestamp.
                     continue
-                if gpi not in first_seen or ts < first_seen[gpi]:
-                    first_seen[gpi] = ts
-                rows.append(
-                    {
-                        "time": ts,
-                        "gpi": gpi,
-                        "value": value,
-                        "flag": ismn_flag,
-                    }
-                )
+                t = t_index[key]
+                if gpi not in first_seen or t < first_seen[gpi]:
+                    # A recorded row counts even when the value is the
+                    # -9999 sentinel; the sentinel -> NaN mapping below
+                    # does not affect this.
+                    first_seen[gpi] = t
+                # ``pivot_table(aggfunc="first")`` semantics this
+                # replaces: a real value always wins over a NaN, and
+                # among real values the first wins. ``gpi`` is unique
+                # per file, so the (t, gpi) cell is written at most once
+                # per file and this guard only matters for a repeated
+                # timestamp inside one file.
+                cell = values[t, col]
+                if not np.isnan(cell):
+                    continue
+                values[t, col] = np.nan if value == _ISMN_FILL_VALUE else value
+                n_written += 1
             if read_done % read_step == 0:
                 _LOGGER.info(
-                    "ismn_stm: read %d/%d sensor file(s), %d observation row(s) so far",
+                    "ismn_stm: read %d/%d sensor file(s), %d observation(s) placed",
                     read_done,
                     n_read,
-                    len(rows),
+                    n_written,
                 )
         _LOGGER.info(
-            "ismn_stm: read complete: %d/%d sensor file(s), %d observation row(s)",
+            "ismn_stm: read complete: %d/%d sensor file(s), %d observation(s) placed",
             read_done,
             n_read,
-            len(rows),
+            n_written,
         )
+        # Materialise the time axis from the pass-1 keys. ``strptime``
+        # runs once per distinct timestamp (thousands), not once per
+        # observation (hundreds of millions).
+        times = pd.DatetimeIndex(
+            [
+                datetime.strptime(key, TIMESTAMP_KEY_FORMAT)  # noqa: DTZ007
+                for key in sorted_keys
+            ]
+        )
+        _LOGGER.info("ismn_stm: filled %d of %d output cell(s) in memory", n_written, values.size)
 
-        if not rows:
-            return ReadResult(
-                times=pd.DatetimeIndex([], tz=None),
-                data={var_short: np.empty((0, len(aligned_gpis)), dtype=np.float64)},
-                meta={
-                    "gpi": np.asarray(aligned_gpis, dtype=np.int64),
-                    "lon": np.asarray(aligned_lons, dtype=np.float64),
-                    "lat": np.asarray(aligned_lats, dtype=np.float64),
-                },
-                ismn_stations=self._station_rows(
-                    aligned_gpis,
-                    aligned_lons,
-                    aligned_lats,
-                    station_meta,
-                    first_seen,
-                    {},
-                    _snap,
-                ),
-            )
-
-        df = pd.DataFrame(rows)
-        # Sentinel fill value -> NaN. Use ``where`` so we don't lose
-        # literal NaN values that some ISMN exports write.
-        df["value"] = df["value"].where(df["value"] != _ISMN_FILL_VALUE, np.nan)
-        # If the source wrote a literal NaN it survives untouched; ``replace``
-        # is a no-op on NaN. We normalise both to np.nan above.
-
-        pivot = df.pivot_table(
-            index="time",
-            columns="gpi",
-            values="value",
-            aggfunc="first",
-            dropna=False,  # keep NaN-only timestamps; pivot_table drops them by default.
-        ).sort_index()
-        # Reindex columns to match the caller's gpi order; missing gpis
-        # get a NaN column of the correct shape.
-        pivot = pivot.reindex(columns=aligned_gpis)
-        times = pd.DatetimeIndex(pivot.index)
-        values = pivot.to_numpy(dtype=np.float64, na_value=np.nan)  # shape (T, N)
-
-        ts_pos = {ts: i for i, ts in enumerate(times)}
         station_rows = self._station_rows(
             aligned_gpis,
             aligned_lons,
             aligned_lats,
             station_meta,
             first_seen,
-            ts_pos,
             _snap,
         )
         land_pixel_ids = np.asarray([row[0] for row in station_rows], dtype=np.int64)
@@ -433,14 +441,82 @@ class IsmnStmReader(BaseReader):
             return True
         return flag.strip().upper() in self._quality_flags
 
+    def _scan_timestamps(self, requested_paths: list[Path], period) -> set[str]:
+        """Pass 1: the in-window, quality-accepted timestamp union.
+
+        Returns the set of raw ``"YYYY/MM/DD HH:MM"`` keys across every
+        accepted row of every requested file. That set's size is the
+        output's ``T``, which :meth:`read` needs before it can allocate
+        anything.
+
+        **Why this is a separate pass (rev K).** The pre-rev-K reader
+        appended one Python ``dict`` per observation and pivoted at the
+        end, so peak memory was ``O(observations)`` — ~300 B per row,
+        measured at 21 GB after 10% of the all-networks archive and
+        projecting to ~200 GB. That is not a fixable constant; it is the
+        wrong complexity. Filling a preallocated ``(T, N)`` array makes
+        memory ``O(T x N)``, the output's own size, and ``T`` is what
+        this pass computes.
+
+        **Why it is cheap.** It uses
+        :func:`parser_ismn.iter_timestamp_keys`, which builds no
+        ``datetime`` and no ``float`` per row, so a whole pass over the
+        archive costs a ``split`` and a set insert per line rather than a
+        ``strptime``. The period filter is two string comparisons,
+        valid because the key components are fixed-width and
+        zero-padded, so lexicographic order is chronological order.
+        """
+        start, end = period
+        # ``period`` arrives as whatever the caller built it from: a
+        # ``datetime`` tuple from the CLI, but a ``numpy.datetime64``
+        # pair from the alignment path. Normalise, because
+        # ``datetime.strftime`` does not exist on ``datetime64``.
+        start = pd.Timestamp(start).to_pydatetime()
+        end = pd.Timestamp(end).to_pydatetime()
+        start_key = start.strftime(TIMESTAMP_KEY_FORMAT)
+        end_key = end.strftime(TIMESTAMP_KEY_FORMAT)
+        keys: set[str] = set()
+        n = len(requested_paths)
+        step = max(1, n // 10) if n else 1
+        for i, stm_path in enumerate(requested_paths, start=1):
+            header, sensor_id = parse_stm_header(stm_path)
+            if header is None or sensor_id is None:
+                continue
+            if not self._passes_filters(header, sensor_id):
+                continue
+            try:
+                with stm_path.open("r", encoding="utf-8", errors="replace") as fh:
+                    fh.readline()  # skip the header
+                    for key, flag in iter_timestamp_keys(fh):
+                        if not (start_key <= key <= end_key):
+                            continue
+                        if not self._accepts_flag(flag):
+                            continue
+                        keys.add(key)
+            except OSError as exc:
+                _LOGGER.warning("Could not read %s: %s", stm_path, exc)
+                continue
+            if i % step == 0:
+                _LOGGER.info(
+                    "ismn_stm: timestamp scan %d/%d file(s), %d distinct timestamp(s) so far",
+                    i,
+                    n,
+                    len(keys),
+                )
+        _LOGGER.info(
+            "ismn_stm: timestamp scan complete: %d file(s), %d distinct timestamp(s)",
+            n,
+            len(keys),
+        )
+        return keys
+
     def _station_rows(
         self,
         aligned_gpis: list[int],
         aligned_lons: list[float],
         aligned_lats: list[float],
         station_meta: dict[int, tuple[str, float, float, str, str]],
-        first_seen: dict[int, datetime],
-        ts_pos: dict,
+        first_seen: dict[int, int],
         nearest_land_pixel_fn,
     ) -> list[list]:
         """Build the ISMN station rows parallel to the N axis.
@@ -504,8 +580,10 @@ class IsmnStmReader(BaseReader):
                     sensor_type,
                     station_name,
                 ) = meta5
-            first_ts = first_seen.get(g)
-            first_idx = ts_pos.get(pd.Timestamp(first_ts), -1) if first_ts is not None else -1
+            # ``first_seen`` already holds a position in the output time
+            # axis (rev K), so no ``ts_pos`` lookup is needed. ``-1``
+            # means "no accepted observation in the period".
+            first_idx = first_seen.get(g, -1)
             snapped = nearest_land_pixel_fn(float(lat_val), float(lon_val))
             if snapped is None:
                 raise ReaderError(

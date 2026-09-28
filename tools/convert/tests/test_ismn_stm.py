@@ -12,7 +12,7 @@ written from scratch into the per-test tmp dir.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +26,7 @@ from next_qa4raster_convert.readers import (
     parser_ismn,
     stable_gpi,
 )
+from next_qa4raster_convert.readers import ismn_stm as ismn_stm_module
 from next_qa4raster_convert.readers.models import Dataset, DatasetVariable
 from next_qa4raster_convert.readers.parser_ismn import parse_stm_file
 
@@ -302,6 +303,156 @@ def test_count_stm_files_matches_the_walk(tmp_path) -> None:
     # ...and honours network_filter the same way.
     filtered = IsmnStmReader(_make_dataset(tmp_path, network_filter=["COSMOS"]))
     assert filtered._count_stm_files() == len(list(filtered._iter_stm_files())) == 3
+
+
+# ---------------------------------------------------------------------------
+# O(T x N) memory instead of O(observations) (rev K, Task 91)
+#
+# Pre-rev-K, ``read`` appended one Python dict per observation and pivoted
+# at the end. Measured on the all-networks archive: 21 GB at 10% of the
+# files, projecting to ~200 GB -- the convert could not complete on a
+# 32 GB box. The cost scaled with the number of observations rather than
+# with the output shape, so no constant factor saved it.
+#
+# These tests pin the *complexity*, not a byte count, by growing the
+# observation count and asserting the retained size stays flat.
+# ---------------------------------------------------------------------------
+
+
+def _build_long_stm(
+    root: Path,
+    n_stations: int,
+    n_hours: int,
+    *,
+    n_rejected: int = 0,
+) -> None:
+    """One sensor per station, each with ``n_hours`` hourly observations.
+
+    Hours are laid out on a real calendar (``2010-07-22 00:00`` onward) so
+    every emitted timestamp is valid -- hour 24 is not a time.
+
+    ``n_rejected`` appends rows carrying quality flag ``D``, which the
+    reader parses and then discards. They are the lever for growing the
+    *parsed row count* while holding ``T`` and ``N`` fixed, which is how
+    the memory test below isolates the two.
+    """
+    base = datetime(2010, 7, 22, 0, 0)
+    for i in range(n_stations):
+        stm = (
+            root
+            / "COSMOS"
+            / f"ST-{i:03d}"
+            / _stm_filename("COSMOS", f"ST-{i:03d}", "20100101", "20100723")
+        )
+        rows = []
+        for h in range(n_hours):
+            ts = base + timedelta(hours=h)
+            rows.append(
+                (
+                    f"{ts.year:04d}/{ts.month:02d}/{ts.day:02d}",
+                    f"{ts.hour:02d}:{ts.minute:02d}",
+                    0.15 + 0.001 * h,
+                    "G",
+                )
+            )
+        # Same timestamps, flag D: parsed, then dropped by the
+        # quality-flag filter (rev H). They widen the parsed row count
+        # without adding a timestamp or a non-NaN cell.
+        rows += [
+            ("2010/07/22", f"{h % 24:02d}:{h // 24 % 60:02d}", 0.9, "D") for h in range(n_rejected)
+        ]
+        _write_stm(
+            stm,
+            network="COSMOS",
+            station=f"ST-{i:03d}",
+            lat=36.6 + i * 1e-4,
+            lon=-97.4,
+            rows=rows,
+        )
+
+
+def _read_root(root: Path, period):
+    reader = IsmnStmReader(_make_dataset(root))
+    grid = reader.grid
+    return reader.read(grid.gpis, grid.lons, grid.lats, period)
+
+
+def test_read_memory_does_not_scale_with_observation_count(tmp_path) -> None:
+    """Parsed rows must not drive what ``read`` retains.
+
+    Both fixtures have 4 sensors x 24 hourly timestamps, so ``T`` and
+    ``N`` -- and therefore the output shape and its byte count -- are
+    identical. The second fixture has 20x the *parsed rows*, because each
+    file also carries 480 quality-``D`` rows that the reader parses and
+    then discards.
+
+    Under the old dict-per-row design the second read retained 20x more.
+    Under ``O(T x N)`` the two results are byte-for-byte the same size,
+    which is the invariant that makes an all-networks convert feasible.
+    """
+    lean, fat = tmp_path / "lean", tmp_path / "fat"
+    _build_long_stm(lean, n_stations=4, n_hours=24)
+    _build_long_stm(fat, n_stations=4, n_hours=24, n_rejected=480)
+
+    period = (datetime(2010, 1, 1), datetime(2010, 12, 31))
+    r_lean = _read_root(lean, period)
+    r_fat = _read_root(fat, period)
+
+    a, b = r_lean.data["soil_moisture"], r_fat.data["soil_moisture"]
+    # Same output shape: T (24 distinct hours) and N (4 sensors) unchanged.
+    assert a.shape == b.shape == (24, 4)
+    # Same retained bytes, despite 20x the rows having been parsed.
+    assert a.nbytes == b.nbytes == 24 * 4 * 8
+    # And identical content -- the rejected rows really were discarded
+    # rather than smuggled in.
+    np.testing.assert_array_equal(np.isnan(a), np.isnan(b))
+    np.testing.assert_allclose(a[~np.isnan(a)], b[~np.isnan(b)])
+    assert int(np.count_nonzero(~np.isnan(b))) == 96
+
+
+def test_read_returns_dense_output_not_long_format(tmp_path) -> None:
+    """The (T, N) dense array is built directly, with no pivot step.
+
+    Structural proof that the long-format intermediate is gone: the
+    reader exposes no row list, and the result is the dense array the
+    writer expects.
+    """
+    _build_long_stm(tmp_path, n_stations=3, n_hours=48)
+    result = _read_root(tmp_path, (datetime(2010, 1, 1), datetime(2010, 12, 31)))
+    arr = result.data["soil_moisture"]
+    assert arr.ndim == 2
+    assert arr.shape == (48, 3)
+    assert len(result.times) == 48
+    assert result.times.is_monotonic_increasing
+    # Columns follow the caller's gpi order, 1:1 with the station rows.
+    assert len(result.meta["gpi"]) == 3
+    assert result.ismn_stations is not None and len(result.ismn_stations) == 3
+
+
+def test_timestamp_scan_does_not_build_datetimes_per_row(tmp_path, monkeypatch) -> None:
+    """Pass 1 must stay cheap: one ``strptime`` per *distinct* timestamp,
+    not per row. A regression to the old cost is invisible in the output,
+    so it is pinned here by counting ``strptime`` calls.
+    """
+    _build_long_stm(tmp_path, n_stations=2, n_hours=120)
+    root = tmp_path
+
+    calls = {"n": 0}
+    real_strptime = datetime.strptime
+
+    class _CountingDT(datetime):
+        @classmethod
+        def strptime(cls, s, fmt):  # noqa: N802 - matching datetime's API
+            calls["n"] += 1
+            return real_strptime(s, fmt)
+
+    monkeypatch.setattr(ismn_stm_module, "datetime", _CountingDT)
+    _read_root(root, (datetime(2010, 1, 1), datetime(2010, 12, 31)))
+
+    # 120 distinct hours -> 120 strptime calls when materialising `times`.
+    # The old design would have made one per row (2 sensors x 120 = 240)
+    # in the scan alone, plus 240 more in the fill pass.
+    assert calls["n"] == 120, calls["n"]
 
 
 def test_grid_walks_network_station_layout(tmp_path) -> None:

@@ -170,6 +170,46 @@ def iter_value_rows(
         yield ts, value, flag, orig_flag
 
 
+#: Canonical key format for :func:`iter_timestamp_keys`.
+TIMESTAMP_KEY_FORMAT = "%Y/%m/%d %H:%M"
+
+
+def iter_timestamp_keys(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
+    """Yield ``(timestamp_key, flag)`` per data line, cheaply.
+
+    A deliberately lazy sibling of :func:`iter_value_rows`: it builds
+    **no** ``datetime`` and **no** ``float`` per row, so it costs a
+    ``split`` and two string operations. ``timestamp_key`` is the raw
+    ``"YYYY/MM/DD HH:MM"`` string.
+
+    **Why the key is usable for period filtering.** Both components are
+    fixed-width and zero-padded, so lexicographic order over the key
+    string is chronological order. A caller can therefore filter to a
+    period with two string comparisons and reserve ``strptime`` for the
+    handful of rows it actually keeps.
+
+    **Why it exists (Task 91).** :meth:`IsmnStmReader.read` needs the
+    in-window timestamp *union* before it can size its output array, and
+    computing that with :func:`iter_value_rows` meant paying
+    ``strptime`` for every observation in the archive — hundreds of
+    millions of them — purely to learn how many distinct timestamps
+    exist. This iterator answers the same question for a fraction of the
+    CPU.
+
+    Rows with fewer than 3 fields are skipped, matching
+    :func:`iter_value_rows`. An unparseable timestamp cannot be detected
+    here without the ``strptime`` this function exists to avoid; such a
+    row is dropped later by :func:`iter_value_rows` in the filling pass,
+    so it never reaches the output either way.
+    """
+    for raw in lines:
+        parts = raw.split()
+        if len(parts) < 3:
+            continue
+        flag = parts[3] if len(parts) >= 4 else ""
+        yield f"{parts[0]} {parts[1]}", flag
+
+
 def _derive_header(path: Path, lines: list[str]) -> tuple[StmHeader | None, SensorId | None]:
     """Derive ``(header, sensor_id)`` from a ``.stm`` file's first line.
 

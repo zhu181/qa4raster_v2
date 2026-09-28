@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting)
+> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations))
 
 ## Objective
 
@@ -1261,6 +1261,59 @@ Decisions resolved by user confirmation during draft review:
   Not changed: the on-disk layout, the sidecar contract, the quality-flag
   filter (rev H), the filters themselves, and `parse_stm_file`'s
   behaviour. This is a cost and observability fix only.
+
+- **rev K (2026-09-28):** makes `IsmnStmReader.read` allocate `O(T × N)`
+  instead of `O(observations)` (Task 91, filed from Task 90's measured
+  re-run). rev J fixed discovery, which exposed the second half of the
+  same problem: with discovery fast, the all-networks run reached the
+  value-row pass and **reached 21 GB after 10% of the files, with 2.6 GB
+  free RAM** — growth is linear, so it projected to ~200 GB and could not
+  have completed on a 32 GB machine.
+
+  - **Root cause.** `read` appended one Python `dict` per observation
+    (`{"time": dt, "gpi": int, "value": float, "flag": str}`) and handed
+    the whole list to `pivot_table` at the end. That is ~300 B per row
+    in CPython and it scales with the number of observations, not with
+    the output. No constant factor saved it.
+  - **Fix: two passes, one dense buffer.** Pass 1
+    (`_scan_timestamps`) collects the in-window, quality-accepted
+    timestamp *union*; pass 2 fills a preallocated
+    `np.full((T, N), np.nan)`. Memory is now the output's own size.
+  - **New `parser_ismn.iter_timestamp_keys(lines) -> (key, flag)`.** A
+    lazy sibling of `iter_value_rows` that builds no `datetime` and no
+    `float` per row, yielding the raw `"YYYY/MM/DD HH:MM"` string. That
+    key compares lexicographically in chronological order — the
+    components are fixed-width and zero-padded — so pass 1 filters the
+    period with two string comparisons and `strptime` runs once per
+    *distinct* timestamp rather than once per observation.
+  - **`first_seen` is now a time-axis index**, not a `datetime`, so
+    `_station_rows` no longer needs the `ts_pos` reverse lookup. The
+    sidecar's `original_timestamp_index` is unchanged, including the
+    `-1` for a sensor with no accepted observation.
+  - **No early return on an empty time axis.** `station_meta` is only
+    collected in pass 2, so an all-rejected period still produces its
+    parallel station rows (`original_timestamp_index = -1`).
+
+  **Correction to Task 83's memory AC.** That AC predicted "~3 GB" from a
+  `T × N` pivot, assuming **daily** data. Measured ISMN resolution is
+  **hourly**: a 73-file cross-network sample (one per network) found
+  131 473 distinct in-window timestamps over the 5 478-day span, with a
+  60.0-min mean step. At `N = 15 867` grid points (also measured, not the
+  ~3 000 predicted) the dense buffer is `131 473 × 15 867 × 8 B =
+  **16.7 GB**`. That is the output's irreducible size for a single
+  whole-period convert and is what the memory AC should have said. The
+  `O(T × N)` fix is what makes 16.7 GB *achievable*; the `O(rows)` design
+  needed ~200 GB for the same result.
+
+  **One deliberate behaviour difference.** A data row whose timestamp
+  string is unparseable (e.g. `90:00`) is admitted to the pass-1 union —
+  validating it is exactly the `strptime` that pass 1 exists to avoid —
+  and is then dropped by `iter_value_rows` in pass 2, so it leaves behind
+  an all-NaN time row. Previously no such row existed, because the
+  timestamp never entered the frame. The value is still absent either
+  way, and the old `dropna=False` pivot already permitted all-NaN time
+  rows; real ISMN exports do not contain impossible clock times. Noted
+  here rather than silently absorbed.
 
 ## Open Questions
 
