@@ -973,7 +973,9 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
     assert station_sidecar["columns"] == [
         "land_pixel_id",
         "network",
-        "depth_m",
+        "depth_from",
+        "depth_to",
+        "sensor_type",
         "station_id",
         "mean",
         "std",

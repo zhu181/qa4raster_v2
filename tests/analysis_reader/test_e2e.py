@@ -264,8 +264,9 @@ def test_run_validation_ismn_flow_writes_aggregates_and_reader_re_buckets(
     station = reader.aggregate_by_station("pearson_r")
     network = reader.aggregate_by_network("pearson_r")
     pixel = reader.aggregate_by_pixel("pearson_r")
-    # All six (land_pixel_id, network, depth_m, station_id) tuples in the
-    # fixture are distinct — the two rows sharing (3, COSMOS, 0.05) differ
+    # All six (land_pixel_id, network, depth_from, depth_to,
+    # sensor_type, station_id) tuples in the fixture are distinct — the
+    # two rows sharing (3, COSMOS, 0.05, 0.05, ThetaProbe-ML2X) differ
     # in station_id, which is part of the station-level index — so the
     # station level yields 6 rows, while the network level collapses them
     # to 5 groups and the pixel level to 2 (land_pixel_id 3 and 7).
@@ -273,7 +274,7 @@ def test_run_validation_ismn_flow_writes_aggregates_and_reader_re_buckets(
     assert len(network) == 5
     assert len(pixel) == 2
     assert list(pixel.index) == [3, 7]
-    assert pixel.loc[3, "n_stations"] == 3
+    assert pixel.loc[3, "n_sensors"] == 3
     assert pixel.loc[3, "n_networks"] == 2
     # The sidecar's pixel table is the reader's own table.
     records = sidecar["comparisons"][0]["metrics"][0]["aggregates"]["pixel"]["records"]

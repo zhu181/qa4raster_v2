@@ -264,12 +264,14 @@ if __name__ == "__main__":
 # text pointers, so the fixture mirrors that convention exactly.
 
 #: ``.q4r/ismn_stations.json`` column order — SPEC-convert.md
-#: § ".q4r/ismn_stations.json"; pinned by
+#: rev I per ADR-0044; pinned by
 #: ``next_qa4raster_convert.writer.ISMN_STATIONS_COLUMNS``.
 ISMN_STATIONS_COLUMNS = (
     "land_pixel_id",
     "network",
-    "depth_m",
+    "depth_from",
+    "depth_to",
+    "sensor_type",
     "station_id",
     "lat",
     "lon",
@@ -291,16 +293,24 @@ ISMN_LAND_MASK = {
 }
 
 #: Station table for the unit chain fixture. Deliberately exercises
-#: more than one network, more than one ``depth_m``, and more than
-#: one station sharing a ``land_pixel_id`` (3 and 7) so the three
-#: aggregation levels produce genuinely different tables.
+#: more than one network, more than one depth band, more than one
+#: station sharing a ``land_pixel_id`` (3 and 7), and more than one
+#: sensor identity per network/depth band (so the
+#: ``aggregate_by_network`` count column ``n_sensors`` has a non-1
+#: value to assert against) — the three aggregation levels produce
+#: genuinely different tables. ``depth_from == depth_to`` here so
+#: the existing tests' hand-computed expectations stay correct after the
+#: column-position shift (only the column names change; the per-band
+#: values do not).
 ISMN_STATION_ROWS = [
-    [3, "COSMOS", 0.05, "COSMOS-001", -33.61, 150.74, 0],
-    [3, "COSMOS", 0.05, "COSMOS-002", -33.62, 150.75, 0],
-    [3, "COSMOS", 0.10, "COSMOS-001", -33.61, 150.74, 0],
-    [3, "SMAPVEX", 0.05, "SV-001", -33.63, 150.76, 0],
-    [7, "COSMOS", 0.05, "COSMOS-003", -34.10, 151.20, 0],
-    [7, "SMAPVEX", 0.05, "SV-002", -34.11, 151.21, 0],
+    # land_pixel_id, network, depth_from, depth_to, sensor_type,
+    # station_id, lat, lon, original_timestamp_index
+    [3, "COSMOS", 0.05, 0.05, "ThetaProbe-ML2X", "COSMOS-001", -33.61, 150.74, 0],
+    [3, "COSMOS", 0.05, 0.05, "ThetaProbe-ML2X", "COSMOS-002", -33.62, 150.75, 0],
+    [3, "COSMOS", 0.10, 0.10, "TDR-310S", "COSMOS-001", -33.61, 150.74, 0],
+    [3, "SMAPVEX", 0.05, 0.05, "ThetaProbe-ML2X", "SV-001", -33.63, 150.76, 0],
+    [7, "COSMOS", 0.05, 0.05, "TDR-310S", "COSMOS-003", -34.10, 151.20, 0],
+    [7, "SMAPVEX", 0.05, 0.05, "ThetaProbe-ML2X", "SV-002", -34.11, 151.21, 0],
 ]
 
 #: Per-metric values parallel to ``ISMN_STATION_ROWS``. ``bias``
@@ -314,6 +324,30 @@ ISMN_METRIC_VALUES = {
 
 #: Values for the second (non-ISMN) comparison in the unit chain.
 ISMN_SECOND_COMPARISON_VALUES = [9.0, 8.0, 7.0, 6.0, 5.0, 4.0]
+
+
+#: Same-band fixture — one station, one depth band, **two** sensors
+#: differing only in ``sensor_type``. This is the regression the
+#: sensor-level identity (rev per ADR-0044) was written to prevent:
+#: under the old ``(depth_m,)`` key the two rows would have collapsed
+#: into one and one of the two sensor values would be silently lost.
+#: Layout (rev I per ADR-0044, 9 columns):
+#: ``[land_pixel_id, network, depth_from, depth_to, sensor_type,
+#:    station_id, lat, lon, original_timestamp_index]``.
+ISMN_SAME_BAND_STATION_ROWS = [
+    [3, "COSMOS", 0.05, 0.05, "ThetaProbe-ML2X", "COSMOS-001", -33.61, 150.74, 0],
+    [3, "COSMOS", 0.05, 0.05, "TDR-310S", "COSMOS-001", -33.61, 150.74, 0],
+]
+
+#: Per-metric values parallel to ``ISMN_SAME_BAND_STATION_ROWS``.
+#: Distinct finite values per sensor so a regression test can assert
+#: which row carried which number.
+ISMN_SAME_BAND_METRIC_VALUES = {
+    "pearson_r": [0.10, 0.90],
+}
+
+#: ``n_pixels`` for the same-band chain — one per row.
+ISMN_SAME_BAND_N_ENTRIES = 2
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -370,12 +404,14 @@ def _build_reader_chain_store(
     *,
     with_ismn: bool,
     land_mask: dict | None = None,
+    station_rows: list[list] | None = None,
 ) -> Path:
     """Write a minimal ISMN-convert-shaped store (no data arrays needed).
 
     The reader only ever reads ``.q4r/*.json`` from this hop, so the
     store is a valid zarr v3 group with the ``time`` axis plus the
-    sidecars.
+    sidecars. ``station_rows`` overrides the default station table
+    when present (used by the same-band AC-5 regression fixture).
     """
     path.mkdir(parents=True, exist_ok=True)
     root = zarr.open_group(path, mode="w", zarr_format=3)
@@ -388,20 +424,33 @@ def _build_reader_chain_store(
     if land_mask is not None:
         _write_land_mask(path, land_mask)
     if with_ismn:
-        _write_ismn_stations(path, [list(row) for row in ISMN_STATION_ROWS])
+        rows = station_rows if station_rows is not None else [list(r) for r in ISMN_STATION_ROWS]
+        _write_ismn_stations(path, rows)
     return path
 
 
-def build_ismn_reader_chain(root: Path, *, with_ismn: bool = True, force: bool = False) -> Path:
+def build_ismn_reader_chain(
+    root: Path,
+    *,
+    with_ismn: bool = True,
+    force: bool = False,
+    station_rows: list[list] | None = None,
+    metric_values: dict | None = None,
+    n_entries: int | None = None,
+) -> Path:
     """Write the ISMN ``inherits-from`` chain; return the result zarr path.
+
+    ``station_rows`` / ``metric_values`` / ``n_entries`` let a caller
+    substitute the default 6-row fixture for an AC-specific one
+    (the same-band chain that exercises the AC-5 regression).
 
     Layout under ``root``::
 
         root/
           ismn_result.zarr/            # <- ResultReader target
-            gpi/ lat/ lon/                       (length 6)
-            pairwise_cmp0_pearson_r/ bias/ rmsd/ (length 6)
-            pairwise_cmp1_pearson_r/             (length 6)
+            gpi/ lat/ lon/                       (length n)
+            pairwise_cmp0_pearson_r/ bias/ rmsd/ (length n)
+            pairwise_cmp1_pearson_r/             (length n)
             .q4r/run.json
             .q4r/inherits-from/
               reference.txt        -> ismn_aligned.zarr
@@ -430,6 +479,10 @@ def build_ismn_reader_chain(root: Path, *, with_ismn: bool = True, force: bool =
         shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True, exist_ok=True)
 
+    rows = [list(r) for r in station_rows] if station_rows is not None else None
+    metric_vals = metric_values if metric_values is not None else ISMN_METRIC_VALUES
+    n = n_entries if n_entries is not None else (len(rows) if rows is not None else ISMN_N_ENTRIES)
+
     result = root / "ismn_result.zarr"
     aligned = root / "ismn_aligned.zarr"
     aligned2 = root / "ismn_aligned2.zarr"
@@ -438,7 +491,12 @@ def build_ismn_reader_chain(root: Path, *, with_ismn: bool = True, force: bool =
     ref_convert = root / "ismn_reference_convert.zarr"
 
     # -- hop 2 / leaves ----------------------------------------------------
-    _build_reader_chain_store(convert, with_ismn=with_ismn, land_mask=dict(ISMN_LAND_MASK))
+    _build_reader_chain_store(
+        convert,
+        with_ismn=with_ismn,
+        land_mask=dict(ISMN_LAND_MASK),
+        station_rows=rows,
+    )
     _build_reader_chain_store(convert2, with_ismn=False, land_mask=dict(ISMN_LAND_MASK))
     _build_reader_chain_store(ref_convert, with_ismn=False, land_mask=dict(ISMN_LAND_MASK))
 
@@ -455,17 +513,24 @@ def build_ismn_reader_chain(root: Path, *, with_ismn: bool = True, force: bool =
     _write_inherits_from(aligned2, {"comparison.txt": convert2})
 
     # -- the result zarr ---------------------------------------------------
-    n = ISMN_N_ENTRIES
     result.mkdir(parents=True, exist_ok=True)
     root_g = zarr.open_group(result, mode="w", zarr_format=3)
     root_g.attrs["q4r_role"] = "test-fixture-result-ismn"
-    lat = np.array([-33.61, -33.62, -33.63, -34.10, -34.11, -34.12], dtype=np.float64)
-    lon = np.array([150.74, 150.75, 150.76, 151.20, 151.21, 151.22], dtype=np.float64)
-    gpi = np.array([3, 3, 3, 7, 7, 12], dtype=np.int64)
+    if rows is not None:
+        # Pull lat/lon/gpi from the per-row sensor identity; one entry
+        # per row so the gpi array is row-parallel to the metric array
+        # (the same contract the default fixture follows).
+        lat = np.array([float(r[6]) for r in rows], dtype=np.float64)
+        lon = np.array([float(r[7]) for r in rows], dtype=np.float64)
+        gpi = np.array([int(r[0]) for r in rows], dtype=np.int64)
+    else:
+        lat = np.array([-33.61, -33.62, -33.63, -34.10, -34.11, -34.12], dtype=np.float64)
+        lon = np.array([150.74, 150.75, 150.76, 151.20, 151.21, 151.22], dtype=np.float64)
+        gpi = np.array([3, 3, 3, 7, 7, 12], dtype=np.int64)
     root_g.create_array("gpi", data=gpi, chunks=(n,))
     root_g.create_array("lat", data=lat, chunks=(n,))
     root_g.create_array("lon", data=lon, chunks=(n,))
-    for name, values in ISMN_METRIC_VALUES.items():
+    for name, values in metric_vals.items():
         root_g.create_array(
             f"pairwise_cmp0_{name}",
             data=np.asarray(values, dtype=np.float64),
@@ -473,7 +538,7 @@ def build_ismn_reader_chain(root: Path, *, with_ismn: bool = True, force: bool =
         )
     root_g.create_array(
         "pairwise_cmp1_pearson_r",
-        data=np.asarray(ISMN_SECOND_COMPARISON_VALUES, dtype=np.float64),
+        data=np.asarray(ISMN_SECOND_COMPARISON_VALUES[:n], dtype=np.float64),
         chunks=(n,),
     )
     _write_run_sidecar(result, n_pixels=n)

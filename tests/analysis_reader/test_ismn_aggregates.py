@@ -58,11 +58,24 @@ from next_qa4raster.pipeline import run_validation
 # ``pearson_r`` is the "mostly finite" metric; ``bias`` carries an
 # all-NaN group at row 2.
 N_ENTRIES = 6
-STATION_INDEX = ("land_pixel_id", "network", "depth_m", "station_id")
-NETWORK_INDEX = ("land_pixel_id", "network", "depth_m")
+STATION_INDEX = (
+    "land_pixel_id",
+    "network",
+    "depth_from",
+    "depth_to",
+    "sensor_type",
+    "station_id",
+)
+NETWORK_INDEX = (
+    "land_pixel_id",
+    "network",
+    "depth_from",
+    "depth_to",
+    "sensor_type",
+)
 STATION_COLUMNS = ("mean", "std", "count", "n_nan")
-NETWORK_COLUMNS = ("mean", "std", "count", "n_nan", "n_stations")
-PIXEL_COLUMNS = ("mean", "std", "count", "n_nan", "n_stations", "n_networks")
+NETWORK_COLUMNS = ("mean", "std", "count", "n_nan", "n_sensors")
+PIXEL_COLUMNS = ("mean", "std", "count", "n_nan", "n_sensors", "n_networks")
 
 
 def _has_native() -> bool:
@@ -119,34 +132,39 @@ def test_aggregate_by_station_index_and_columns(ismn_result: Path):
 
 
 def test_aggregate_by_station_values_match_hand_computation(ismn_result: Path):
-    """One row per unique ``(pixel, network, depth, station)``; the
-    two rows sharing ``(3, COSMOS, 0.05)`` but different
-    ``station_id`` stay distinct (``nanmean`` / ``nanstd(ddof=0)``
-    semantics).
+    """One row per unique ``(pixel, network, depth_from, depth_to,
+    sensor_type, station_id)``; the two rows sharing
+    ``(3, COSMOS, 0.05, 0.05)`` but different ``station_id`` stay
+    distinct (``nanmean`` / ``nanstd(ddof=0)`` semantics).
 
     Every station-level group here is a singleton — all six
-    ``(land_pixel_id, network, depth_m, station_id)`` tuples are
-    distinct — so each row's ``count + n_nan`` is 1. (An earlier draft
-    of this test gave ``(3, COSMOS, 0.05, COSMOS-001)`` the *network*
-    level's ``{0.10, 0.30}`` statistics, which contradicts both the
-    pinned index and this file's own ``bias`` expectations further
-    down; corrected against SPEC-analysis-reader.md § ISMN re-bucketing
-    config.)
+    ``(land_pixel_id, network, depth_from, depth_to, sensor_type,
+    station_id)`` tuples are distinct — so each row's ``count +
+    n_nan`` is 1. (An earlier draft of this test gave ``(3, COSMOS,
+    0.05, COSMOS-001)`` the *network* level's ``{0.10, 0.30}``
+    statistics, which contradicts both the pinned index and this
+    file's own ``bias`` expectations further down; corrected against
+    SPEC-analysis-reader.md § ISMN re-bucketing config.)
+
+    Per ADR-0044 the grouping key is the full sensor identity; the
+    fixture carries ``depth_from == depth_to`` so the per-band values
+    are unchanged from the pre-ADR-0044 fixture, and only the
+    index/column names move.
     """
     df = _reader(ismn_result).aggregate_by_station("pearson_r")
 
     got = _records(df)
     assert len(got) == 6
     # Rows are sorted by the index columns.
-    assert got[0] == (3, "COSMOS", 0.05, "COSMOS-001", 0.1, 0.0, 1, 0)
-    assert got[1] == (3, "COSMOS", 0.05, "COSMOS-002", 0.3, 0.0, 1, 0)
-    assert got[2] == (3, "COSMOS", 0.10, "COSMOS-001", 0.4, 0.0, 1, 0)
-    assert got[3] == (3, "SMAPVEX", 0.05, "SV-001", 0.5, 0.0, 1, 0)
-    assert got[4] == (7, "COSMOS", 0.05, "COSMOS-003", 0.7, 0.0, 1, 0)
+    assert got[0] == (3, "COSMOS", 0.05, 0.05, "ThetaProbe-ML2X", "COSMOS-001", 0.1, 0.0, 1, 0)
+    assert got[1] == (3, "COSMOS", 0.05, 0.05, "ThetaProbe-ML2X", "COSMOS-002", 0.3, 0.0, 1, 0)
+    assert got[2] == (3, "COSMOS", 0.10, 0.10, "TDR-310S", "COSMOS-001", 0.4, 0.0, 1, 0)
+    assert got[3] == (3, "SMAPVEX", 0.05, 0.05, "ThetaProbe-ML2X", "SV-001", 0.5, 0.0, 1, 0)
+    assert got[4] == (7, "COSMOS", 0.05, 0.05, "TDR-310S", "COSMOS-003", 0.7, 0.0, 1, 0)
     last = got[5]
-    assert last[:4] == (7, "SMAPVEX", 0.05, "SV-002")
-    assert np.isnan(last[4]) and np.isnan(last[5])
-    assert last[6] == 0 and last[7] == 1
+    assert last[:6] == (7, "SMAPVEX", 0.05, 0.05, "ThetaProbe-ML2X", "SV-002")
+    assert np.isnan(last[6]) and np.isnan(last[7])
+    assert last[8] == 0 and last[9] == 1
 
 
 def test_aggregate_by_station_network_filter(ismn_result: Path):
@@ -158,18 +176,37 @@ def test_aggregate_by_station_network_filter(ismn_result: Path):
 
 
 def test_aggregate_by_station_depth_filter_is_exact(ismn_result: Path):
-    """``depth_m=`` filters on the sidecar's ``depth_m`` **exact**
+    """``depth_from=`` filters on the sidecar's ``depth_from`` **exact**
     value — the only 0.10 row is the one the sidecar declares."""
-    df = _reader(ismn_result).aggregate_by_station("pearson_r", depth_m=0.10)
-    assert _records(df) == [(3, "COSMOS", 0.10, "COSMOS-001", 0.4, 0.0, 1, 0)]
+    df = _reader(ismn_result).aggregate_by_station("pearson_r", depth_from=0.10)
+    assert _records(df) == [
+        (3, "COSMOS", 0.10, 0.10, "TDR-310S", "COSMOS-001", 0.4, 0.0, 1, 0),
+    ]
+
+
+def test_aggregate_by_station_depth_to_filter_is_exact(ismn_result: Path):
+    """``depth_to=`` filters on the sidecar's ``depth_to`` exact value."""
+    df = _reader(ismn_result).aggregate_by_station("pearson_r", depth_to=0.10)
+    assert _records(df) == [
+        (3, "COSMOS", 0.10, 0.10, "TDR-310S", "COSMOS-001", 0.4, 0.0, 1, 0),
+    ]
+
+
+def test_aggregate_by_station_sensor_type_filter_is_exact(ismn_result: Path):
+    """``sensor_type=`` filters on the sidecar's ``sensor_type`` exact value."""
+    df = _reader(ismn_result).aggregate_by_station("pearson_r", sensor_type="TDR-310S")
+    assert _records(df) == [
+        (3, "COSMOS", 0.10, 0.10, "TDR-310S", "COSMOS-001", 0.4, 0.0, 1, 0),
+        (7, "COSMOS", 0.05, 0.05, "TDR-310S", "COSMOS-003", 0.7, 0.0, 1, 0),
+    ]
 
 
 def test_aggregate_by_station_network_and_depth_filter_combine(ismn_result: Path):
-    """The two filters are conjunctive."""
-    df = _reader(ismn_result).aggregate_by_station("pearson_r", network="SMAPVEX", depth_m=0.05)
-    assert [row[:4] for row in _records(df)] == [
-        (3, "SMAPVEX", 0.05, "SV-001"),
-        (7, "SMAPVEX", 0.05, "SV-002"),
+    """The three depth-side filters are conjunctive with ``network``."""
+    df = _reader(ismn_result).aggregate_by_station("pearson_r", network="SMAPVEX", depth_from=0.05)
+    assert [row[:6] for row in _records(df)] == [
+        (3, "SMAPVEX", 0.05, 0.05, "ThetaProbe-ML2X", "SV-001"),
+        (7, "SMAPVEX", 0.05, 0.05, "ThetaProbe-ML2X", "SV-002"),
     ]
 
 
@@ -183,10 +220,11 @@ def test_aggregate_by_station_unknown_network_yields_empty_table(ismn_result: Pa
 
 
 def test_aggregate_by_station_all_nan_group(ismn_result: Path):
-    """The ``bias`` group at ``(3, COSMOS, 0.10)`` is all-NaN:
-    ``mean`` / ``std`` are NaN and ``count`` is 0."""
+    """The ``bias`` group at ``(3, COSMOS, 0.10, 0.10, TDR-310S,
+    COSMOS-001)`` is all-NaN: ``mean`` / ``std`` are NaN and
+    ``count`` is 0."""
     df = _reader(ismn_result).aggregate_by_station("bias")
-    row = df.loc[(3, "COSMOS", 0.10, "COSMOS-001")]
+    row = df.loc[(3, "COSMOS", 0.10, 0.10, "TDR-310S", "COSMOS-001")]
     assert np.isnan(row["mean"])
     assert np.isnan(row["std"])
     assert int(row["count"]) == 0
@@ -194,7 +232,7 @@ def test_aggregate_by_station_all_nan_group(ismn_result: Path):
     # A partially-NaN group counts only the finite value. (This group is
     # a singleton like every other station-level row, so the one NaN in
     # the ``bias`` column belongs to COSMOS-002's row, not this one.)
-    mixed = df.loc[(3, "COSMOS", 0.05, "COSMOS-001")]
+    mixed = df.loc[(3, "COSMOS", 0.05, 0.05, "ThetaProbe-ML2X", "COSMOS-001")]
     assert float(mixed["mean"]) == pytest.approx(1.0)
     assert float(mixed["std"]) == pytest.approx(0.0)
     assert int(mixed["count"]) == 1
@@ -215,9 +253,11 @@ def test_aggregate_by_network_index_and_columns(ismn_result: Path):
 
 
 def test_aggregate_by_network_values_match_hand_computation(ismn_result: Path):
-    """``(3, COSMOS, 0.05)`` collapses the two COSMOS stations into
-    one row with ``n_stations == 2`` — this is what distinguishes
-    network-level from station-level aggregation.
+    """``(3, COSMOS, 0.05, 0.05, ThetaProbe-ML2X)`` collapses the two
+    COSMOS stations into one row with ``n_sensors == 2`` (rev per
+    ADR-0044; the column was ``n_stations`` in the station-level era).
+    This is what distinguishes network-level from station-level
+    aggregation.
 
     Floats are compared with ``approx``: the ``std`` of ``{0.10, 0.30}``
     is ``0.09999999999999999`` in binary floating point, so an exact
@@ -227,25 +267,25 @@ def test_aggregate_by_network_values_match_hand_computation(ismn_result: Path):
     df = _reader(ismn_result).aggregate_by_network("pearson_r")
     got = _records(df)
     assert len(got) == 5
-    assert got[0][:3] == (3, "COSMOS", 0.05)
-    assert got[0][3:7] == pytest.approx((0.2, 0.1, 2, 0))
-    assert got[0][7] == 2
-    assert got[1][:3] == (3, "COSMOS", 0.10)
-    assert got[1][3:7] == pytest.approx((0.4, 0.0, 1, 0))
-    assert got[2][:3] == (3, "SMAPVEX", 0.05)
-    assert got[2][3:7] == pytest.approx((0.5, 0.0, 1, 0))
-    assert got[3][:3] == (7, "COSMOS", 0.05)
-    assert got[3][3:7] == pytest.approx((0.7, 0.0, 1, 0))
+    assert got[0][:5] == (3, "COSMOS", 0.05, 0.05, "ThetaProbe-ML2X")
+    assert got[0][5:9] == pytest.approx((0.2, 0.1, 2, 0))
+    assert got[0][9] == 2
+    assert got[1][:5] == (3, "COSMOS", 0.10, 0.10, "TDR-310S")
+    assert got[1][5:9] == pytest.approx((0.4, 0.0, 1, 0))
+    assert got[2][:5] == (3, "SMAPVEX", 0.05, 0.05, "ThetaProbe-ML2X")
+    assert got[2][5:9] == pytest.approx((0.5, 0.0, 1, 0))
+    assert got[3][:5] == (7, "COSMOS", 0.05, 0.05, "TDR-310S")
+    assert got[3][5:9] == pytest.approx((0.7, 0.0, 1, 0))
     last = got[4]
-    assert last[:3] == (7, "SMAPVEX", 0.05)
-    assert np.isnan(last[3]) and np.isnan(last[4])
-    assert tuple(last[5:]) == (0, 1, 1)
+    assert last[:5] == (7, "SMAPVEX", 0.05, 0.05, "ThetaProbe-ML2X")
+    assert np.isnan(last[5]) and np.isnan(last[6])
+    assert tuple(last[7:]) == (0, 1, 1)
 
 
 def test_aggregate_by_network_depth_filter(ismn_result: Path):
-    """``aggregate_by_network`` accepts ``depth_m`` (no ``network``
+    """``aggregate_by_network`` accepts ``depth_from`` (no ``network``
     argument — that is the grouping key)."""
-    df = _reader(ismn_result).aggregate_by_network("pearson_r", depth_m=0.05)
+    df = _reader(ismn_result).aggregate_by_network("pearson_r", depth_from=0.05)
     assert [row[2] for row in df.index] == [0.05] * 4
     assert tuple(df.columns) == NETWORK_COLUMNS
 
@@ -256,8 +296,8 @@ def test_aggregate_by_network_depth_filter(ismn_result: Path):
 
 
 def test_aggregate_by_pixel_index_and_columns(ismn_result: Path):
-    """Index ``land_pixel_id``; columns add ``n_stations`` /
-    ``n_networks``."""
+    """Index ``land_pixel_id``; columns add ``n_sensors`` /
+    ``n_networks`` (rev per ADR-0044 — was ``n_stations``)."""
     df = _reader(ismn_result).aggregate_by_pixel("pearson_r")
     assert list(df.index.names) == ["land_pixel_id"]
     assert tuple(df.columns) == PIXEL_COLUMNS
@@ -265,7 +305,9 @@ def test_aggregate_by_pixel_index_and_columns(ismn_result: Path):
 
 def test_aggregate_by_pixel_values_match_hand_computation(ismn_result: Path):
     """Pixel 3 collapses four entries across 3 stations / 2 networks;
-    pixel 7 collapses two entries (one of them NaN)."""
+    pixel 7 collapses two entries (one of them NaN). The count
+    column is ``n_sensors`` (rev per ADR-0044), and the value is
+    the count of distinct station ids at this pixel."""
     df = _reader(ismn_result).aggregate_by_pixel("pearson_r")
     got = _records(df)
     assert len(got) == 2
@@ -276,7 +318,8 @@ def test_aggregate_by_pixel_values_match_hand_computation(ismn_result: Path):
 
 
 def test_aggregate_by_pixel_bias_handles_all_nan_group(ismn_result: Path):
-    """Pixel 3's ``bias`` values are ``[1, NaN, NaN, 4]``."""
+    """Pixel 3's ``bias`` values are ``[1, NaN, NaN, 4]``. The
+    sensor-count column tracks distinct station ids at the pixel."""
     df = _reader(ismn_result).aggregate_by_pixel("bias")
     assert _records(df) == [
         (3, 2.5, 1.5, 2, 2, 3, 2),
@@ -287,7 +330,8 @@ def test_aggregate_by_pixel_bias_handles_all_nan_group(ismn_result: Path):
 def test_aggregate_by_pixel_non_ismn_returns_raw_per_pixel_values(tiny_result: Path):
     """On a non-ISMN result zarr the per-pixel value *is* the metric
     value: index = the result zarr's own ``gpi`` coord
-    (``[0, 1, 2, 3]`` here), ``n_stations`` / ``n_networks`` are 1."""
+    (``[0, 1, 2, 3]`` here), ``n_sensors`` / ``n_networks`` are 1
+    (rev per ADR-0044; was ``n_stations`` in the station-level era)."""
     df = _reader(tiny_result, n_pixels=4).aggregate_by_pixel("pearson_r")
     assert tuple(df.columns) == PIXEL_COLUMNS
     assert _records(df) == [
@@ -295,6 +339,120 @@ def test_aggregate_by_pixel_non_ismn_returns_raw_per_pixel_values(tiny_result: P
         (1, 0.4, 0.0, 1, 0, 1, 1),
         (2, 0.7, 0.0, 1, 0, 1, 1),
         (3, 1.0, 0.0, 1, 0, 1, 1),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# AC-5 regression (rev per ADR-0044): same-band sensors must not collapse
+# ---------------------------------------------------------------------------
+
+
+def test_same_band_sensors_of_one_station_produce_two_rows(
+    ismn_same_band_chain: Path,
+):
+    """The sensor-level identity (rev per ADR-0044) is what stops two
+    sensors of one station sharing a depth band from collapsing onto a
+    single row.
+
+    Pre-ADR-0044 the grouping key was ``(land_pixel_id, network,
+    depth_m, station_id)`` — both sensors here share station_id
+    ``COSMOS-001`` *and* a depth band, so under the old key the two
+    would have collapsed to one row and one of the two sensor values
+    would have been silently lost. With the new full-sensor-identity
+    key they stay distinct.
+
+    The fixture's two ``pearson_r`` values are deliberately far apart
+    (``0.10`` and ``0.90``) so a regression where the values get
+    averaged would be visible against the hand-computed expectations.
+    """
+    df = _reader(ismn_same_band_chain, n_pixels=2).aggregate_by_station("pearson_r")
+    got = _records(df)
+    assert len(got) == 2
+    # Rows are sorted by the index columns; ``sensor_type`` is the
+    # disambiguator — ``TDR-310S`` < ``ThetaProbe-ML2X`` in Python's
+    # default string ordering, so row 0 is TDR-310S.
+    assert got[0] == (3, "COSMOS", 0.05, 0.05, "TDR-310S", "COSMOS-001", 0.90, 0.0, 1, 0)
+    assert got[1] == (
+        3,
+        "COSMOS",
+        0.05,
+        0.05,
+        "ThetaProbe-ML2X",
+        "COSMOS-001",
+        0.10,
+        0.0,
+        1,
+        0,
+    )
+
+
+def test_same_band_sensors_stay_distinct_at_network_level(
+    ismn_same_band_chain: Path,
+):
+    """The network-level index is ``(land_pixel_id, network,
+    depth_from, depth_to, sensor_type)`` — the same as the station
+    index minus ``station_id``. Two sensors of one station that
+    differ only in ``sensor_type`` are therefore distinct rows at
+    the network level too; nothing collapses them, and
+    ``n_sensors == 1`` per row.
+
+    This is the contract the sensor-level identity (rev per
+    ADR-0044) gives: the only grouping key that *does* collapse
+    these two sensors is the (narrower) pre-ADR-0044 ``(depth_m,)``
+    key — and that one is no longer in the reader's surface.
+    """
+    df = _reader(ismn_same_band_chain, n_pixels=2).aggregate_by_network("pearson_r")
+    got = _records(df)
+    assert len(got) == 2
+    # TDR-310S sorts before ThetaProbe-ML2X; both rows have
+    # ``n_sensors == 1`` (their own station_id is the only one).
+    assert got[0] == (
+        3,
+        "COSMOS",
+        0.05,
+        0.05,
+        "TDR-310S",
+        pytest.approx(0.90),
+        pytest.approx(0.0),
+        1,
+        0,
+        1,
+    )
+    assert got[1] == (
+        3,
+        "COSMOS",
+        0.05,
+        0.05,
+        "ThetaProbe-ML2X",
+        pytest.approx(0.10),
+        pytest.approx(0.0),
+        1,
+        0,
+        1,
+    )
+
+
+def test_same_band_sensors_filter_by_sensor_type(ismn_same_band_chain: Path):
+    """``sensor_type=`` is the documented way to recover one of the
+    two sensors at the station level (otherwise the row carries the
+    network-level collapse, which is what ``aggregate_by_network`` is
+    for)."""
+    df = _reader(ismn_same_band_chain, n_pixels=2).aggregate_by_station(
+        "pearson_r", sensor_type="ThetaProbe-ML2X"
+    )
+    assert _records(df) == [
+        (
+            3,
+            "COSMOS",
+            0.05,
+            0.05,
+            "ThetaProbe-ML2X",
+            "COSMOS-001",
+            0.10,
+            0.0,
+            1,
+            0,
+        )
     ]
 
 
@@ -557,7 +715,9 @@ def test_run_validation_writes_ismn_aggregates_sidecar(ismn_pipeline_inputs, tmp
     assert station["columns"] == [
         "land_pixel_id",
         "network",
-        "depth_m",
+        "depth_from",
+        "depth_to",
+        "sensor_type",
         "station_id",
         "mean",
         "std",
@@ -575,7 +735,7 @@ def test_run_validation_writes_ismn_aggregates_sidecar(ismn_pipeline_inputs, tmp
         "std",
         "count",
         "n_nan",
-        "n_stations",
+        "n_sensors",
         "n_networks",
     ]
     assert len(pixel["records"]) == 2
@@ -609,7 +769,7 @@ def test_ismn_aggregates_sidecar_matches_reader_output(ismn_pipeline_inputs, tmp
         frame["std"].to_numpy(dtype=np.float64),
     )
     assert [r["count"] for r in records] == [int(v) for v in frame["count"]]
-    assert [r["n_stations"] for r in records] == [int(v) for v in frame["n_stations"]]
+    assert [r["n_sensors"] for r in records] == [int(v) for v in frame["n_sensors"]]
 
 
 @pytest.mark.skipif(not _has_native(), reason="_native extension not built")

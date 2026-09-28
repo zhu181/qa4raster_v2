@@ -113,11 +113,15 @@ LAND_MASK_FILENAME = "land_mask.json"
 #: (``result → aligned → convert``).
 MAX_PROVENANCE_HOPS = 2
 
-#: ``.q4r/ismn_stations.json`` column order (SPEC-convert.md rev D).
+#: ``.q4r/ismn_stations.json`` column order (SPEC-convert.md rev I per
+#: ADR-0044 — sensor-level identity; depth pair grouped with the rest
+#: of the sensor identity, lat/lon under station location).
 ISMN_STATIONS_COLUMNS = (
     "land_pixel_id",
     "network",
-    "depth_m",
+    "depth_from",
+    "depth_to",
+    "sensor_type",
     "station_id",
     "lat",
     "lon",
@@ -127,18 +131,37 @@ ISMN_STATIONS_COLUMNS = (
 #: Column positions inside a station-table row.
 _PIXEL_ID_POS = 0
 _NETWORK_POS = 1
-_DEPTH_POS = 2
-_STATION_POS = 3
+_DEPTH_FROM_POS = 2
+_DEPTH_TO_POS = 3
+_SENSOR_TYPE_POS = 4
+_STATION_POS = 5
 
 #: Index / column contracts of the three aggregation levels
-#: (SPEC-analysis-reader.md § Public Python Surface).
-_STATION_INDEX = ("land_pixel_id", "network", "depth_m", "station_id")
-_NETWORK_INDEX = ("land_pixel_id", "network", "depth_m")
+#: (SPEC-analysis-reader.md § Public Python Surface, rev per
+#: ADR-0044). Every grouping key is the full sensor identity: two
+#: sensors of one station sharing a depth band must remain distinct
+#: rows — the key is what stops a silent collapse (regression this
+#: layout rev rev was written to prevent).
+_STATION_INDEX = (
+    "land_pixel_id",
+    "network",
+    "depth_from",
+    "depth_to",
+    "sensor_type",
+    "station_id",
+)
+_NETWORK_INDEX = (
+    "land_pixel_id",
+    "network",
+    "depth_from",
+    "depth_to",
+    "sensor_type",
+)
 _PIXEL_INDEX = ("land_pixel_id",)
 
 _STATION_COLUMNS = ("mean", "std", "count", "n_nan")
-_NETWORK_COLUMNS = ("mean", "std", "count", "n_nan", "n_stations")
-_PIXEL_COLUMNS = ("mean", "std", "count", "n_nan", "n_stations", "n_networks")
+_NETWORK_COLUMNS = ("mean", "std", "count", "n_nan", "n_sensors")
+_PIXEL_COLUMNS = ("mean", "std", "count", "n_nan", "n_sensors", "n_networks")
 
 
 def _nan_stats(values: np.ndarray) -> list:
@@ -530,12 +553,23 @@ class ResultReader:
         metric: str,
         *,
         network: str | None = None,
-        depth_m: float | None = None,
+        depth_from: float | None = None,
+        depth_to: float | None = None,
+        sensor_type: str | None = None,
     ) -> pd.DataFrame:
-        """Per-``(pixel, network, depth, station)`` aggregation of ``metric``.
+        """Per-sensor aggregation of ``metric`` (rev per ADR-0044).
 
-        Index: ``(land_pixel_id, network, depth_m, station_id)``.
-        Columns: ``mean`` / ``std`` / ``count`` / ``n_nan``.
+        Index: ``(land_pixel_id, network, depth_from, depth_to,
+        sensor_type, station_id)``. Columns: ``mean`` / ``std`` /
+        ``count`` / ``n_nan``.
+
+        The grouping key is the full sensor identity, not the station:
+        two sensors of one station that share a network and a depth
+        band appear as two distinct rows and are never collapsed —
+        ``aggregate_by_network`` is the level that does the
+        collapsing. The method name is carried over from the
+        station-level era; the grouping key, not the name, is the
+        contract.
 
         The ISMN station table is located through the result zarr's
         ``.q4r/inherits-from/`` chain (bounded at two hops) rather than
@@ -545,10 +579,13 @@ class ResultReader:
         Args:
             metric: A pairwise metric name (``"pearson_r"``, ``"bias"``, ...).
             network: Restrict to one station network (exact string match).
-            depth_m: Restrict to one measurement depth (exact value match;
-                no tolerance and no ``depth_from``/``depth_to``
-                reconciliation — SPEC-analysis-reader.md § ISMN
-                re-bucketing config).
+            depth_from: Restrict to one ``depth_from`` value (exact
+                match — no tolerance, no band reconciliation).
+            depth_to: Restrict to one ``depth_to`` value (exact match).
+            sensor_type: Restrict to one sensor type (exact match on
+                the sidecar's ``sensor_type``, which mirrors
+                ``SensorId.instrument``; see ``SPEC-convert.md``
+                rev I #12 / ADR-0044).
 
         Returns:
             A DataFrame sorted by the index columns, with the resolution
@@ -562,7 +599,14 @@ class ResultReader:
         if table is None:
             raise KeyError(self._no_station_table_message(metric, attempts))
         frame = self._aggregate_pairs(
-            self._station_pairs(table, metric, network=network, depth_m=depth_m),
+            self._station_pairs(
+                table,
+                metric,
+                network=network,
+                depth_from=depth_from,
+                depth_to=depth_to,
+                sensor_type=sensor_type,
+            ),
             indices=_STATION_INDEX,
             columns=_STATION_COLUMNS,
             extra_key_names=(),
@@ -574,13 +618,24 @@ class ResultReader:
         self,
         metric: str,
         *,
-        depth_m: float | None = None,
+        depth_from: float | None = None,
+        depth_to: float | None = None,
+        sensor_type: str | None = None,
     ) -> pd.DataFrame:
-        """Per-``(pixel, network, depth)`` aggregation of ``metric``.
+        """Per-network aggregation of ``metric`` (rev per ADR-0044).
 
-        Index: ``(land_pixel_id, network, depth_m)``. Columns:
-        ``mean`` / ``std`` / ``count`` / ``n_nan`` / ``n_stations``
-        (the number of distinct station ids collapsed into the row).
+        Index: ``(land_pixel_id, network, depth_from, depth_to,
+        sensor_type)`` — the same as the station index without
+        ``station_id``. Columns: ``mean`` / ``std`` / ``count`` /
+        ``n_nan`` / ``n_sensors`` (the number of distinct sensor
+        identities collapsed into the row).
+
+        The key is widened to the full sensor identity for the same
+        reason as :meth:`aggregate_by_station`: without ``depth_to``
+        and ``sensor_type``, two distinct sensors would share a row
+        and their values would be silently combined. The count
+        column is ``n_sensors`` (not ``n_stations``) because the unit
+        is the sensor, not the station.
 
         Same station-table resolution as :meth:`aggregate_by_station`.
         ``network`` is a grouping key here, so it is not a parameter.
@@ -589,10 +644,17 @@ class ResultReader:
         if table is None:
             raise KeyError(self._no_station_table_message(metric, attempts))
         frame = self._aggregate_pairs(
-            self._station_pairs(table, metric, network=None, depth_m=depth_m),
+            self._station_pairs(
+                table,
+                metric,
+                network=None,
+                depth_from=depth_from,
+                depth_to=depth_to,
+                sensor_type=sensor_type,
+            ),
             indices=_NETWORK_INDEX,
             columns=_NETWORK_COLUMNS,
-            extra_key_names=("n_stations",),
+            extra_key_names=("n_sensors",),
         )
         frame.attrs = self._provenance_attrs(table)
         return frame
@@ -601,7 +663,11 @@ class ResultReader:
         """Per-``land_pixel_id`` aggregation of ``metric``.
 
         Index: ``land_pixel_id``. Columns: ``mean`` / ``std`` /
-        ``count`` / ``n_nan`` / ``n_stations`` / ``n_networks``.
+        ``count`` / ``n_nan`` / ``n_sensors`` / ``n_networks``
+        (rev per ADR-0044 — ``n_stations`` was the count of
+        station ids, but the unit is now the sensor, so the column
+        tracks the count of distinct sensor identities collapsed
+        into the row).
 
         Unlike the other two, this works for **every** comparison. When
         no ISMN station table is resoluble it falls back to comparison 0
@@ -609,7 +675,7 @@ class ResultReader:
         result zarr's own pixel coordinate (the auxiliary ``gpi`` array
         when present, else the ``pixel`` index), ``mean`` is the value,
         ``std`` is ``0.0`` for a finite value and ``NaN`` otherwise,
-        ``count`` is 1 / 0, and ``n_stations`` / ``n_networks`` are 1.
+        ``count`` is 1 / 0, and ``n_sensors`` / ``n_networks`` are 1.
         """
         table, attempts = self._resolve_station_table(metric)
         if table is None:
@@ -617,10 +683,17 @@ class ResultReader:
             frame.attrs = self._provenance_attrs(None, attempts=attempts)
             return frame
         frame = self._aggregate_pairs(
-            self._station_pairs(table, metric, network=None, depth_m=None),
+            self._station_pairs(
+                table,
+                metric,
+                network=None,
+                depth_from=None,
+                depth_to=None,
+                sensor_type=None,
+            ),
             indices=_PIXEL_INDEX,
             columns=_PIXEL_COLUMNS,
-            extra_key_names=("n_stations", "n_networks"),
+            extra_key_names=("n_sensors", "n_networks"),
         )
         frame.attrs = self._provenance_attrs(table)
         return frame
@@ -745,20 +818,31 @@ class ResultReader:
         metric: str,
         *,
         network: str | None,
-        depth_m: float | None,
+        depth_from: float | None,
+        depth_to: float | None,
+        sensor_type: str | None,
     ) -> list[tuple[list, float]]:
         """Zip the station rows with their metric values, then filter.
 
         Values are position-parallel to ``table.rows`` (both describe the
         same N entries), so the filter has to be applied to the pairs —
         filtering rows alone would misalign the values.
+
+        All three depth-side filters (``depth_from``, ``depth_to``,
+        ``sensor_type``) are exact-match on the corresponding sidecar
+        column. There is no band reconciliation between ``depth_from``
+        and ``depth_to`` — the sidecar's value is the contract.
         """
         values = self._metric_values(metric, table.comparison_index, len(table.rows))
         pairs = [(row, float(value)) for row, value in zip(table.rows, values, strict=True)]
         if network is not None:
             pairs = [pair for pair in pairs if pair[0][_NETWORK_POS] == network]
-        if depth_m is not None:
-            pairs = [pair for pair in pairs if pair[0][_DEPTH_POS] == depth_m]
+        if depth_from is not None:
+            pairs = [pair for pair in pairs if pair[0][_DEPTH_FROM_POS] == depth_from]
+        if depth_to is not None:
+            pairs = [pair for pair in pairs if pair[0][_DEPTH_TO_POS] == depth_to]
+        if sensor_type is not None:
+            pairs = [pair for pair in pairs if pair[0][_SENSOR_TYPE_POS] == sensor_type]
         return pairs
 
     def _aggregate_pairs(
@@ -788,7 +872,16 @@ class ResultReader:
         for key in keys:
             group = groups[key]
             stats = _nan_stats(np.array([value for _row, value in group], dtype=np.float64))
-            if "n_stations" in extra_key_names:
+            # ``n_sensors`` is the number of distinct sensors collapsed
+            # into the row. A sensor's identity here is its full
+            # ``(land_pixel_id, network, depth_from, depth_to,
+            # sensor_type)`` tuple — but the grouping key already pins
+            # five of those columns, so what remains at the network
+            # level is the count of distinct ``station_id``s (the only
+            # sensor-identity column not in the network index). The
+            # pixel level counts distinct ``station_id``s *and*
+            # distinct ``network``s in the group.
+            if "n_sensors" in extra_key_names:
                 stats.append(len({row[_STATION_POS] for row, _v in group}))
             if "n_networks" in extra_key_names:
                 stats.append(len({row[_NETWORK_POS] for row, _v in group}))
@@ -815,6 +908,10 @@ class ResultReader:
                     0.0 if finite else np.nan,
                     1 if finite else 0,
                     0 if finite else 1,
+                    # Non-ISMN fallback: one value per pixel, no sensor
+                    # grouping to track. ``n_sensors = n_networks = 1``
+                    # is the documented value (SPEC-analysis-reader.md §
+                    # ISMN re-bucketing config, ADR-0044).
                     1,
                     1,
                 ]

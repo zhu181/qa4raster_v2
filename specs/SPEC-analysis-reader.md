@@ -878,8 +878,9 @@ silently changed in place.
   been combined without warning. **Breaking public Python surface**,
   taken with the user's explicit approval and safe because v1 is
   unreleased. Method names are deliberately unchanged. Implementation
-  follows in `src/next_qa4raster/reader.py` (`ISMN_STATIONS_COLUMNS`,
-  `_STATION_INDEX`, `_NETWORK_INDEX`, `_DEPTH_POS`, and the
+  follows in `src/next_qa4raster/analysis/reader.py`
+  (`ISMN_STATIONS_COLUMNS`, `_STATION_INDEX`, `_NETWORK_INDEX`,
+  `_DEPTH_FROM_POS`, `_DEPTH_TO_POS`, `_SENSOR_TYPE_POS`, and the
   `aggregate_by_*` signatures). **Existing ISMN results are stale** —
   they were built against a COSMOS-only, station-level sidecar.
 

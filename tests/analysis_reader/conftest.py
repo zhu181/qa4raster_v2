@@ -126,6 +126,33 @@ def ismn_chain_without_station_table():
 
 
 @pytest.fixture
+def ismn_same_band_chain():
+    """Same-band AC-5 regression fixture (rev per ADR-0044).
+
+    Two sensors of one station, one depth band, differing only in
+    ``sensor_type``. The test that consumes this fixture pins the
+    "no mean, no collapse" guarantee: under the pre-ADR-0044
+    ``(depth_m,)`` key the two rows would have collapsed into one
+    row and one of the two sensor values would be silently lost.
+    """
+    from tests.analysis_reader.build_fixtures import (
+        ISMN_SAME_BAND_METRIC_VALUES,
+        ISMN_SAME_BAND_N_ENTRIES,
+        ISMN_SAME_BAND_STATION_ROWS,
+        build_ismn_reader_chain,
+    )
+
+    root = REPO_ROOT / "target" / "test-output" / "analysis_reader" / f"ismn_sb_{uuid.uuid4().hex}"
+    yield build_ismn_reader_chain(
+        root,
+        force=True,
+        station_rows=list(ISMN_SAME_BAND_STATION_ROWS),
+        metric_values=dict(ISMN_SAME_BAND_METRIC_VALUES),
+        n_entries=ISMN_SAME_BAND_N_ENTRIES,
+    )
+
+
+@pytest.fixture
 def ismn_pipeline_inputs():
     """Convert-style (reference, ISMN comparison) stores for the
     end-to-end ``run_validation`` ISMN aggregate flow.
