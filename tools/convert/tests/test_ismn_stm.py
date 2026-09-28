@@ -359,8 +359,12 @@ def test_quality_filter_all_rejected_keeps_parallel_station_row(tmp_path) -> Non
     assert len(result.meta["gpi"]) == 1
     station_rows = result.ismn_stations
     assert station_rows is not None and len(station_rows) == 1
-    assert station_rows[0][3] == "ARM-1"
-    assert station_rows[0][6] == -1, (
+    # ``station_id`` is column 5 in the sensor-level layout
+    # [land_pixel_id, network, depth_from, depth_to, sensor_type,
+    #  station_id, lat, lon, original_timestamp_index] (rev I #12).
+    assert station_rows[0][5] == "ARM-1"
+    # No in-period observation → ``original_timestamp_index`` is -1.
+    assert station_rows[0][8] == -1, (
         "a station whose only observations were quality-rejected must still "
         "carry a parallel row with original_timestamp_index = -1"
     )

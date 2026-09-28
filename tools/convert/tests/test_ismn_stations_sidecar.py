@@ -40,11 +40,12 @@ def _write_stm(
     lat: float,
     lon: float,
     rows: list[tuple[str, str, float, str]],
+    instrument: str = "ThetaProbe ML2X",
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     header = (
         f"{network:<14s}{network:<14s}{station:<18s}"
-        f"{lat:9.5f} {lon:9.5f}                 300.0 0.0000 0.0500 ThetaProbe ML2X\n"
+        f"{lat:9.5f} {lon:9.5f}                 300.0 0.0000 0.0500 {instrument}\n"
     )
     body = "\n".join(f"{d} {t} {v} {f}" for d, t, v, f in rows)
     path.write_text(header + body + "\n", encoding="utf-8")
@@ -52,6 +53,13 @@ def _write_stm(
 
 def _stm_filename(network: str, station: str, start: str, end: str) -> str:
     return f"{network}_{network}_{station}_sm_0.0000_0.0500_ThetaProbe-ML2X_{start}_{end}.stm"
+
+
+def _stm_filename_with_instrument(
+    network: str, station: str, instrument: str, start: str, end: str
+) -> str:
+    """A per-instrument variant: same band, same variable, same station."""
+    return f"{network}_{network}_{station}_sm_0.0000_0.0500_{instrument}_{start}_{end}.stm"
 
 
 def _build_ismn_tree(root, stations: list[tuple[str, float, float]]) -> int:
@@ -157,8 +165,8 @@ def test_sidecar_rows_parallel_to_zarr_arrays(tmp_path):
             f"{land_pixel_id[k]} — the parallel-array contract per "
             "SPEC-convert.md § '.q4r/ismn_stations.json' is broken"
         )
-        assert row[4] == pytest.approx(lat[k])
-        assert row[5] == pytest.approx(lon[k])
+        assert row[6] == pytest.approx(lat[k])
+        assert row[7] == pytest.approx(lon[k])
 
 
 def test_original_timestamp_index_points_into_time(tmp_path):
@@ -187,13 +195,67 @@ def test_original_timestamp_index_points_into_time(tmp_path):
     n_t = time.shape[0]
     assert n_t >= 1
     for row in payload_rows:
-        idx = row[6]
+        idx = row[8]
         assert isinstance(idx, int)
         assert 0 <= idx < n_t, (
             f"original_timestamp_index {idx} out of range [0, {n_t}) — "
             "it must point into the time array per SPEC-convert.md § "
             "'.q4r/ismn_stations.json'"
         )
+
+
+def test_two_same_band_sensors_of_one_station_produce_two_rows(tmp_path):
+    """Two same-band sensors of one station become two distinguishable rows.
+
+    This is the regression the sensor-level layout (rev I #12 /
+    ADR-0044) exists to prevent. The N axis has always been per-``grid``
+    entry, so two ``.stm`` files for the same station differing only in
+    instrument produce two distinct rows and frequently share a
+    ``land_pixel_id``; ``align`` handles the duplicate land-pixel id by
+    design (``SPEC-align.md`` rev C).
+    """
+    ismn_root = tmp_path / "ismn_export"
+    # Same station, same depth band, same variable — two different
+    # instruments. The parser overrides the filename's value with the
+    # header's (``parser_ismn.py``), so the STM header must carry the
+    # instrument too.
+    for instrument in ("ThetaProbe ML2X", "TDR-310H"):
+        fname = _stm_filename_with_instrument(
+            "COSMOS", "ARM-1", instrument.replace(" ", "-"), "20100101", "20100723"
+        )
+        _write_stm(
+            ismn_root / "COSMOS" / "ARM-1" / fname,
+            network="COSMOS",
+            station="ARM-1",
+            lat=36.60540,
+            lon=-97.48780,
+            rows=[("2010/07/22", "05:00", 0.171, "G")],
+            instrument=instrument,
+        )
+
+    out = tmp_path / "ismn_two_sensors.zarr"
+    convert(_make_ismn_config(out, ismn_root))
+
+    payload = json.loads((out / ".q4r" / ISMN_STATIONS_FILENAME).read_text(encoding="utf-8"))
+    rows = payload["rows"]
+    # Two ``.stm`` files → two rows (N = 2).
+    assert payload["n_stations"] == len(rows) == 2
+    # The rows agree on network / station_id / depth / lat / lon …
+    for k in (1, 5, 2, 3, 6, 7):
+        assert rows[0][k] == rows[1][k], (
+            f"rows differ at column {k}: {rows[0][k]!r} vs {rows[1][k]!r}; "
+            "two same-band sensors of one station should share every field "
+            "except sensor_type"
+        )
+    # …and the only difference is the sensor_type.
+    assert rows[0][4] != rows[1][4], (
+        f"two same-band sensors of one station produced the same sensor_type "
+        f"({rows[0][4]!r}); the sensor-level layout cannot tell them apart"
+    )
+    assert {rows[0][4], rows[1][4]} == {"ThetaProbe ML2X", "TDR-310H"}
+    # Both rows still carry a valid ``original_timestamp_index`` (the
+    # readers are in-window for both, so first_seen is set).
+    assert all(rows[k][8] >= 0 for k in (0, 1))
 
 
 def test_sidecar_not_written_for_non_ismn(tmp_path):
@@ -227,11 +289,16 @@ def _write_sparse(out, *, n=3, ismn_stations=None):
 
 
 def test_writer_ismn_stations_param_writes_sidecar(tmp_path):
-    """``write_sparse_dataset_zarr(ismn_stations=...)`` writes the sidecar."""
+    """``write_sparse_dataset_zarr(ismn_stations=...)`` writes the sidecar.
+
+    Row layout (rev I #12 / ADR-0044):
+    ``[land_pixel_id, network, depth_from, depth_to, sensor_type,
+    station_id, lat, lon, original_timestamp_index]``.
+    """
     out = tmp_path / "writer_sidecar.zarr"
     rows = [
-        [10, "COSMOS", 0.0, "COSMOS-001", -33.61, 150.74, 0],
-        [11, "SCAN", 0.1, "SCAN-002", -33.62, 150.75, 1],
+        [10, "COSMOS", 0.0, 0.05, "ThetaProbe-ML2X", "COSMOS-001", -33.61, 150.74, 0],
+        [11, "SCAN", 0.0, 0.10, "TDR-310H", "SCAN-002", -33.62, 150.75, 1],
     ]
     _write_sparse(out, n=2, ismn_stations=rows)
     payload = json.loads((out / ".q4r" / ISMN_STATIONS_FILENAME).read_text(encoding="utf-8"))
@@ -249,7 +316,9 @@ def test_writer_rejects_rows_not_parallel_to_n(tmp_path):
     enforced at the writer boundary.
     """
     out = tmp_path / "writer_mismatch.zarr"
-    rows = [[10, "COSMOS", 0.0, "COSMOS-001", -33.61, 150.74, 0]]  # 1 row, N=3
+    rows = [
+        [10, "COSMOS", 0.0, 0.05, "ThetaProbe-ML2X", "COSMOS-001", -33.61, 150.74, 0]
+    ]  # 1 row, N=3
     with pytest.raises(ConvertError):
         _write_sparse(out, n=3, ismn_stations=rows)
 
@@ -262,6 +331,8 @@ def test_writer_coerces_numpy_scalars(tmp_path):
             np.int64(10),
             "COSMOS",
             np.float64(0.0),
+            np.float64(0.05),
+            "ThetaProbe-ML2X",
             "COSMOS-001",
             np.float64(-33.61),
             np.float64(150.74),
@@ -270,4 +341,6 @@ def test_writer_coerces_numpy_scalars(tmp_path):
     ]
     _write_sparse(out, n=1, ismn_stations=rows)
     payload = json.loads((out / ".q4r" / ISMN_STATIONS_FILENAME).read_text(encoding="utf-8"))
-    assert payload["rows"] == [[10, "COSMOS", 0.0, "COSMOS-001", -33.61, 150.74, 0]]
+    assert payload["rows"] == [
+        [10, "COSMOS", 0.0, 0.05, "ThetaProbe-ML2X", "COSMOS-001", -33.61, 150.74, 0]
+    ]

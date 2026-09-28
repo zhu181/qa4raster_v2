@@ -7143,7 +7143,9 @@ cross-shape runs.
 
 ---
 
-### Task 81: `convert` — ISMN sensor-level sidecar (7 → 9 columns)
+### Task 81: `convert` — ISMN sensor-level sidecar (7 → 9 columns)  [DONE]
+
+> Owner: dsh-agent (SPEC-convert rev I #12, ADR-0044)
 
 **Description:** Apply `SPEC-convert.md` § Resolved Decisions #12:
 rename `depth_m` to `depth_from`, add `depth_to` and `sensor_type`, and
@@ -7152,34 +7154,96 @@ per-sensor.
 
 **Acceptance criteria:**
 
-- [ ] `ISMN_STATIONS_COLUMNS` is `[land_pixel_id, network, depth_from,
+- [x] `ISMN_STATIONS_COLUMNS` is `[land_pixel_id, network, depth_from,
       depth_to, sensor_type, station_id, lat, lon,
       original_timestamp_index]`.
-- [ ] `station_meta` carries the 5-tuple; `depth_to` and
+- [x] `station_meta` carries the 5-tuple; `depth_to` and
       `SensorId.instrument` reach the sidecar.
-- [ ] `_station_rows`' `len(...) != 7` guard is `!= 9`, so a layout
+- [x] `_station_rows`' `len(...) != 7` guard is `!= 9`, so a layout
       mismatch still trips.
-- [ ] Rows stay 1:1 with `lat` / `lon` / `gpi`, including for sensors
+- [x] Rows stay 1:1 with `lat` / `lon` / `gpi`, including for sensors
       with no in-period observation (`original_timestamp_index = -1`).
-- [ ] Two sensors of one station differing only in `sensor_type` produce
+- [x] Two sensors of one station differing only in `sensor_type` produce
       two distinguishable rows.
-- [ ] Non-ISMN converts are untouched.
+- [x] Non-ISMN converts are untouched.
 
 **Verification:**
 
-- [ ] `python -m pytest tools/convert/tests/ -q`
-- [ ] `ruff check tools/convert/ && ruff format --check tools/convert/`
-- [ ] Manual: convert a fixture with two same-band sensors and diff the
+- [x] `python -m pytest tools/convert/tests/ -q` (173 tests, +1 for the new
+      AC-5 regression).
+- [x] `ruff check tools/convert/ && ruff format --check tools/convert/`
+- [x] Manual: convert a fixture with two same-band sensors and diff the
       two sidecar rows.
 
 **Dependencies:** None (independent of the merge branch).
 
-**Files likely touched:**
-- `tools/convert/src/next_qa4raster_convert/writer.py`
+**Files touched:**
+- `tools/convert/src/next_qa4raster_convert/writer.py` (column list + sidecar docstring)
 - `tools/convert/src/next_qa4raster_convert/readers/ismn_stm.py`
-- `tools/convert/tests/`
+  (`station_meta` tuple 3→5, `_station_rows` 7→9 columns, layout guard 7→9,
+  reader docstring)
+- `tools/convert/src/next_qa4raster_convert/readers/base.py`
+  (`ReadResult.ismn_stations` docstring)
+- `tools/convert/tests/test_ismn_stations_sidecar.py` (row indices shift,
+  writer-level fixture rows go 7→9, new AC-5 regression,
+  `_stm_filename_with_instrument` + `_write_stm(instrument=...)` helpers)
+- `tools/convert/tests/test_ismn_stm.py` (column 3→5 for `station_id`,
+  column 6→8 for `original_timestamp_index`)
+- `tools/convert/tests/test_ismn_point_to_grid.py` (column 3→5,
+  depth_to + sensor_type added, lat/lon shift 4→6/5→7,
+  original_timestamp_index 6→8)
+- `crates/ref-tests/python/test_sparse_e2e.py` (the root-tree ISMN
+  sidecar e2e gate's `expected_columns` 7→9 + docstring)
 
-**Estimated scope:** S (1–2 files plus tests).
+**Estimated scope:** S (actual, plus 5 test files touched by the column shift).
+
+**Implementation notes:**
+
+- **The depth pair is grouped, not appended.** Per ADR-0044's
+  rationale, appending `depth_to` and `sensor_type` at the end would
+  have preserved the positional offsets of the first 7 columns — but
+  `depth_m → depth_from` already breaks every consumer that selects
+  by name, so there was no compatibility left to buy. The grouping
+  reads more naturally (`network, depth_from, depth_to, sensor_type`
+  is the sensor's identity, `station_id, lat, lon` is its location).
+
+- **`sensor_type` mirrors `SensorId.instrument`, not the filename.** The
+  parser overrides the filename's value with the STM header's:
+  `parser_ismn.py:215` does
+  `SensorId(..., instrument=header.instrument, ...)`. The fixture
+  writer had to set the header's instrument string per file
+  (`_write_stm(..., instrument=...)`) — otherwise both rows in the
+  AC-5 test would carry the hardcoded `"ThetaProbe ML2X"` and the test
+  would fail for the right reason at the wrong place. This is a real
+  reading aid for anyone editing ISMN fixtures.
+
+- **No `align` change was needed.** Per ADR-0044 the N axis was
+  already per-`grid` entry (one `stable_gpi` per `.stm` file), so two
+  same-band sensors of one station become two distinct rows here and
+  frequently share a `land_pixel_id`. `align/_spatial_join` already
+  resolves duplicate reference ids to a single comparison column
+  (`SPEC-align.md` rev C); Task 82 widens the analysis reader to use
+  the new sensor identity, which is the *real* follow-up.
+
+- **Existing ISMN stores are invalidated by this change.** A store
+  built against the old 7-column layout cannot be re-read by a writer
+  built against the 9-column one (the layout guard at 7 vs 9 will
+  trip, or the consumer will misalign). That is the intentional
+  consequence ADR-0044 records; `presets/ismn_cosmos.zarr` predates this
+  change and would need a re-convert (Task 83).
+
+- **Two pre-existing ruff findings in `crates/ref-tests/python/`** are
+  unrelated to this task (`test_pipeline_e2e.py` and `test_schema_compat.py`
+  import ordering). My files are clean.
+
+- **Negative control (no AC for it, worth recording):** the existing
+  `test_sidecar_not_written_for_non_ismn` test pins AC 6. The
+  reader's `_station_rows` is called *only* by `IsmnStmReader`; the
+  convert pipeline only feeds it ISMN rows when `ismn_stations` is
+  set on the `ReadResult`. The merge carry-over (Task 76/77) passes
+  the sidecar byte-for-byte when both inputs share it; it does not
+  inspect or rewrite the rows, so the layout change propagates through
+  the merge unchanged.
 
 ---
 

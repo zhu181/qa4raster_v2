@@ -56,12 +56,13 @@ class ReadResult:
     the entire archive. Defaults to ``None`` for backwards compat
     with vendored readers.
 
-    ``ismn_stations`` (Task 39, convert rev D per ADR-0031 #8) is the
-    per-station row table for ISMN-shaped outputs: one row per N
-    entry, each ``[land_pixel_id, network, depth_m, station_id, lat,
-    lon, original_timestamp_index]`` in the
-    ``writer.ISMN_STATIONS_COLUMNS`` order, parallel to the ``lat`` /
-    ``lon`` / ``gpi`` arrays. ``None`` for non-ISMN readers.
+    ``ismn_stations`` (Task 39, convert rev D per ADR-0031 #8; sensor-
+    level at rev I #12 / ADR-0044) is the per-sensor row table for
+    ISMN-shaped outputs: one row per N entry, each ``[land_pixel_id,
+    network, depth_from, depth_to, sensor_type, station_id, lat, lon,
+    original_timestamp_index]`` in the ``writer.ISMN_STATIONS_COLUMNS``
+    order, parallel to the ``lat`` / ``lon`` / ``gpi`` arrays. ``None``
+    for non-ISMN readers.
     """
 
     times: pd.DatetimeIndex

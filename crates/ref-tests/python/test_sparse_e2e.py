@@ -539,22 +539,18 @@ def test_convert_ismn_writes_ismn_stations_json_sidecar(tmp_path):
     """``convert`` writes ``.q4r/ismn_stations.json`` for ISMN outputs.
 
     SPEC-convert.md § ".q4r/ismn_stations.json (NEW, per ADR-0031
-    #8, only for ISMN)": each station × network × depth
-    combination is its own N entry; the sidecar's ``rows`` table
-    maps N index → ``(land_pixel_id, network, depth_m,
+    #8, only for ISMN)": the sidecar is *sensor-level* (rev I #12,
+    ADR-0044) — two same-band sensors of one station become two rows.
+    The columns are
+    ``(land_pixel_id, network, depth_from, depth_to, sensor_type,
     station_id, lat, lon, original_timestamp_index)``.
 
     We build a minimal synthetic ISMN ``data_separate_files_header``
     export under the test's tmp dir (3 stations × 1 sensor,
     deterministic locations inside the test bbox) and invoke the
     real ``next_qa4raster_convert convert`` CLI on the vendored
-    ``ismn_stm`` reader. Today the convert writer is the same for
-    SMAP and ISMN — it writes ``time`` / ``lat`` / ``lon`` / ``gpi``
-    / ``soil_moisture`` and the two existing sidecars
-    (``chunk_hint.json`` + ``source.json``) but no
-    ``ismn_stations.json``. After Task 39 lands, the writer emits
-    ``.q4r/ismn_stations.json`` for ISMN-shaped outputs and the
-    assertion turns GREEN.
+    ``ismn_stm`` reader. The writer emits ``.q4r/ismn_stations.json``
+    for ISMN-shaped outputs and the assertion turns GREEN.
     """
     ismn_root = tmp_path / "ismn_export"
     n_stations = _build_synthetic_ismn_stm_tree(ismn_root, seed=SEED)
@@ -584,7 +580,9 @@ def test_convert_ismn_writes_ismn_stations_json_sidecar(tmp_path):
     expected_columns = [
         "land_pixel_id",
         "network",
-        "depth_m",
+        "depth_from",
+        "depth_to",
+        "sensor_type",
         "station_id",
         "lat",
         "lon",
@@ -593,7 +591,7 @@ def test_convert_ismn_writes_ismn_stations_json_sidecar(tmp_path):
     assert data.get("columns") == expected_columns, (
         f"ismn_stations.json columns mismatch: got {data.get('columns')!r}, "
         f"expected {expected_columns!r} per SPEC-convert.md § "
-        f"'.q4r/ismn_stations.json'"
+        f"'.q4r/ismn_stations.json' (rev I #12 / ADR-0044)"
     )
     assert data.get("n_stations") == len(data.get("rows", [])), (
         f"ismn_stations.json n_stations={data.get('n_stations')} disagrees "

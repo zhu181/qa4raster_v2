@@ -63,13 +63,19 @@ LAND_MASK_FILENAME = "land_mask.json"
 ISMN_STATIONS_FILENAME = "ismn_stations.json"
 
 #: Column order of the ``.q4r/ismn_stations.json`` ``rows`` table per
-#: ``SPEC-convert.md`` § ".q4r/ismn_stations.json". The rows are
-#: positional lists in this order (JSON arrays), parallel to the
-#: zarr root's ``land_pixel_id`` / ``lat`` / ``lon`` / ``gpi`` arrays.
+#: ``SPEC-convert.md`` § ".q4r/ismn_stations.json" (rev I #12 /
+#: ADR-0044 — sensor-level). The rows are positional lists in this
+#: order (JSON arrays), parallel to the zarr root's ``land_pixel_id`` /
+#: ``lat`` / ``lon`` / ``gpi`` arrays. ``depth_from`` is the top of the
+#: measured layer and ``depth_to`` the bottom (``depth_from ==
+#: depth_to`` for point sensors); ``sensor_type`` mirrors
+#: ``SensorId.instrument``.
 ISMN_STATIONS_COLUMNS = [
     "land_pixel_id",
     "network",
-    "depth_m",
+    "depth_from",
+    "depth_to",
+    "sensor_type",
     "station_id",
     "lat",
     "lon",
@@ -440,10 +446,13 @@ def _write_ismn_stations_json(output_dir: Path, rows: list[list]) -> Path:
     """Write the ``.q4r/ismn_stations.json`` sidecar per ``SPEC-convert.md``.
 
     Present **only** for ISMN convert outputs (rev D, per ADR-0031
-    #8). The schema is fixed:
+    #8). The schema is fixed and sensor-level (rev I #12, ADR-0044):
 
     * ``version`` — integer (locked at 1 for v1).
-    * ``n_stations`` — the row count (== the N axis length).
+    * ``n_stations`` — the row count (== the N axis length; one row per
+      sensor because ``grid()`` already assigns one ``stable_gpi`` per
+      ``.stm`` file, so two same-band sensors of one station become two
+      rows).
     * ``columns`` — the ``ISMN_STATIONS_COLUMNS`` order.
     * ``rows`` — one positional list per N entry, parallel to the
       zarr root's ``land_pixel_id`` / ``lat`` / ``lon`` / ``gpi``

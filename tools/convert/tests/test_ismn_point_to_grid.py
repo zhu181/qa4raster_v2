@@ -289,12 +289,18 @@ def test_reader_ismn_stations_rows_parallel_to_n_axis(tmp_path):
     assert len(rows) == 1
     row = rows[0]
     assert len(row) == len(ISMN_STATIONS_COLUMNS)
-    # Positional layout: (land_pixel_id, network, depth_m, station_id,
-    # lat, lon, original_timestamp_index).
+    # Positional layout (rev I #12 / ADR-0044, sensor-level):
+    # (land_pixel_id, network, depth_from, depth_to, sensor_type,
+    #  station_id, lat, lon, original_timestamp_index).
     assert row[1] == "COSMOS"
     assert row[2] == pytest.approx(0.0)  # depth_from (top of layer)
-    assert row[3] == "ARM-1"
-    assert row[4] == pytest.approx(36.60540)
-    assert row[5] == pytest.approx(-97.48780)
+    assert row[3] == pytest.approx(0.05)  # depth_to (bottom of layer; equal for point sensors)
+    assert row[4] == "ThetaProbe ML2X"  # sensor_type: the header's instrument
+    # (parser_ismn.py stamps ``header.instrument`` onto ``SensorId.instrument``,
+    # and the sidecar row mirrors what the reader sees; the STM header in
+    # the fixture reads ``ThetaProbe ML2X`` with a space).
+    assert row[5] == "ARM-1"
+    assert row[6] == pytest.approx(36.60540)  # lat
+    assert row[7] == pytest.approx(-97.48780)  # lon
     # First observation is the first row on the output time axis.
-    assert row[6] == 0
+    assert row[8] == 0
