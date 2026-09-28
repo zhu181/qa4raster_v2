@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations))
+> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments)
 
 ## Objective
 
@@ -1314,6 +1314,69 @@ Decisions resolved by user confirmation during draft review:
   way, and the old `dropna=False` pivot already permitted all-NaN time
   rows; real ISMN exports do not contain impossible clock times. Noted
   here rather than silently absorbed.
+
+- **rev L (2026-09-29):** adds `reader_options.land_snap` so an
+  all-networks ISMN convert can run at all, and fixes a header-parsing
+  bug that the investigation uncovered (Task 92).
+
+  ### `land_snap: "error" | "skip"`
+
+  Rev F makes a station that cannot be placed on the frozen M09 land set
+  a hard error, which is right in isolation: inventing a pixel id would
+  put a station on a pixel no other dataset has, and the failure would
+  surface much later as an `align` grid mismatch. But it makes
+  `network_filter`-less configs unconvertible, and some real ISMN sensors
+  fall outside the 25 km default.
+
+  - **New `reader_options.land_snap`.** `"error"` (the default) keeps
+    rev F unchanged. `"skip"` drops the sensor's whole N column and logs
+    the network, station, lat and lon of each one (first 20, then a
+    count), so the loss is auditable rather than a silent N.
+  - **Land pixels are resolved before the data is read**
+    (`_resolve_land_pixels`), not inside `_station_rows` after it. Two
+    reasons: the N axis must be known before `read` allocates its
+    `(T, N)` buffer, and a station with no usable land pixel now fails
+    in the first second instead of after 2 h 53 min of reading.
+  - `_station_rows` takes the resolved `land_by_gpi` map rather than a
+    snap function, so a station is snapped once per `read`, not twice.
+
+  **Measured on the full archive** (`presets/probe_ismn_snap.py`, every
+  discovered grid point against the committed M09 land asset): **23 of
+  15 691 sensors (0.15%)**, across 4 of 86 networks — SCAN 12, USCRN 6,
+  PBO-H2O 3, RUSWET-AGRO 2. All are small coastal / island gaps: **zero
+  remain unplaceable at 500 km**, so none is a mid-ocean station, and
+  16 resolve by 50 km.
+
+  ### Header parsing: numeric station names and numeric instruments
+
+  Found while measuring the above, and a correctness bug in its own
+  right rather than a performance matter.
+
+  `parse_header` located the numeric tail by scanning for the first run
+  of 5 consecutive floats from token 2. Both ends of that run can be
+  ambiguous in real ISMN data, and **the run's shape is identical in
+  both cases** — a 6-float run — so the run alone cannot disambiguate:
+
+  - a **numeric station name** (HOBE names its stations `1.01`, `1.02`,
+    …) extends the run to the *left*, so the scan started one token
+    early: `lat` and `lon` both became the station number, the station
+    name came out empty, and elevation / depth / instrument were read
+    from the wrong tokens;
+  - a **numeric instrument** (ROMPS uses the token `107`) extends it to
+    the *right*, so taking the *last* 5 floats of the run would start
+    one token late.
+
+  The fix is a new optional `station_name` argument: when the caller has
+  the filename (always, via `_derive_header`), the station name from the
+  filename pins `lat_idx` to the index where `parts[2:i]` rejoins to it.
+  Without it, the old heuristic remains as the fallback.
+
+  **This bug inflated the first measurement of this change.** Before the
+  fix, 297 sensors across 6 networks appeared unplaceable — the HOBE
+  block of 232 was an artefact of `lat == lon == "1.01"` placing
+  Central-African stations in the Gulf of Guinea. Any earlier unplaceable
+  figure quoted for ISMN is void, and grid-point counts moved with it
+  (15 873 → 15 691).
 
 ## Open Questions
 

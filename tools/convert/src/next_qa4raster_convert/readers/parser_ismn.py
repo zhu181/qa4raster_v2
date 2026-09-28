@@ -78,7 +78,11 @@ class SensorRows:
 # from the filename (one `_`-separated token) — see ``parse_header`` below.
 
 
-def parse_header(line: str, instrument_token_count: int | None = None) -> StmHeader:
+def parse_header(
+    line: str,
+    instrument_token_count: int | None = None,
+    station_name: str | None = None,
+) -> StmHeader:
     """Parse the first line of a ``.stm`` file.
 
     The line looks like (verbatim, may exceed 100 columns)::
@@ -88,24 +92,57 @@ def parse_header(line: str, instrument_token_count: int | None = None) -> StmHea
     The numeric fields occupy 5 consecutive tokens somewhere after the
     station name. The instrument occupies whatever follows depth_to. We
     locate the numeric run by scanning for the first index where 5
-    consecutive tokens parse cleanly as floats — that index is the
-    position of ``lat``. The first 2 tokens are the doubled network
-    prefix; everything between them and ``lat`` is the (possibly
-    multi-token) station name.
+    consecutive tokens parse cleanly as floats **and the sixth token
+    after them does not** — that index is the position of ``lat``. The
+    first 2 tokens are the doubled network prefix; everything between
+    them and ``lat`` is the (possibly multi-token) station name.
+
+    **Pass ``station_name`` whenever the filename is available.** Both
+    ends of the numeric run can be ambiguous, and the run alone cannot
+    disambiguate them:
+
+    * a **numeric station name** (the HOBE network names its stations
+      ``1.01``, ``1.02``, ...) extends the float run to the *left*, so a
+      bare "first run of 5 floats" scan starts one token early and
+      silently shifts lat/lon/elevation/depth/instrument;
+    * a **numeric instrument** (the ROMPS network uses ``107``) extends
+      it to the *right*, so taking the *last* 5 floats of the run starts
+      one token late.
+
+    Both produce a 6-float run, and the shape is identical, so the run
+    carries no signal. The station name from the filename does: the
+    correct ``lat_idx`` is the one where ``parts[2:i]`` rejoins to it.
+
+    Without ``station_name`` this falls back to the "5 floats followed by
+    a non-float" heuristic, which is correct for the ordinary case
+    (alphabetic station, non-numeric instrument) that the vast majority
+    of the archive uses.
     """
     parts = line.split()
     if len(parts) < 8:
         raise ValueError(f"Malformed .stm header: {line!r}")
 
-    # Find the index of ``lat`` by looking for a run of 5 floats.
     lat_idx = None
-    for i in range(2, len(parts) - 4):
-        try:
+    if station_name is not None:
+        # Authoritative: the filename's station name pins the start.
+        for i in range(3, len(parts) - 4):
+            if " ".join(parts[2:i]) != station_name:
+                continue
             if all(_is_float(parts[i + j]) for j in range(5)):
                 lat_idx = i
                 break
-        except ValueError:
-            continue
+    if lat_idx is None:
+        # Heuristic fallback (see the docstring).
+        for i in range(2, len(parts) - 5):
+            if not all(_is_float(parts[i + j]) for j in range(5)):
+                continue
+            if _is_float(parts[i + 5]):
+                # The float run continues past this index, so this is
+                # not the tail -- the scan started early on a numeric
+                # station name.
+                continue
+            lat_idx = i
+            break
     if lat_idx is None:
         raise ValueError(f"Could not find numeric tail in: {line!r}")
 
@@ -228,15 +265,19 @@ def _derive_header(path: Path, lines: list[str]) -> tuple[StmHeader | None, Sens
     if not lines:
         return None, None
 
-    # Instrument token count is unknown until we parse the header. Let
-    # ``parse_header`` figure it out by scanning the numeric tail.
+    sensor_id = parse_sensor_filename(path)
+    if sensor_id is None:
+        return None, None
+
+    # The filename's station name pins where the numeric tail starts. It
+    # is the only disambiguator for headers whose station name or
+    # instrument is itself numeric -- see ``parse_header``.
     try:
-        header = parse_header(lines[0])
+        header = parse_header(lines[0], station_name=sensor_id.station)
     except ValueError as exc:
         _LOGGER.warning("Could not parse header in %s: %s", path, exc)
         return None, None
 
-    sensor_id = parse_sensor_filename(path)
     # Stamp the in-header depth/instrument back into the SensorId (filename
     # is the source of truth for the variable, but depths/instrument may
     # have been auto-formatted slightly differently from the file).

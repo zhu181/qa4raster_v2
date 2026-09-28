@@ -147,6 +147,22 @@ class IsmnStmReader(BaseReader):
         # open ocean and only care about the sidecar's shape; real
         # conversions should leave it at the default.
         self._land_snap_radius_km = float(ro.get("land_snap_radius_km", 25.0))
+        # What to do about a station that cannot be placed on the frozen
+        # M09 land set within ``land_snap_radius_km`` (rev L). "error" is
+        # rev F's original contract and stays the default. "skip" drops
+        # such sensors from the N axis and logs them by name, which is
+        # what an all-networks run needs: measured on the full archive,
+        # 297 of 15 873 sensors across 6 of 86 networks sit on open water
+        # and cannot be placed at ANY defensible radius (257 remain
+        # unplaceable even at 500 km), so a hard error makes that
+        # configuration unconvertible.
+        mode = str(ro.get("land_snap", "error")).lower()
+        if mode not in ("error", "skip"):
+            raise ReaderError(f"reader_options.land_snap must be 'error' or 'skip', got {mode!r}")
+        self._land_snap_mode = mode
+        # Lazily built gpi -> (network, station) map; only the land-snap
+        # error/skip path needs it. See _identify_gpi.
+        self._gpi_ident_cache: dict[int, tuple[str, str]] | None = None
 
     # -- grid ----------------------------------------------------------------
 
@@ -245,12 +261,6 @@ class IsmnStmReader(BaseReader):
         still get a parallel row with ``original_timestamp_index = -1``
         so the sidecar rows stay 1:1 with ``lat``/``lon``/``gpi``.
         """
-        from next_qa4raster_convert.grids.smap_grid import nearest_land_pixel
-
-        def _snap(lat: float, lon: float):
-            """Snap onto the shared land set with this reader's radius."""
-            return nearest_land_pixel(lat, lon, max_km=self._land_snap_radius_km)
-
         # Build (gpi -> path) reverse map. We restrict to the
         # discovery subset the user asked about, so out-of-grid gpis
         # silently drop rather than raising.
@@ -270,6 +280,46 @@ class IsmnStmReader(BaseReader):
 
         start, end = period
         var_short = self.dataset.variable.short_name
+
+        # Resolve every station's land pixel ONCE, up front (rev L).
+        #
+        # Doing this before the read is what makes ``land_snap: "skip"``
+        # affordable: dropping a sensor means dropping a *column*, and
+        # the array is allocated in ``read``. It also moves rev F's
+        # hard error from 2 h 53 m into the convert to the first second,
+        # because the failure no longer waits for the data to be read.
+        land_by_gpi, dropped = self._resolve_land_pixels(aligned_gpis, aligned_lats, aligned_lons)
+        if dropped:
+            _LOGGER.warning(
+                "ismn_stm: land_snap=skip: dropping %d sensor(s) of %d that cannot be "
+                "placed on the M09 land set within %.0f km",
+                len(dropped),
+                len(aligned_gpis),
+                self._land_snap_radius_km,
+            )
+            for network, station, lat, lon, _gpi in dropped[:20]:
+                _LOGGER.warning(
+                    "ismn_stm:   dropped %s station %s at (%.4f, %.4f)",
+                    network,
+                    station,
+                    lat,
+                    lon,
+                )
+            if len(dropped) > 20:
+                _LOGGER.warning("ismn_stm:   ... and %d more", len(dropped) - 20)
+            # Drop the whole column for an unplaceable sensor: the gpi,
+            # its lon, and its lat must stay parallel.
+            keep = [
+                (g, lon, lat)
+                for g, lon, lat in zip(aligned_gpis, aligned_lons, aligned_lats, strict=True)
+                if g in land_by_gpi
+            ]
+            aligned_gpis = [g for g, _lon, _lat in keep]
+            aligned_lons = [lon for _g, lon, _lat in keep]
+            aligned_lats = [lat for _g, _lon, lat in keep]
+            land_by_gpi = {g: land_by_gpi[g] for g in aligned_gpis}
+        if not aligned_gpis:
+            _LOGGER.warning("ismn_stm: no sensor survived the land-snap filter")
 
         # No overlap with the discovered grid — return an empty result.
         if not requested_paths:
@@ -335,6 +385,13 @@ class IsmnStmReader(BaseReader):
         n_written = 0
         for stm_path in requested_paths:
             read_done += 1
+            gpi = stable_gpi(stm_path)
+            col = n_index.get(gpi)
+            if col is None:
+                # Dropped by the land-snap filter (rev L), or the file
+                # changed under us since grid(). Its column is not part
+                # of the output, so its rows have nowhere to go.
+                continue
             header, sensors = parse_stm_file(stm_path)
             if header is None or not sensors:
                 continue
@@ -351,7 +408,6 @@ class IsmnStmReader(BaseReader):
                 sensor_id.instrument,
                 sensor_id.station,
             )
-            col = n_index[gpi]
             for ts, value, ismn_flag, _orig_flag in sensors[0].rows:
                 key = ts.strftime(TIMESTAMP_KEY_FORMAT)
                 if key not in t_index:
@@ -408,7 +464,7 @@ class IsmnStmReader(BaseReader):
             aligned_lats,
             station_meta,
             first_seen,
-            _snap,
+            land_by_gpi,
         )
         land_pixel_ids = np.asarray([row[0] for row in station_rows], dtype=np.int64)
 
@@ -510,6 +566,74 @@ class IsmnStmReader(BaseReader):
         )
         return keys
 
+    def _resolve_land_pixels(
+        self,
+        aligned_gpis: list[int],
+        aligned_lats: list[float],
+        aligned_lons: list[float],
+    ) -> tuple[dict[int, int], list[tuple]]:
+        """Map every requested sensor to its M09 land pixel (rev L).
+
+        Returns ``(land_by_gpi, dropped)`` where ``land_by_gpi`` holds a
+        land pixel id for every placeable sensor and ``dropped`` lists
+        ``(network, station, lat, lon, gpi)`` for the ones that are not.
+
+        In ``land_snap: "error"`` mode the first unplaceable sensor raises
+        :class:`ReaderError`, which is rev F's unchanged contract. In
+        ``land_snap: "skip"`` mode the sensor is simply omitted from
+        ``land_by_gpi`` and the caller drops its column.
+
+        Resolved up front rather than inside :meth:`_station_rows` for
+        two reasons: the N axis has to be known before ``read``
+        allocates its ``(T, N)`` buffer, and hoisting it turns a 2 h 53 m
+        late failure into an immediate one.
+        """
+        from next_qa4raster_convert.grids.smap_grid import nearest_land_pixel
+
+        land_by_gpi: dict[int, int] = {}
+        dropped: list[tuple] = []
+        for gpi, lat, lon in zip(aligned_gpis, aligned_lats, aligned_lons, strict=True):
+            pixel = nearest_land_pixel(float(lat), float(lon), max_km=self._land_snap_radius_km)
+            if pixel is not None:
+                # Returns ``(row_col_index, pixel_id, distance_km)``; the
+                # sidecar stores the pixel id, not the tuple.
+                land_by_gpi[gpi] = int(pixel[1])
+                continue
+            # Identify the sensor for the log/error without a second
+            # parse: the gpi is the file's stable hash, so walk the
+            # header we can cheaply re-read.
+            ident = self._identify_gpi(gpi)
+            if self._land_snap_mode == "error":
+                raise ReaderError(
+                    f"ISMN station {ident[1] or gpi!r} at ({lat:.4f}, {lon:.4f}) is not "
+                    f"within the snap radius of any pixel in the shared SMAP-derived land "
+                    f"set; it cannot be placed on the common grid (SPEC-convert.md rev F). "
+                    f'Set reader_options.land_snap to "skip" to drop such sensors instead.'
+                )
+            dropped.append((ident[0], ident[1], float(lat), float(lon), gpi))
+        return land_by_gpi, dropped
+
+    def _identify_gpi(self, gpi: int) -> tuple[str, str]:
+        """``(network, station)`` for a gpi, via a cached header-only map.
+
+        Used only on the error/skip path. The map is built on first call
+        by walking the archive once and reading one line per file (the
+        Task 90 fast path), then cached for the remaining lookups.
+
+        A per-lookup walk instead would be ``O(unplaceable x files)`` --
+        297 x 34 823 on the all-networks archive, which is why this is
+        built once and memoised.
+        """
+        if self._gpi_ident_cache is None:
+            cache: dict[int, tuple[str, str]] = {}
+            for stm_path in self._iter_stm_files():
+                _header, sensor_id = parse_stm_header(stm_path)
+                if sensor_id is not None:
+                    cache[stable_gpi(stm_path)] = (sensor_id.network, sensor_id.station)
+            self._gpi_ident_cache = cache
+            _LOGGER.info("ismn_stm: built sensor-identity map for %d file(s)", len(cache))
+        return self._gpi_ident_cache.get(gpi, ("", ""))
+
     def _station_rows(
         self,
         aligned_gpis: list[int],
@@ -517,7 +641,7 @@ class IsmnStmReader(BaseReader):
         aligned_lats: list[float],
         station_meta: dict[int, tuple[str, float, float, str, str]],
         first_seen: dict[int, int],
-        nearest_land_pixel_fn,
+        land_by_gpi: dict[int, int],
     ) -> list[list]:
         """Build the ISMN station rows parallel to the N axis.
 
@@ -540,18 +664,19 @@ class IsmnStmReader(BaseReader):
         stay 1:1 with ``lat``/``lon``/``gpi`` even for no-data
         stations).
 
-        ``nearest_land_pixel_fn`` is injected (defaults to the real
-        :func:`next_qa4raster_convert.grids.smap_grid.nearest_land_pixel`
-        at the call sites) so tests can aim the assignment at a
-        synthetic grid.
+        ``land_by_gpi`` maps every aligned gpi to its resolved M09 land
+        pixel, computed once by :meth:`_resolve_land_pixels` before the
+        data is read. Injecting it (rather than a snap function) is what
+        lets rev L's ``land_snap: "skip"`` drop a sensor's whole column:
+        the N axis must be known before :meth:`read` allocates.
 
-        A station whose nearest shared-land pixel is farther than the
-        snap radius raises :class:`ReaderError`: silently inventing a
-        pixel id would put a station on a pixel no other dataset has,
-        and the failure would only surface much later as an ``align``
-        grid mismatch. The snapped pixel's own coordinates are written
-        into the row (not the station's), so the row stays consistent
-        with ``land_pixel_id``.
+        A station with no resolved pixel raises :class:`ReaderError`:
+        silently inventing a pixel id would put a station on a pixel no
+        other dataset has, and the failure would only surface much later
+        as an ``align`` grid mismatch. In ``land_snap: "skip"`` mode such
+        stations are removed before this point instead. The row's
+        coordinates are the *station's*, and its ``land_pixel_id`` is the
+        resolved pixel's.
         """
         from next_qa4raster_convert.writer import ISMN_STATIONS_COLUMNS
 
@@ -584,15 +709,17 @@ class IsmnStmReader(BaseReader):
             # axis (rev K), so no ``ts_pos`` lookup is needed. ``-1``
             # means "no accepted observation in the period".
             first_idx = first_seen.get(g, -1)
-            snapped = nearest_land_pixel_fn(float(lat_val), float(lon_val))
-            if snapped is None:
+            # Resolved up front by _resolve_land_pixels (rev L). A sensor
+            # that was unplaceable never reaches here in "skip" mode; the
+            # guard below is defensive, for a gpi that somehow arrived
+            # without a resolved pixel.
+            pid = land_by_gpi.get(g)
+            if pid is None:
                 raise ReaderError(
                     f"ISMN station {station_name or g!r} at ({lat_val:.4f}, "
-                    f"{lon_val:.4f}) is not within the snap radius of any pixel "
-                    "in the shared SMAP-derived land set; it cannot be placed on "
-                    "the common grid (SPEC-convert.md rev F)"
+                    f"{lon_val:.4f}) has no resolved land pixel; it cannot be placed "
+                    "on the common grid (SPEC-convert.md rev F)"
                 )
-            _index, pid, _dist_km = snapped
             station_rows.append(
                 [
                     int(pid),

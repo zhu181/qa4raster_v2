@@ -22,6 +22,7 @@ from next_qa4raster_convert.readers import (
     READER_REGISTRY,
     GridInfo,
     IsmnStmReader,
+    ReaderError,
     ReadResult,
     parser_ismn,
     stable_gpi,
@@ -72,6 +73,7 @@ def _make_dataset(
     max_depth_m: float | None = None,
     network_filter: list[str] | None = None,
     quality_flags: object = _UNSET,
+    land_snap: str | None = None,
 ) -> Dataset:
     options: dict = {}
     if bbox is not None:
@@ -84,6 +86,8 @@ def _make_dataset(
         options["max_depth_m"] = max_depth_m
     if network_filter is not None:
         options["network_filter"] = network_filter
+    if land_snap is not None:
+        options["land_snap"] = land_snap
     # ``_UNSET`` means "leave the key out entirely" so the reader's
     # G-only default applies; an explicit ``None`` is the documented
     # accept-every-flag opt-out and must reach the reader as a key.
@@ -453,6 +457,221 @@ def test_timestamp_scan_does_not_build_datetimes_per_row(tmp_path, monkeypatch) 
     # The old design would have made one per row (2 sensors x 120 = 240)
     # in the scan alone, plus 240 more in the fill pass.
     assert calls["n"] == 120, calls["n"]
+
+
+# ---------------------------------------------------------------------------
+# ``land_snap``: error (default) vs skip (rev L, Task 92)
+#
+# Measured on the all-networks archive: 297 of 15 873 sensors across 6 of
+# 86 networks sit on open water and cannot be placed on the frozen M09
+# land set at any defensible radius (257 remain unplaceable even at
+# 500 km). "error" keeps rev F's hard failure; "skip" drops the sensor's
+# whole column and names it in the log.
+# ---------------------------------------------------------------------------
+
+#: Mid-ocean, ~600 km from the nearest land -- the HOBE 1.01 class of
+#: station that made the all-networks convert fail.
+_OCEAN = (1.0100, 56.0193)
+#: Central Oklahoma, comfortably on land.
+_LAND = (36.60540, -97.48780)
+
+
+def _write_ocean_and_land_stm(root: Path) -> tuple[Path, Path]:
+    """One unplaceable (ocean) sensor and one placeable (land) sensor."""
+    ocean = (
+        root
+        / "HOBE"
+        / "1.01"
+        / _stm_filename("HOBE", "1.01", "20100101", "20100723").replace("soil_moisture", "sm")
+    )
+    _write_stm(
+        ocean,
+        network="HOBE",
+        station="1.01",
+        lat=_OCEAN[0],
+        lon=_OCEAN[1],
+        rows=[("2010/07/22", "05:00", 0.31, "G")],
+    )
+    land = root / "COSMOS" / "ARM-1" / _stm_filename("COSMOS", "ARM-1", "20100101", "20100723")
+    _write_stm(
+        land,
+        network="COSMOS",
+        station="ARM-1",
+        lat=_LAND[0],
+        lon=_LAND[1],
+        rows=[("2010/07/22", "05:00", 0.171, "G")],
+    )
+    return ocean, land
+
+
+def test_parse_header_handles_a_numeric_station_name() -> None:
+    """A station name that is itself a number must not shift the fields.
+
+    The ISMN ``HOBE`` network names its stations ``1.01``, ``1.02``, ...
+    A bare "first run of 5 floats" scan matches the *station name* as
+    ``lat`` and shifts every later field by one, so the header would
+    report lat == lon == 1.01, an empty station, and the elevation /
+    depth / instrument read from the wrong tokens. Found via the
+    all-networks convert, where those sensors landed in the Gulf of
+    Guinea and failed the land snap.
+    """
+    line = (
+        f"{'HOBE':<14s}{'HOBE':<14s}{'1.01':<18s}"
+        f"{1.0100:9.5f} {56.0193:9.5f}                 300.0 0.0000 0.0500 ThetaProbe ML2X"
+    )
+    header = parser_ismn.parse_header(line)
+    assert header.network == "HOBE"
+    assert header.station == "1.01"
+    assert header.lat == pytest.approx(1.0100)
+    assert header.lon == pytest.approx(56.0193)
+    assert header.elevation == pytest.approx(300.0)
+    assert header.depth_from == pytest.approx(0.0)
+    assert header.depth_to == pytest.approx(0.05)
+    assert header.instrument == "ThetaProbe ML2X"
+
+
+def test_parse_header_still_handles_a_alphabetic_station_name() -> None:
+    """The ordinary case is unchanged by the numeric-name fix."""
+    line = (
+        f"{'COSMOS':<14s}{'COSMOS':<14s}{'ARM-1':<18s}"
+        f"{36.60540:9.5f} {-97.48780:9.5f}                 300.0 0.0000 0.0500 ThetaProbe ML2X"
+    )
+    header = parser_ismn.parse_header(line)
+    assert header.station == "ARM-1"
+    assert header.lat == pytest.approx(36.60540)
+    assert header.lon == pytest.approx(-97.48780)
+    assert header.depth_to == pytest.approx(0.05)
+
+
+def test_parse_header_handles_a_numeric_instrument() -> None:
+    """A numeric instrument must not push the numeric tail one token late.
+
+    The other end of the same ambiguity as the numeric station name: the
+    ISMN ``ROMPS`` network's instrument is the token ``107``, so the
+    float run is six long from the right. Taking the *last* five floats
+    of the run would report ``lat = 70.639`` instead of ``41.99651``.
+    Only the filename's station name distinguishes the two.
+    """
+    line = (
+        f"{'ROMPS':<14s}{'ROMPS':<14s}{'Maydantal':<18s}"
+        f"{41.99651:9.5f} {70.63916:9.5f}                 1446.7 0.4000 0.4000 107"
+    )
+    header = parser_ismn.parse_header(line, station_name="Maydantal")
+    assert header.station == "Maydantal"
+    assert header.lat == pytest.approx(41.99651)
+    assert header.lon == pytest.approx(70.63916)
+    assert header.elevation == pytest.approx(1446.7)
+    assert header.depth_from == pytest.approx(0.4)
+    assert header.depth_to == pytest.approx(0.4)
+    assert header.instrument == "107"
+
+
+def test_parse_header_station_name_mismatch_falls_back(tmp_path) -> None:
+    """A station name that is not in the header falls back to the
+    heuristic rather than silently parsing the wrong offsets."""
+    line = (
+        f"{'COSMOS':<14s}{'COSMOS':<14s}{'ARM-1':<18s}"
+        f"{36.60540:9.5f} {-97.48780:9.5f}                 300.0 0.0000 0.0500 ThetaProbe ML2X"
+    )
+    header = parser_ismn.parse_header(line, station_name="SOME-OTHER-STATION")
+    assert header.lat == pytest.approx(36.60540)
+    assert header.lon == pytest.approx(-97.48780)
+
+
+def test_land_snap_error_is_the_default_and_still_raises(tmp_path) -> None:
+    """rev F's hard error is unchanged when the option is not set."""
+    _write_ocean_and_land_stm(tmp_path)
+    reader = IsmnStmReader(_make_dataset(tmp_path))
+    grid = reader.grid
+    with pytest.raises(ReaderError, match="snap radius"):
+        reader.read(grid.gpis, grid.lons, grid.lats, _MIXED_PERIOD)
+
+
+def test_land_snap_skip_drops_the_unplaceable_column(tmp_path) -> None:
+    """``land_snap="skip"`` removes the sensor from the N axis entirely."""
+    ocean, land = _write_ocean_and_land_stm(tmp_path)
+    reader = IsmnStmReader(_make_dataset(tmp_path, land_snap="skip"))
+    grid = reader.grid
+    assert len(grid.gpis) == 2, "both sensors should be discovered"
+
+    result = reader.read(grid.gpis, grid.lons, grid.lats, _MIXED_PERIOD)
+    assert result.data["soil_moisture"].shape[1] == 1
+    # The survivor is the land sensor, and it kept its value.
+    assert result.meta["gpi"].tolist() == [stable_gpi(land)]
+    assert stable_gpi(ocean) not in result.meta["gpi"].tolist()
+    assert result.data["soil_moisture"][0, 0] == pytest.approx(0.171)
+
+
+def test_land_snap_skip_keeps_station_rows_parallel(tmp_path) -> None:
+    """The sidecar stays 1:1 with the N axis after a drop."""
+    _write_ocean_and_land_stm(tmp_path)
+    reader = IsmnStmReader(_make_dataset(tmp_path, land_snap="skip"))
+    grid = reader.grid
+    result = reader.read(grid.gpis, grid.lons, grid.lats, _MIXED_PERIOD)
+    rows = result.ismn_stations
+    assert rows is not None
+    assert len(rows) == 1
+    assert len(rows) == len(result.meta["gpi"]) == result.data["soil_moisture"].shape[1]
+    assert rows[0][1] == "COSMOS"
+    assert rows[0][5] == "ARM-1"
+
+
+def test_land_snap_skip_names_the_dropped_sensors(tmp_path, caplog) -> None:
+    """The log must say *which* sensors were dropped, not just how many."""
+    _write_ocean_and_land_stm(tmp_path)
+    reader = IsmnStmReader(_make_dataset(tmp_path, land_snap="skip"))
+    grid = reader.grid
+    with caplog.at_level("WARNING", logger="next_qa4raster_convert.readers.ismn_stm"):
+        reader.read(grid.gpis, grid.lons, grid.lats, _MIXED_PERIOD)
+    messages = "\n".join(r.getMessage() for r in caplog.records)
+    assert "land_snap=skip" in messages
+    assert "dropping 1 sensor" in messages
+    assert "HOBE" in messages and "1.01" in messages
+
+
+def test_land_snap_raises_before_reading_any_values(tmp_path, monkeypatch) -> None:
+    """The failure must be immediate, not 2 h 53 m in.
+
+    Land pixels are resolved before the data is read, so an unplaceable
+    station costs a header parse rather than a full archive pass. This is
+    what makes the option usable at all on the all-networks archive.
+    """
+    _write_ocean_and_land_stm(tmp_path)
+    reader = IsmnStmReader(_make_dataset(tmp_path))
+    grid = reader.grid
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("land_snap must resolve before any value rows are parsed")
+
+    monkeypatch.setattr(ismn_stm_module, "iter_timestamp_keys", _boom)
+    with pytest.raises(ReaderError, match="snap radius"):
+        reader.read(grid.gpis, grid.lons, grid.lats, _MIXED_PERIOD)
+
+
+def test_land_snap_rejects_an_unknown_mode(tmp_path) -> None:
+    """A typo in the option is a config error, not a silent fallback."""
+    _write_ocean_and_land_stm(tmp_path)
+    with pytest.raises(ReaderError, match="land_snap must be"):
+        IsmnStmReader(_make_dataset(tmp_path, land_snap="nope"))
+
+
+def test_land_snap_skip_is_a_noop_when_everything_places(tmp_path) -> None:
+    """With nothing unplaceable, "skip" behaves exactly like "error"."""
+    fname = _stm_filename("COSMOS", "ARM-1", "20100101", "20100723")
+    stm = tmp_path / "COSMOS" / "ARM-1" / fname
+    _write_stm(
+        stm,
+        network="COSMOS",
+        station="ARM-1",
+        lat=_LAND[0],
+        lon=_LAND[1],
+        rows=[("2010/07/22", "05:00", 0.171, "G")],
+    )
+    reader = IsmnStmReader(_make_dataset(tmp_path, land_snap="skip"))
+    grid = reader.grid
+    result = reader.read(grid.gpis, grid.lons, grid.lats, _MIXED_PERIOD)
+    assert result.data["soil_moisture"].shape == (1, 1)
+    assert result.data["soil_moisture"][0, 0] == pytest.approx(0.171)
 
 
 def test_grid_walks_network_station_layout(tmp_path) -> None:

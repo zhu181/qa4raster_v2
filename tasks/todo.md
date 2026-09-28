@@ -7872,79 +7872,152 @@ write) on ISMN station `HOBE 1.01` at (1.0100, 56.0193). That is Task
 
 ### Task 92: ISMN sensors that cannot be placed on the shared M09 land set
 
+**Status: [DONE]** — implemented as `reader_options.land_snap: "skip"`
+(SPEC-convert.md rev L). Chosen over the `network_filter` exclusion
+because the measured cost is 0.15% of sensors, not 1.9%.
+
 **Description:** Filed from Task 91's re-run, which read all 15 867
 sensors successfully and then raised in `_station_rows` on station
-`HOBE 1.01` at (1.0100, 56.0193) — open ocean. rev F makes an
-unplaceable station a hard error rather than a guessed id, which is
-correct in isolation, but widening `network_filter` from `["COSMOS"]` to
-all 85 networks introduces stations that no reasonable snap radius can
-place.
+`HOBE 1.01` at (1.0100, 56.0193). rev F makes an unplaceable station a
+hard error rather than a guessed id, which is correct in isolation, but
+widening `network_filter` from `["COSMOS"]` to all networks introduces
+stations the snap cannot place.
+
+**Acceptance criteria:**
+
+- [x] `reader_options.land_snap` accepts `"error"` (default, rev F
+      unchanged) and `"skip"`.
+- [x] `"skip"` removes the sensor's whole N column — gpi, lon, lat,
+      and station row stay parallel — and logs network/station/lat/lon
+      for each drop (first 20, then a count).
+- [x] An unknown `land_snap` value is a config error, not a silent
+      fallback.
+- [x] `"skip"` with nothing unplaceable behaves exactly like `"error"`.
+- [x] Station rows stay 1:1 with the N axis and `meta["gpi"]` after a
+      drop.
+- [x] Land pixels resolve **before** the data is read, so an
+      unplaceable station fails immediately rather than after the read.
+- [x] Measured against the committed M09 land asset and recorded.
+
+**Verification:**
+
+- [x] `python -m pytest tools/convert/tests/ -q` — 194 passed (+11).
+- [x] `ruff check tools/convert/` and `ruff format --check tools/convert/`
+      clean.
+- [ ] **Not yet run:** the full all-networks convert with
+      `land_snap: "skip"`. This is Task 83.
+
+**Files touched:**
+
+- `tools/convert/src/next_qa4raster_convert/readers/ismn_stm.py`
+- `tools/convert/tests/test_ismn_stm.py`
+- `specs/SPEC-convert.md` (rev L)
 
 **Measured** (`presets/probe_ismn_snap.py`, every discovered grid point
-against the committed M09 land asset):
+against the committed M09 land asset, **after** the Task 93 parser fix):
 
 | `land_snap_radius_km` | unplaceable sensors |
 |---|---|
-| 25 (default) | **297** |
-| 50 | 290 |
-| 100 | 290 |
-| 500 | 257 |
+| 25 (default) | **23** of 15 691 (0.15%) |
+| 50 | 16 |
+| 100 | 16 |
+| 500 | **0** |
 
-297 of 15 873 sensors (**1.9%**), across **6 of 86 networks**:
+Across **4 of 86 networks**: SCAN 12, USCRN 6, PBO-H2O 3, RUSWET-AGRO 2.
 
-| Network | unplaceable |
-|---|---|
-| HOBE | 232 |
-| WEGENERNET | 42 |
-| SCAN | 12 |
-| USCRN | 6 |
-| PBO-H2O | 3 |
-| RUSWET-AGRO | 2 |
-
-**Widening the radius is not a fix.** Even 500 km leaves 257 unplaceable,
-and snapping an ocean station 500 km onto a land pixel is not a
-defensible placement — it would silently corrupt exactly the pixels the
-campaign exists to validate. The coordinates are not a near-miss
-boundary case; they are open water.
-
-**Acceptance criteria — a decision is needed before implementation:**
-
-- [ ] Choose and record one of:
-  - **(a) `network_filter` excluding the 6 networks** — config-only, no
-    code change, no spec change. Costs 297 sensors and also discards the
-    *placeable* sensors in those 6 networks. Honest and minimal.
-  - **(b) A new `reader_options` flag that skips unplaceable sensors
-    with a warning and records the count** — keeps the placeable sensors
-    from those networks, but changes rev F's documented hard-error
-    contract. Per AGENTS.md this is a spec change (rev L) and an
-    "ask first" surface change, and it should log *which* sensors were
-    dropped rather than only how many.
-  - **(c) Per-station `network_filter` allowlist** of the 80 that place
-    cleanly — same cost as (a), more config to maintain.
-- [ ] Whichever is chosen, the choice is recorded in `SPEC-convert.md`
-  with the measurement above, because "all networks" is not achievable
-  as literally configured and that fact should not be rediscovered.
-- [ ] Task 83's convert completes and produces a store.
-
-**Dependencies:** Tasks 90, 91.
-
-**Files touched:** TBD by the decision.
+**An earlier measurement of 297 sensors across 6 networks was wrong**
+and is superseded — see Task 93. The HOBE block of 232 was a parsing
+artefact, not ocean stations.
 
 **Implementation notes:**
 
-- **A caveat on the probe's grid count.** `probe_ismn_snap.py` reports
-  15 873 grid points where the convert reported 15 867. A 6-sensor
-  discrepancy, most likely because the probe's `Dataset` omits the
-  `bbox` key the preset config carries. Not investigated; it does not
-  change the 297 / 6-network finding, which is measured against the same
-  land asset either way. Worth pinning down before the count is quoted
-  in a paper.
-- **The failure is loud and late by design.** `_station_rows` runs
-  after the full read, so a 2 h 53 m convert is spent before the error
-  appears. A cheap pre-flight that checks snap-ability during `grid()`
-  (where headers are already parsed, per Task 90) would surface this in
-  seconds. That is a worthwhile follow-up regardless of which option
-  above is chosen — note it, do not fold it in here.
+- **Widening `land_snap_radius_km` was considered and rejected on these
+  numbers.** 23 sensors unplaceable at 25 km, 0 at 500 km, so the radius
+  *could* absorb them — but 500 km is not a defensible placement for a
+  coastal station, and the option that is defensible (skip 23 sensors,
+  named in the log) is also the cheapest. The radius stays at its
+  default.
+- **`_identify_gpi` memoises its archive walk.** The first version
+  walked all 34 823 files per unplaceable sensor — the same
+  `O(misses x files)` trap that made the first `probe_ismn_snap.py` take
+  hours. The map is now built once and cached.
+- **Pass 2 needed a `n_index.get(gpi)` guard** after the drop: it
+  iterates `requested_paths`, not the filtered N axis, so a dropped
+  sensor's file has no column to write into. Caught by the skip tests as
+  a `KeyError`.
+
+---
+
+### Task 93: `parser_ismn.parse_header` mis-parses numeric station names and instruments
+
+**Status: [DONE]** — fixed in SPEC-convert.md rev L, same commit as
+Task 92.
+
+**Description:** Found while measuring Task 92, and a correctness bug
+rather than a performance matter. `parse_header` located the numeric
+tail by scanning for the first run of 5 consecutive floats from token 2.
+Both ends of that run are ambiguous in real ISMN data, and the run's
+shape is **identical** in both cases (a 6-float run), so the run alone
+cannot disambiguate:
+
+- a **numeric station name** — HOBE names its stations `1.01`, `1.02`,
+  … — extends the run to the left, so the scan started one token early.
+  `lat` and `lon` both became the station number, the station name came
+  out empty, and elevation / depth / instrument were read from the wrong
+  tokens.
+- a **numeric instrument** — ROMPS uses the token `107` — extends the
+  run to the right, so taking the *last* 5 floats would start one token
+  late.
+
+**Impact.** 232 HOBE sensors were being assigned `lat == lon == "1.01"`,
+which placed Central-African stations in the Gulf of Guinea. That both
+(a) made them appear unplaceable, producing the wrong Task 92
+measurement, and (b) would have written wrong `depth_from`, `depth_to`
+and `sensor_type` into `.q4r/ismn_stations.json` for every one of them.
+
+**Acceptance criteria:**
+
+- [x] New optional `station_name` argument on `parse_header`; when
+      given, `lat_idx` is pinned to the index where `parts[2:i]`
+      rejoins to it.
+- [x] `_derive_header` passes the filename's station name, so both
+      public entry points get it.
+- [x] The old heuristic remains as a fallback when `station_name` is
+      absent or does not match.
+- [x] Alphabetic-station, non-numeric-instrument headers parse exactly
+      as before.
+- [x] Tests for the numeric station name, the numeric instrument, the
+      ordinary case, and a station-name mismatch falling back.
+
+**Verification:**
+
+- [x] `python -m pytest tools/convert/tests/ -q` — 194 passed.
+- [x] Re-measured unplaceable sensors: 297 → **23**, grid points
+      15 873 → **15 691**. No ROMPS headers now fail to parse.
+
+**Files touched:**
+
+- `tools/convert/src/next_qa4raster_convert/readers/parser_ismn.py`
+- `tools/convert/tests/test_ismn_stm.py`
+- `specs/SPEC-convert.md` (rev L)
+
+**Implementation notes:**
+
+- **The first attempt at this fix was wrong in an instructive way.**
+  Requiring "5 floats followed by a non-float" fixed HOBE and broke
+  ROMPS, which then failed with `Could not find numeric tail`. The
+  correct insight is that the 6-float run is *shape-identical* in both
+  cases, so no rule based on the run can work — the disambiguator has
+  to come from outside the header, and the filename's station name is
+  the one already available.
+- **An off-by-one** came with the first attempt: the scan range still
+  assumed 5 trailing tokens while the new condition inspected a 6th,
+  giving `IndexError` on the first real ROMPS file. Only real data found
+  it; the synthetic fixtures all had long, non-numeric instruments.
+- **Worth checking the other vendored readers for the same shape of
+  assumption.** The bug lived in a fixed-offset scan over real-world text
+  whose author had not anticipated numeric tokens. It was latent for the
+  whole campaign and only surfaced when a config finally exercised it.
 
 ---
 
