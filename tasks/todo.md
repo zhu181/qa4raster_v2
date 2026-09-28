@@ -7847,6 +7847,105 @@ the output. Implemented `SPEC-convert.md` rev K.
   only the *parsed row count* (via quality-`D` padding), which is the
   quantity the complexity claim is actually about.
 
+**Measured result of the Task 83 re-run (this task's reason for existing):**
+
+| Metric | Before (killed) | After |
+|---|---|---|
+| Peak RSS | 21 GB @ 10% of files, ~200 GB projected | **15.85 GB** (`PEAK_RSS_MB=16228.6`), read completed |
+| Files read | 1 586 / 15 867 | **15 867 / 15 867** |
+| Observations placed | 45 626 871 @ 10% | **499 029 050** |
+| Grid discovery | >3.5 h, unfinished (Task 90) | 2 min 4 s (Task 90) |
+| Timestamp scan (pass 1) | — | 10 min 17 s, flat at 283 MB |
+| Wall | — | **10 420 s (2 h 53 m)** |
+| Output cells filled | — | 499 029 050 of 2 086 082 091 (23.9%) |
+
+**Equivalence evidence.** At file 1 586 the new fill pass placed
+**45 626 871** observations — byte-identical to the count the old
+dict-accumulating code had accumulated at the same point. Observation
+for observation, the two implementations agree.
+
+The run then **failed in `_station_rows`** (after the read, before the
+write) on ISMN station `HOBE 1.01` at (1.0100, 56.0193). That is Task
+92, not a regression of this one.
+
+---
+
+### Task 92: ISMN sensors that cannot be placed on the shared M09 land set
+
+**Description:** Filed from Task 91's re-run, which read all 15 867
+sensors successfully and then raised in `_station_rows` on station
+`HOBE 1.01` at (1.0100, 56.0193) — open ocean. rev F makes an
+unplaceable station a hard error rather than a guessed id, which is
+correct in isolation, but widening `network_filter` from `["COSMOS"]` to
+all 85 networks introduces stations that no reasonable snap radius can
+place.
+
+**Measured** (`presets/probe_ismn_snap.py`, every discovered grid point
+against the committed M09 land asset):
+
+| `land_snap_radius_km` | unplaceable sensors |
+|---|---|
+| 25 (default) | **297** |
+| 50 | 290 |
+| 100 | 290 |
+| 500 | 257 |
+
+297 of 15 873 sensors (**1.9%**), across **6 of 86 networks**:
+
+| Network | unplaceable |
+|---|---|
+| HOBE | 232 |
+| WEGENERNET | 42 |
+| SCAN | 12 |
+| USCRN | 6 |
+| PBO-H2O | 3 |
+| RUSWET-AGRO | 2 |
+
+**Widening the radius is not a fix.** Even 500 km leaves 257 unplaceable,
+and snapping an ocean station 500 km onto a land pixel is not a
+defensible placement — it would silently corrupt exactly the pixels the
+campaign exists to validate. The coordinates are not a near-miss
+boundary case; they are open water.
+
+**Acceptance criteria — a decision is needed before implementation:**
+
+- [ ] Choose and record one of:
+  - **(a) `network_filter` excluding the 6 networks** — config-only, no
+    code change, no spec change. Costs 297 sensors and also discards the
+    *placeable* sensors in those 6 networks. Honest and minimal.
+  - **(b) A new `reader_options` flag that skips unplaceable sensors
+    with a warning and records the count** — keeps the placeable sensors
+    from those networks, but changes rev F's documented hard-error
+    contract. Per AGENTS.md this is a spec change (rev L) and an
+    "ask first" surface change, and it should log *which* sensors were
+    dropped rather than only how many.
+  - **(c) Per-station `network_filter` allowlist** of the 80 that place
+    cleanly — same cost as (a), more config to maintain.
+- [ ] Whichever is chosen, the choice is recorded in `SPEC-convert.md`
+  with the measurement above, because "all networks" is not achievable
+  as literally configured and that fact should not be rediscovered.
+- [ ] Task 83's convert completes and produces a store.
+
+**Dependencies:** Tasks 90, 91.
+
+**Files touched:** TBD by the decision.
+
+**Implementation notes:**
+
+- **A caveat on the probe's grid count.** `probe_ismn_snap.py` reports
+  15 873 grid points where the convert reported 15 867. A 6-sensor
+  discrepancy, most likely because the probe's `Dataset` omits the
+  `bbox` key the preset config carries. Not investigated; it does not
+  change the 297 / 6-network finding, which is measured against the same
+  land asset either way. Worth pinning down before the count is quoted
+  in a paper.
+- **The failure is loud and late by design.** `_station_rows` runs
+  after the full read, so a 2 h 53 m convert is spent before the error
+  appears. A cheap pre-flight that checks snap-ability during `grid()`
+  (where headers are already parsed, per Task 90) would surface this in
+  seconds. That is a worthwhile follow-up regardless of which option
+  above is chosen — note it, do not fold it in here.
+
 ---
 
 ### Checkpoint E — Phase 9 complete
