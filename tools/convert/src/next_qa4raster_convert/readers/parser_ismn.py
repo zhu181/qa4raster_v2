@@ -18,6 +18,7 @@ Public API:
     * :func:`parse_header` — parse the first line of a ``.stm`` file.
     * :func:`iter_value_rows` — yield ``(timestamp, value, flag, orig_flag)``
       rows from data lines.
+    * :func:`parse_stm_header` — header only, no value rows (grid discovery).
     * :func:`parse_stm_file` — parse one ``.stm`` file end-to-end.
 """
 
@@ -169,6 +170,80 @@ def iter_value_rows(
         yield ts, value, flag, orig_flag
 
 
+def _derive_header(path: Path, lines: list[str]) -> tuple[StmHeader | None, SensorId | None]:
+    """Derive ``(header, sensor_id)`` from a ``.stm`` file's first line.
+
+    Shared by :func:`parse_stm_header` (which passes only line 0) and
+    :func:`parse_stm_file` (which passes every line). Keeping this in one
+    place is what guarantees the two entry points agree on what a usable
+    file is and on how the sensor id is stamped.
+
+    ``lines`` may be a one-element list; only ``lines[0]`` is read.
+    Returns ``(None, None)`` when the file is empty or the header will
+    not parse — two of the three cases :func:`parse_stm_file` has always
+    treated as "skip this file". (The third, a filename that does not
+    match the ISMN convention, is checked by both callers *before* they
+    open the file, so a bad name never costs an open.)
+    """
+    if not lines:
+        return None, None
+
+    # Instrument token count is unknown until we parse the header. Let
+    # ``parse_header`` figure it out by scanning the numeric tail.
+    try:
+        header = parse_header(lines[0])
+    except ValueError as exc:
+        _LOGGER.warning("Could not parse header in %s: %s", path, exc)
+        return None, None
+
+    sensor_id = parse_sensor_filename(path)
+    # Stamp the in-header depth/instrument back into the SensorId (filename
+    # is the source of truth for the variable, but depths/instrument may
+    # have been auto-formatted slightly differently from the file).
+    sensor_id = SensorId(
+        network=sensor_id.network,
+        station=sensor_id.station,
+        variable=sensor_id.variable,
+        variable_short_name=sensor_id.variable_short_name,
+        depth_from=header.depth_from,
+        depth_to=header.depth_to,
+        instrument=header.instrument,
+        gpi=sensor_id.gpi,
+    )
+    return header, sensor_id
+
+
+def parse_stm_header(path: Path) -> tuple[StmHeader | None, SensorId | None]:
+    """Parse only a ``.stm`` file's header -- **no value rows are read**.
+
+    Returns ``(header, sensor_id)``, or ``(None, None)`` for a file that
+    is not usable ISMN (bad filename, empty file, unparseable header) --
+    exactly the files :func:`parse_stm_file` skips.
+
+    **Why this exists (Task 85, after the measured Task 83 discovery
+    cost).** ``IsmnStmReader.grid`` needs only the header: the sensor
+    identity (for the depth / variable filters) and ``lat`` / ``lon``
+    (for the bbox filter). It has no use for the value rows, yet it
+    obtained them via :func:`parse_stm_file`, which ``readlines()`` the
+    whole file and runs :func:`iter_value_rows` over every data line. On
+    the all-networks ISMN archive that made grid discovery parse 100% of
+    the data (tens of GB) purely to count files, and ``read()`` then
+    parsed all of it a second time. This function reads line 0 and stops.
+
+    The two entry points cannot disagree about a file's identity because
+    both delegate to :func:`_derive_header`.
+    """
+    if parse_sensor_filename(path) is None:
+        return None, None
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            first = fh.readline()
+    except OSError as exc:
+        _LOGGER.warning("Could not read %s: %s", path, exc)
+        return None, None
+    return _derive_header(path, [first] if first else [])
+
+
 def parse_stm_file(path: Path) -> tuple[StmHeader | None, list[SensorRows]]:
     """Parse one ``.stm`` file.
 
@@ -190,31 +265,10 @@ def parse_stm_file(path: Path) -> tuple[StmHeader | None, list[SensorRows]]:
         _LOGGER.warning("Could not read %s: %s", path, exc)
         return None, []
 
-    if not lines:
-        return None, []
-
-    # Instrument token count is unknown until we parse the header. Let
-    # ``parse_header`` figure it out by scanning the numeric tail.
-    try:
-        header = parse_header(lines[0])
-    except ValueError as exc:
-        _LOGGER.warning("Could not parse header in %s: %s", path, exc)
+    header, sensor_id = _derive_header(path, lines)
+    if header is None or sensor_id is None:
         return None, []
 
     rows = list(iter_value_rows(lines[1:]))
-    # Stamp the in-header depth/instrument back into the SensorId (filename
-    # is the source of truth for the variable, but depths/instrument may
-    # have been auto-formatted slightly differently from the file).
-    sensor_id = SensorId(
-        network=sensor_id.network,
-        station=sensor_id.station,
-        variable=sensor_id.variable,
-        variable_short_name=sensor_id.variable_short_name,
-        depth_from=header.depth_from,
-        depth_to=header.depth_to,
-        instrument=header.instrument,
-        gpi=sensor_id.gpi,
-    )
-
     sensor_rows = SensorRows(sensor=sensor_id, rows=rows)
     return header, [sensor_rows]

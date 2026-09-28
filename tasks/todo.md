@@ -7656,6 +7656,95 @@ what it produced, and what the numbers mean.
 
 ---
 
+### Task 90: `convert` — header-only ISMN grid discovery + progress reporting
+
+**Description:** Filed from Task 83's measured cost. `IsmnStmReader.grid`
+obtained the `.stm` header via `parser_ismn.parse_stm_file`, which
+`readlines()` the whole file and runs `iter_value_rows` over every data
+line — then `grid()` discarded all of it, keeping only `header` and the
+sensor id. On the all-networks ISMN archive (85 networks, 34 823 `.stm`
+files, tens of GB) that made discovery run **over 3.5 hours without
+finishing**, and `read()` then parsed the same data a second time. Add a
+header-only parse for discovery, and make both long phases log progress.
+
+Implements `SPEC-convert.md` rev J.
+
+**Acceptance criteria:**
+
+- [x] `parser_ismn.parse_stm_header(path) -> (StmHeader | None,
+      SensorId | None)` reads line 0 and stops, returning `(None, None)`
+      for exactly the files `parse_stm_file` skips.
+- [x] Both entry points delegate to a shared `_derive_header`, so the
+      fast path cannot drift from the full parse on file identity or on
+      the header-stamped `SensorId` depths / instrument.
+- [x] The filename check stays in the callers *before* the open, so a
+      non-ISMN filename still costs no I/O.
+- [x] `grid()` uses the header path; the `GridInfo` it returns is
+      unchanged and every pre-existing ISMN convert test passes
+      unmodified.
+- [x] `grid()` logs `scanned/total files` roughly every 10% plus a
+      completion line; `read()` does the same for the value-row pass.
+- [x] `_count_stm_files()` supplies the denominator via a directory walk
+      that opens no files, and a test pins it against
+      `_iter_stm_files` (with and without `network_filter`) so the
+      reported percentage cannot lie.
+- [x] A test makes `iter_value_rows` raise and pins that neither
+      `parse_stm_header` nor `grid` calls it — so the double parse cannot
+      silently return.
+- [x] On-disk layout, sidecar contract, quality-flag filter (rev H), the
+      filters, and `parse_stm_file`'s behaviour are all unchanged.
+
+**Verification:**
+
+- [x] `python -m pytest tools/convert/tests/ -q` — 180 passed (+7 for
+      this task).
+- [x] `python -m pytest -q` — 430 passed (root, unchanged).
+- [x] `ruff check tools/convert/` and `ruff format --check tools/convert/`
+      clean.
+- [ ] **Not yet measured:** the before/after wall time on the real
+      all-networks archive. Task 83's re-run will supply the "after"
+      number; the "before" is >3.5 h and unfinished (killed).
+
+**Dependencies:** none. Lands before Task 83's convert is re-run.
+
+**Files touched:**
+
+- `tools/convert/src/next_qa4raster_convert/readers/parser_ismn.py`
+  (`_derive_header`, `parse_stm_header`; `parse_stm_file` refactored onto
+  the shared helper with no behaviour change; module docstring's Public
+  API list)
+- `tools/convert/src/next_qa4raster_convert/readers/ismn_stm.py`
+  (`grid` → header path + progress; `read` → progress; `_count_stm_files`;
+  import)
+- `tools/convert/tests/test_ismn_stm.py` (7 new tests)
+- `specs/SPEC-convert.md` (rev J changelog + `Status:` line)
+
+**Estimated scope:** S (actual: 4 files).
+
+**Implementation notes:**
+
+- **rev I #12's closing line was right about the contract and wrong
+  about the cost.** "Widening past `network_filter: ["COSMOS"]` is
+  config, not code" is correct for the *output* — no output contract
+  needed changing. It is not correct as a statement about running the
+  code, which is what Task 83 measured. Worth keeping in mind: "it's
+  only config" is a claim about the schema, not about the cost.
+- **`_derive_header` re-derives the filename inside the helper** rather
+  than receiving the `SensorId`. That costs one extra `basename` +
+  `split` per file, which is noise against an avoided full-file parse,
+  and it removes a parameter that could disagree with the helper's own
+  view of the file. The callers still check the filename *first* so a
+  non-ISMN name never opens the file.
+- **The progress denominator costs a second directory walk.** 34 823
+  `glob` calls is milliseconds against a multi-minute parse, and without
+  it the log can only say "so far", which is exactly the unusable
+  output that made the original run unobservable.
+- **This was filed as a separate task rather than folded into Task 83**
+  per AGENTS.md "one task per thin slice" — Task 83 is config plus
+  verification, this is a parser change plus tests.
+
+---
+
 ### Checkpoint E — Phase 9 complete
 
 - [ ] All four campaign shapes produce complete, documented results.

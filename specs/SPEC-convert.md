@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity)
+> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting)
 
 ## Objective
 
@@ -1225,6 +1225,42 @@ Decisions resolved by user confirmation during draft review:
     Widening past `network_filter: ["COSMOS"]` is config, not code.
     **Existing ISMN stores are invalidated** (`N` 56 → several
     thousand); pre-change ISMN results are incomparable.
+
+- **rev J (2026-09-28):** makes ISMN grid discovery header-only and adds
+  progress reporting (Task 85, filed from Task 83's measured cost).
+  rev I #12 closed with "widening past `network_filter: ["COSMOS"]` is
+  config, not code" — true for the *output* contract, which needed no
+  code change. It was wrong about the *cost*: on the all-networks
+  archive (85 networks, 34 823 `.stm` files, tens of GB),
+  `IsmnStmReader.grid` ran over 3.5 hours without finishing, because it
+  obtained the header via `parser_ismn.parse_stm_file`, which
+  `readlines()` the whole file and runs `iter_value_rows` over every data
+  line — then `grid()` discarded all of it, keeping only `header` and
+  the sensor id. `read()` then parsed the same data a second time.
+
+  - **New `parser_ismn.parse_stm_header(path) -> (StmHeader | None,
+    SensorId | None)`.** Reads line 0 and stops. Returns `(None, None)`
+    for exactly the files `parse_stm_file` skips (bad filename, empty
+    file, unparseable header).
+  - **Shared `_derive_header`.** Both entry points delegate to it, so
+    the fast path cannot drift from the full parse on what a usable file
+    is, nor on how the header's depth / instrument are stamped back onto
+    the `SensorId`. The filename check stays in the callers *before* the
+    open, so a non-ISMN filename still costs no I/O.
+  - **`grid()` uses the header path.** No observable contract change:
+    the `GridInfo` it returns is identical, and every pre-existing ISMN
+    convert test passes unmodified.
+  - **Progress logging.** `grid()` logs `scanned/total files` roughly
+    every 10% plus a completion line; `read()` does the same for the
+    value-row pass. `_count_stm_files()` supplies the denominator via a
+    second directory walk that opens no files, so the percentage cannot
+    lie — a test pins it against `_iter_stm_files`, with and without
+    `network_filter`. A silent multi-hour walk is otherwise
+    indistinguishable from a hang.
+
+  Not changed: the on-disk layout, the sidecar contract, the quality-flag
+  filter (rev H), the filters themselves, and `parse_stm_file`'s
+  behaviour. This is a cost and observability fix only.
 
 ## Open Questions
 

@@ -23,9 +23,11 @@ from next_qa4raster_convert.readers import (
     GridInfo,
     IsmnStmReader,
     ReadResult,
+    parser_ismn,
     stable_gpi,
 )
 from next_qa4raster_convert.readers.models import Dataset, DatasetVariable
+from next_qa4raster_convert.readers.parser_ismn import parse_stm_file
 
 #: Sentinel for "the caller did not mention ``quality_flags``" — distinct
 #: from an explicit ``None``, which is the accept-every-flag opt-out.
@@ -110,6 +112,196 @@ def _stm_filename(network: str, station: str, start: str, end: str) -> str:
 def test_ismn_stm_is_registered() -> None:
     """The reader is wired into READER_REGISTRY under the name ``ismn_stm``."""
     assert READER_REGISTRY["ismn_stm"] is IsmnStmReader
+
+
+# ---------------------------------------------------------------------------
+# Header-only grid discovery (Task 85)
+#
+# ``grid`` needs only the header; it used to obtain it via
+# ``parse_stm_file``, which parsed every data row of every file and then
+# threw them away. On the all-networks ISMN archive that was tens of GB
+# parsed twice per convert. These tests pin (a) that the fast path agrees
+# with the full parse about file identity, and (b) that the walk is
+# observable.
+# ---------------------------------------------------------------------------
+
+
+def test_parse_stm_header_agrees_with_full_parse(tmp_path) -> None:
+    """``parse_stm_header`` and ``parse_stm_file`` must not disagree
+    about a file's identity -- both delegate to ``_derive_header``."""
+    stm = tmp_path / "COSMOS" / "ARM-1" / _stm_filename("COSMOS", "ARM-1", "20100101", "20100723")
+    _write_stm(
+        stm,
+        network="COSMOS",
+        station="ARM-1",
+        lat=36.60540,
+        lon=-97.48780,
+        rows=[("2010/07/22", "05:00", 0.171, "G")],
+    )
+    full_header, sensors = parse_stm_file(stm)
+    fast_header, fast_sensor = parser_ismn.parse_stm_header(stm)
+    assert fast_header == full_header
+    assert fast_sensor is not None and sensors
+    assert fast_sensor == sensors[0].sensor
+
+
+def test_parse_stm_header_does_not_read_value_rows(tmp_path, monkeypatch) -> None:
+    """The whole point: the fast path must not run ``iter_value_rows``.
+
+    Pinned by making ``iter_value_rows`` raise. If ``parse_stm_header``
+    ever regresses to a full parse, this fails instead of silently
+    re-introducing the double parse of the whole archive.
+    """
+    stm = tmp_path / "COSMOS" / "ARM-1" / _stm_filename("COSMOS", "ARM-1", "20100101", "20100723")
+    _write_stm(
+        stm,
+        network="COSMOS",
+        station="ARM-1",
+        lat=36.60540,
+        lon=-97.48780,
+        rows=[("2010/07/22", "05:00", 0.171, "G")],
+    )
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("parse_stm_header must not parse value rows")
+
+    monkeypatch.setattr(parser_ismn, "iter_value_rows", _boom)
+    header, sensor = parser_ismn.parse_stm_header(stm)
+    assert header is not None
+    assert sensor is not None
+    assert header.lat == pytest.approx(36.60540)
+
+
+def test_grid_does_not_parse_value_rows(tmp_path, monkeypatch) -> None:
+    """``grid`` is the caller that made discovery expensive; it must
+    now stay on the header-only path even when value rows are poison."""
+    for i in range(3):
+        stm = (
+            tmp_path
+            / "COSMOS"
+            / f"ARM-{i}"
+            / _stm_filename("COSMOS", f"ARM-{i}", "20100101", "20100723")
+        )
+        _write_stm(
+            stm,
+            network="COSMOS",
+            station=f"ARM-{i}",
+            lat=36.60540 + i,
+            lon=-97.48780,
+            rows=[("2010/07/22", "05:00", 0.171, "G")],
+        )
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("grid discovery must not parse value rows")
+
+    monkeypatch.setattr(parser_ismn, "iter_value_rows", _boom)
+    grid = IsmnStmReader(_make_dataset(tmp_path)).grid
+    assert len(grid.gpis) == 3
+
+
+def test_parse_stm_header_skips_unusable_files(tmp_path) -> None:
+    """The three skip cases stay in lockstep with ``parse_stm_file``:
+    bad filename, empty file, unparseable header."""
+    bad_name = tmp_path / "not_an_ismn_file.stm"
+    bad_name.write_text("junk\n", encoding="utf-8")
+    empty = tmp_path / "empty.stm"
+    empty.write_text("", encoding="utf-8")
+
+    good_dir = tmp_path / "COSMOS" / "ARM-1"
+    good_dir.mkdir(parents=True, exist_ok=True)
+    bad_header = good_dir / _stm_filename("COSMOS", "ARM-1", "20100101", "20100723")
+    bad_header.write_text("this is not an ISMN header line\n2010/07/22 05:00 0.1 G\n", "utf-8")
+
+    for path in (bad_name, empty, bad_header):
+        assert parser_ismn.parse_stm_header(path) == (None, None), path
+        assert parse_stm_file(path) == (None, []), path
+
+
+def test_grid_logs_progress_with_percent(tmp_path, caplog) -> None:
+    """A multi-minute walk must be observable, not silent."""
+    for i in range(10):
+        stm = (
+            tmp_path
+            / "COSMOS"
+            / f"ARM-{i}"
+            / _stm_filename("COSMOS", f"ARM-{i}", "20100101", "20100723")
+        )
+        _write_stm(
+            stm,
+            network="COSMOS",
+            station=f"ARM-{i}",
+            lat=36.6 + i,
+            lon=-97.4,
+            rows=[("2010/07/22", "05:00", 0.171, "G")],
+        )
+
+    with caplog.at_level("INFO", logger="next_qa4raster_convert.readers.ismn_stm"):
+        grid = IsmnStmReader(_make_dataset(tmp_path)).grid
+    assert len(grid.gpis) == 10
+
+    progress = [r.getMessage() for r in caplog.records if "grid discovery" in r.getMessage()]
+    assert progress, "grid discovery emitted no progress"
+    assert any("10/10" in m for m in progress), progress
+    assert any("complete" in m for m in progress), progress
+
+
+def test_read_logs_progress(tmp_path, caplog) -> None:
+    """``read`` is the other long phase; it reports too."""
+    for i in range(10):
+        stm = (
+            tmp_path
+            / "COSMOS"
+            / f"ARM-{i}"
+            / _stm_filename("COSMOS", f"ARM-{i}", "20100101", "20100723")
+        )
+        _write_stm(
+            stm,
+            network="COSMOS",
+            station=f"ARM-{i}",
+            lat=36.6 + i,
+            lon=-97.4,
+            rows=[("2010/07/22", "05:00", 0.171, "G")],
+        )
+
+    reader = IsmnStmReader(_make_dataset(tmp_path))
+    grid = reader.grid
+    with caplog.at_level("INFO", logger="next_qa4raster_convert.readers.ismn_stm"):
+        reader.read(
+            grid.gpis,
+            grid.lons,
+            grid.lats,
+            (datetime(2010, 1, 1), datetime(2010, 12, 31)),
+        )
+
+    progress = [
+        r.getMessage()
+        for r in caplog.records
+        if "read " in r.getMessage() or "read c" in r.getMessage()
+    ]
+    assert progress, "read emitted no progress"
+    assert any("10/10" in m for m in progress), progress
+
+
+def test_count_stm_files_matches_the_walk(tmp_path) -> None:
+    """``_count_stm_files`` only exists to give ``grid`` a denominator;
+    if it drifts from ``_iter_stm_files`` the percentage lies."""
+    for net in ("COSMOS", "SMAPVEX"):
+        for i in range(3):
+            stm = tmp_path / net / f"ST-{i}" / _stm_filename(net, f"ST-{i}", "20100101", "20100723")
+            _write_stm(
+                stm,
+                network=net,
+                station=f"ST-{i}",
+                lat=36.6 + i,
+                lon=-97.4,
+                rows=[("2010/07/22", "05:00", 0.171, "G")],
+            )
+    reader = IsmnStmReader(_make_dataset(tmp_path))
+    assert reader._count_stm_files() == len(list(reader._iter_stm_files()))
+
+    # ...and honours network_filter the same way.
+    filtered = IsmnStmReader(_make_dataset(tmp_path, network_filter=["COSMOS"]))
+    assert filtered._count_stm_files() == len(list(filtered._iter_stm_files())) == 3
 
 
 def test_grid_walks_network_station_layout(tmp_path) -> None:

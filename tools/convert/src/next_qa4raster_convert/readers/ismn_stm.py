@@ -65,7 +65,7 @@ import pandas as pd
 
 from next_qa4raster_convert.readers.base import BaseReader, ReaderError, ReadResult
 from next_qa4raster_convert.readers.models import Dataset, GridInfo
-from next_qa4raster_convert.readers.parser_ismn import parse_stm_file
+from next_qa4raster_convert.readers.parser_ismn import parse_stm_file, parse_stm_header
 from next_qa4raster_convert.readers.schema_ismn import (
     SensorId,
     parse_sensor_filename,
@@ -149,27 +149,51 @@ class IsmnStmReader(BaseReader):
     def grid(self) -> GridInfo:
         """Discover all (network, station, variable, depth) tuples.
 
-        Walks ``<root>/<Network>/<Station>/*.stm``, parses each header,
-        and returns a :class:`GridInfo` with one entry per matching
-        ``.stm`` file. The bbox / depth / variable / network filters
-        from ``reader_options`` are applied here.
+        Walks ``<root>/<Network>/<Station>/*.stm``, parses each **header
+        only**, and returns a :class:`GridInfo` with one entry per
+        matching ``.stm`` file. The bbox / depth / variable / network
+        filters from ``reader_options`` are applied here.
+
+        **Header-only (Task 85).** Discovery needs the sensor identity
+        and ``lat`` / ``lon``; it never needs the value rows. It
+        therefore calls :func:`parse_stm_header` rather than
+        :func:`parse_stm_file`, which on the all-networks archive was
+        parsing tens of GB of data rows twice (once here, once in
+        :meth:`read`) purely to count files. Progress is logged about
+        every 10% of the walk, so a multi-minute discovery is observable
+        rather than silent.
         """
         gpis: list[int] = []
         lons: list[float] = []
         lats: list[float] = []
 
+        total = self._count_stm_files()
+        step = max(1, total // 10) if total else 1
+        scanned = 0
         for stm_path in self._iter_stm_files():
-            header, sensors = parse_stm_file(stm_path)
-            if header is None or not sensors:
+            scanned += 1
+            header, sensor_id = parse_stm_header(stm_path)
+            if header is None or sensor_id is None:
                 # Malformed file or filename that didn't match ISMN convention.
                 continue
-            sensor_id: SensorId = sensors[0].sensor
             if not self._passes_filters(header, sensor_id):
                 continue
             gpis.append(stable_gpi(stm_path))
             lons.append(header.lon)
             lats.append(header.lat)
-
+            if scanned % step == 0:
+                _LOGGER.info(
+                    "ismn_stm: grid discovery %d/%d files scanned, %d grid point(s) so far",
+                    scanned,
+                    total,
+                    len(gpis),
+                )
+        _LOGGER.info(
+            "ismn_stm: grid discovery complete: %d/%d files scanned, %d grid point(s)",
+            scanned,
+            total,
+            len(gpis),
+        )
         return GridInfo(gpis=gpis, lons=lons, lats=lats)
 
     # -- reading -------------------------------------------------------------
@@ -271,7 +295,11 @@ class IsmnStmReader(BaseReader):
         # rejected by the quality-flag filter never gets here, so it
         # cannot become a station's first observation.
         first_seen: dict[int, datetime] = {}
+        n_read = len(requested_paths)
+        read_step = max(1, n_read // 10) if n_read else 1
+        read_done = 0
         for stm_path in requested_paths:
+            read_done += 1
             header, sensors = parse_stm_file(stm_path)
             if header is None or not sensors:
                 continue
@@ -310,6 +338,19 @@ class IsmnStmReader(BaseReader):
                         "flag": ismn_flag,
                     }
                 )
+            if read_done % read_step == 0:
+                _LOGGER.info(
+                    "ismn_stm: read %d/%d sensor file(s), %d observation row(s) so far",
+                    read_done,
+                    n_read,
+                    len(rows),
+                )
+        _LOGGER.info(
+            "ismn_stm: read complete: %d/%d sensor file(s), %d observation row(s)",
+            read_done,
+            n_read,
+            len(rows),
+        )
 
         if not rows:
             return ReadResult(
@@ -508,6 +549,27 @@ class IsmnStmReader(BaseReader):
                 if not station_dir.is_dir():
                     continue
                 yield from sorted(station_dir.glob("*.stm"))
+
+    def _count_stm_files(self) -> int:
+        """Count the ``.stm`` files :meth:`_iter_stm_files` would yield.
+
+        A second directory walk with no file opens, so it costs a
+        directory listing rather than a parse. It exists only so
+        :meth:`grid` can report a real percentage in its progress log —
+        on the all-networks archive a silent multi-minute walk is
+        indistinguishable from a hang.
+        """
+        n = 0
+        for network_dir in sorted(self._root.iterdir()):
+            if not network_dir.is_dir():
+                continue
+            if self._network_filter and network_dir.name not in self._network_filter:
+                continue
+            for station_dir in sorted(network_dir.iterdir()):
+                if not station_dir.is_dir():
+                    continue
+                n += sum(1 for _ in station_dir.glob("*.stm"))
+        return n
 
     def _build_gpi_to_path_map(self) -> dict[int, Path]:
         return {stable_gpi(p): p for p in self._iter_stm_files()}
