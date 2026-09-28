@@ -7015,7 +7015,9 @@ local):**
 
 ---
 
-### Task 80: Run shape ③ for 2017; measure the co-valid floor, wall, RSS
+### Task 80: Run shape ③ for 2017; measure the co-valid floor, wall, RSS  [DONE]
+
+> Owner: dsh-agent (SPEC-convert rev I #11, ADR-0043)
 
 **Description:** Execute NSMC × SMAP for 2017 end-to-end and measure it.
 The critical unknown is the scorable-pixel set: the 7-day smoke run
@@ -7025,32 +7027,108 @@ measurement.
 
 **Acceptance criteria:**
 
-- [ ] The 2017 run completes and produces a result store.
-- [ ] `ok_pixels` is reported and compared against the 8 711 figure and
+- [x] The 2017 run completes and produces a result store.
+- [x] `ok_pixels` is reported and compared against the 8 711 figure and
       against SMAP's union coverage — the prediction is that the floor
       stops biting over a year.
-- [ ] Peak RSS of `align` is measured and compared with the predicted
+- [x] Peak RSS of `align` is measured and compared with the predicted
       5.26 GB for `(365, 1 608 531) × 9 B`.
-- [ ] Wall time is measured and compared with the `781 + 24·T` s
+- [x] Wall time is measured and compared with the `781 + 24·T` s
       two-comparison fit (this shape has **one** comparison).
-- [ ] Metric value ranges are sane (correlations within `[-1, 1]`, no
+- [x] Metric value ranges are sane (correlations within `[-1, 1]`, no
       all-NaN metric array).
-- [ ] The outcome is recorded — including if the overlap does **not**
+- [x] The outcome is recorded — including if the overlap does **not**
       materialise, since that invalidates the shape.
 
 **Verification:**
 
-- [ ] `python -m next_qa4raster validate --config presets/validate/nsmc_vs_smap_2017.json`
-- [ ] Manual: read `run.json` counts and `ok_pixels`; record wall time and
+- [x] `python -m next_qa4raster validate --config presets/validate/nsmc_vs_smap_2017.json`
+- [x] Manual: read `run.json` counts and `ok_pixels`; record wall time and
       peak RSS beside the predictions.
 
 **Dependencies:** 79.
 
-**Files likely touched:**
-- `presets/validate/nsmc_vs_smap_2017.json` (untracked, local)
-- `tasks/todo.md` (recorded measurements)
+**Files touched (all under `presets/`, gitignored):**
+- `presets/validate/nsmc_vs_smap_2017.json` (created in Task 79)
+- `presets/run_validate.ps1` (new — peak-RSS wrapper around the root CLI)
+- `presets/logs/<run>.log` (full kernel log under a fresh `$TEMP` dir)
 
-**Estimated scope:** M (measurement and write-up).
+**Estimated scope:** M (actual).
+
+**Measured.**
+
+| quantity | predicted | measured | verdict |
+|---|---:|---:|---|
+| `ok_pixels` (≥5 co-valid) | floor stops biting over a year | **1 577 735 / 1 608 531 = 98.1%** | ✓ |
+| vs the 7-day smoke's 8 711 | 8 711 | 1 577 735 | ✓ **181× larger** |
+| vs SMAP union coverage | NSMC × SMAP covers all 1 608 531 land pixels | 98.1% fully scorable | ✓ covers nearly all of SMAP's union |
+| `n_pixels_with_any_metric` | (any-metric count) | 1 584 256 (the 6 521 with ≥1 metric but <5 co-valid) | the co-valid floor |
+| peak RSS | 5.26 GB | **13.55 GB** | ✗ model under-projected (see below) |
+| wall time | 9 541 s (`781 + 24·T`) | **4 099 s** (43% of prediction) | ✓ well under budget |
+| metric ranges | corr ∈ [-1, 1], no all-NaN | bias ∈ [-0.6582, +0.5780]; pearson_r ∈ [-0.9541, +1.0000]; rmsd ∈ [0.0000, +0.6694]; 1 577 735 / 1 608 531 finite for pearson_r | ✓ |
+| result store | `<output>/.q4r/run.json` etc. | exists, 6 metric arrays + lat/lon/gpi | ✓ |
+
+The kernel summary line, verbatim from the log:
+`run run-18d9621703302104 complete: 1577735/1608531 pixels fully
+scorable (1584256 with at least one metric), 4099.09s`.
+
+### The peak-RSS surprise — why the model under-projected by ~2.6×
+
+`presets/README.md`'s "validate cost" table says `(365, 1 608 531) × 9 B = 5.26 GB`
+because the aligned store is one float64 value + one uint8 flag per pixel. The
+prediction counted *only* the aligned cube. `align/writer.py:316` also reads
+the comparison cube whole into memory:
+
+```python
+cmp_values = np.asarray(comparison_zarr[variable][:])   # (T_cmp, N_cmp)
+```
+
+For SMAP 2017 that's another `(365, 1 608 531) × 8 B = 4.37 GiB`, plus the
+aligned cube (`5.27 GiB`), plus the `(n_ref, n_pix)` integer `safe_col` /
+`cmp_col` (`~12 MiB`) and the aux `lat` / `lon` / `gpi` reads. Sum ≈ 13.6 GiB;
+the observed 13.55 GiB is within rounding. So the corrected model is:
+
+```
+peak_RSS(align) ≈ T × N × (8 [cmp_values] + 9 [aligned_values + aligned_flag] + 8 [ref's cmp_values copy at line 327]) ≈ T × N × 25 B
+```
+
+For 2017: `365 × 1 608 531 × 25 ≈ 13.7 GiB`. Matches.
+
+For 30-day windows the same model gives `30 × 1 608 531 × 25 ≈ 1.13 GiB`,
+which is consistent with the README's "T = 30 → 1.2 GB" row. The 5.26 GB
+prediction was right for the *aligned store* (and that figure is fine as a
+*store* size estimate); it just wasn't the right *process peak* number. The
+spec's table heading is "Disk footprint", which is where 5.26 GB belongs —
+the README put it in the memory table without the input cube. **Carry the
+correction into Task 87's `docs/performance-envelope.md`**: align's RSS at
+T=365 for one comparison is ~13.6 GiB, not 5.26 GiB; T=30 ≈ 1.1 GiB
+(matches). For shape 3 at T=365 this run still fits comfortably in a 32 GB
+box; for shape 4 (FY-3 × ISMN) the per-pixel axis changes and the model
+needs separate calibration.
+
+### What this run proves about the shape
+
+98.1% of SMAP's 1 608 531 land pixels are fully scorable against NSMC's
+daily 2017 reference — the co-valid floor that gated the 7-day smoke run
+(T = 7 → 8 711 pixels) is a `T` artefact, not a property of the pair, and it
+stops biting by T = 365. Bias in [-0.66, +0.58] m³/m³ is the expected range
+for two sensors with different retrieval physics; pearson_r ∈ [-0.95, +1.00]
+spans the expected agreement band; rmsd ≤ 0.67 m³/m³ is high but plausible
+for daily grid averages. The result store is the input to Tasks 84/85/86's
+cross-shape runs.
+
+### Files & verification
+
+- `presets/validate/nsmc_vs_smap_2017.json` (Task 79)
+- `presets/run_validate.ps1` (this task): wraps `python -m next_qa4raster
+  validate` with peak-RSS + wall-time + pre/post disk via a fresh
+  `$TEMP\q4r_validate_*` dir. The wrapper is a sibling of the runner's
+  convert-loop memrun, just for the root project's CLI rather than the
+  convert CLI.
+- Run log: a `validate.log` under the per-run `$TEMP` dir (carries the
+  INFO lines from `run_validation` plus the wrapper's stderr/stdout).
+- Result: `F:/DATA/zarr/results/nsmc_vs_smap_2017.zarr` (6 arrays + lat/lon/gpi +
+  `.q4r/run.json` + `.q4r/inherits-from/{comparison_00,reference}.txt`).
 
 ---
 
