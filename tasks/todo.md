@@ -7434,7 +7434,7 @@ daily, and confirm the sensor-level sidecar populates correctly at scale.
 - [x] Peak RSS is recorded against the **corrected** prediction. Task
       83's original "~3 GB" assumed daily data at `N ≈ 3 000`; both
       were wrong. Measured hourly was 16.7 GB at `N = 15 691`. The
-      daily store's dense size is 5 478 × 15 668 × 8 B = **687 MB**.
+      daily store's dense size is 5 479 × 15 668 × 8 B = **687 MB**.
 - [ ] The daily convert completes and the store is read back.
 - [x] `land_pixel_id` is many-to-one (sensors per station) and `align`
       handles it — the rev-D #8 / `spatial_index` path.
@@ -7444,7 +7444,7 @@ daily, and confirm the sensor-level sidecar populates correctly at scale.
 
 - [ ] Manual: read back `N`, the sidecar's distinct networks, the
       duplicate-`land_pixel_id` count, and the `time` axis length
-      (expect ~5 478 daily rows).
+      (expect ~5 479 daily rows).
 
 **Dependencies:** 81, 82, 90, 91, 92, 93, 94.
 
@@ -7626,7 +7626,7 @@ convert, merge, prune, validate — every shape, every year.
       `run_full_archive.ps1` rather than hand-invoked.
 - [ ] **Shape ③ (sat2sat) runs per year, never as one multiyear run.**
       A multiyear NSMC × SMAP run would need
-      `(5 478 × 1 608 531 × 9 B) = 79.3 GB` dense and cannot run on this
+      `(5 479 × 1 608 531 × 9 B) = 79.3 GB` dense and cannot run on this
       machine; year-sliced it is 4.7 GB per year, and Task 80 already
       measured 2017 at 4 099 s / 13.55 GB peak. sat2sat is a supporting
       intercomparison, not the load-bearing claim — the primary
@@ -7844,7 +7844,7 @@ the output. Implemented `SPEC-convert.md` rev K.
 
 - **ISMN is hourly, not daily.** A 73-file cross-network sample (one per
   network) found **131 473 distinct in-window timestamps** over the
-  5 478-day span, 60.0-min mean step. Task 83's memory AC predicted
+  5 479-day span, 60.0-min mean step. Task 83's memory AC predicted
   "~3 GB" from a `T × N` pivot, which implicitly assumed daily data.
   At the measured `N = 15 867` the dense buffer is **16.7 GB**.
   `presets/probe_ismn_timeaxis.py` is the probe that produced this.
@@ -8072,7 +8072,7 @@ daily — and it is also the cheaper product.
 - **No coverage floor.** A day with one accepted observation takes that
   value. A minimum-per-day rule would discard most of the record: the
   measured mean is ~5.8 good hourly observations per sensor per day
-  (499 029 050 / 15 668 / 5 478), so a 50% floor rejects the typical day.
+  (499 029 050 / 15 668 / 5 479), so a 50% floor rejects the typical day.
 - **UTC day boundaries**, per convert's naive-as-UTC contract (rev E,
   OQ1 = A). Some ISMN networks report local time, so a UTC boundary can
   split a local day; accepted for consistency with the satellites.
@@ -8125,7 +8125,7 @@ daily — and it is also the cheaper product.
   (two rows sharing a timestamp, one `G` and one not).
 - **The daily index is keyed on `datetime.date`, not the day string**, so
   the fill pass looks up with `ts.date()` — a C-level call — instead of a
-  per-row `strftime` over hundreds of millions of rows. The 5 478
+  per-row `strftime` over hundreds of millions of rows. The 5 479
   `strptime` calls that build it happen once per *day*, not per row.
 - **`uint16` counts are ample**: a day holds at most 48 half-hourly
   observations. `sums` (float64) + `counts` (uint16) + the in-place

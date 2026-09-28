@@ -1297,7 +1297,7 @@ Decisions resolved by user confirmation during draft review:
   **Correction to Task 83's memory AC.** That AC predicted "~3 GB" from a
   `T × N` pivot, assuming **daily** data. Measured ISMN resolution is
   **hourly**: a 73-file cross-network sample (one per network) found
-  131 473 distinct in-window timestamps over the 5 478-day span, with a
+  131 473 distinct in-window timestamps over the 5 479-day span, with a
   60.0-min mean step. At `N = 15 867` grid points (also measured, not the
   ~3 000 predicted) the dense buffer is `131 473 × 15 867 × 8 B =
   **16.7 GB**`. That is the output's irreducible size for a single
@@ -1386,7 +1386,7 @@ Decisions resolved by user confirmation during draft review:
   different cadence, so the point-reference and the comparison never met
   on equal footing. Collapsing ISMN to a daily mean makes every shape
   daily, and it is also the cheaper product: `T` falls from 131 473
-  hourly timestamps to 5 478 calendar days, so the dense output falls
+  hourly timestamps to 5 479 calendar days, so the dense output falls
   from 16.7 GB to ~687 MB.
 
   - **New `reader_options.time_aggregation`**: `"hourly"` (default,
@@ -1398,7 +1398,7 @@ Decisions resolved by user confirmation during draft review:
     observation takes that observation's value. A per-day minimum would
     discard most of the record — the measured mean is ~5.8 good hourly
     observations per sensor per day (499 029 050 observations over
-    15 668 sensors over 5 478 days), so a 50% floor would reject the
+    15 668 sensors over 5 479 days), so a 50% floor would reject the
     typical day.
   - **The `-9999` sentinel is excluded from the average** rather than
     treated as a value, and a day with no accepted observation is `NaN`.
@@ -1427,7 +1427,7 @@ Decisions resolved by user confirmation during draft review:
   **Measured effect on the campaign plan.** With every product daily,
   the satellite-vs-satellite (sat2sat) shape no longer needs a
   single multiyear run: a multiyear NSMC × SMAP run would need
-  `(5 478 × 1 608 531 × 9 B) = 79.3 GB` dense and cannot run on this
+  `(5 479 × 1 608 531 × 9 B) = 79.3 GB` dense and cannot run on this
   machine, whereas year-sliced sat2sat is 4.7 GB per year and is
   already the established pattern (Task 80 measured 2017 at 4 099 s and
   13.55 GB peak). sat2sat is a supporting intercomparison, not the
