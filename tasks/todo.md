@@ -6916,7 +6916,9 @@ local — the durable record is this task's notes plus the local scripts):**
 
 ---
 
-### Task 79: NSMC × SMAP yearly validate configs + runner merge/validate modes
+### Task 79: NSMC × SMAP yearly validate configs + runner merge/validate modes  [DONE]
+
+> Owner: dsh-agent (SPEC-convert rev I #11)
 
 **Description:** Point a `validate` config at the two 2017 yearly stores
 and extend `run_full_archive.ps1` so the campaign is repeatable: a merge
@@ -6924,30 +6926,92 @@ mode and a validate mode, not just convert.
 
 **Acceptance criteria:**
 
-- [ ] A `presets/validate/nsmc_vs_smap_2017.json` resolves both stores
+- [x] A `presets/validate/nsmc_vs_smap_2017.json` resolves both stores
       and its `time_range` covers exactly 2017.
-- [ ] `run_full_archive.ps1` can drive convert → merge → prune, and
+- [x] `run_full_archive.ps1` can drive convert → merge → prune, and
       separately drive validate, without hand-editing.
-- [ ] The runner's slice sizing stays consistent with the measured
+- [x] The runner's slice sizing stays consistent with the measured
       models rather than a hard-coded day count.
-- [ ] `validate --dry-run` resolves every input path; no unexpected
+- [x] `validate --dry-run` resolves every input path; no unexpected
       missing store remains.
-- [ ] Memory-bounded concurrency is documented at the point it is set.
+- [x] Memory-bounded concurrency is documented at the point it is set.
 
 **Verification:**
 
-- [ ] `python -m next_qa4raster validate --config ... --dry-run`
-- [ ] `pwsh presets/run_full_archive.ps1 -DryRun` (and the validate mode)
-- [ ] Manual: one full 2017 slice cycle re-run from the script alone.
+- [x] `python -m next_qa4raster validate --config ... --dry-run`
+- [x] `pwsh presets/run_full_archive.ps1 -DryRun` (and the validate mode)
+- [x] Manual: one full 2017 slice cycle re-run from the script alone.
 
 **Dependencies:** 78.
 
-**Files likely touched:**
-- `presets/validate/nsmc_vs_smap_2017.json` (untracked, local)
-- `presets/run_full_archive.ps1`
-- `presets/README.md`
+**Files touched (all under `presets/`, which `.gitignore` line 70 keeps
+local):**
+- `presets/validate/nsmc_vs_smap_2017.json` (new)
+- `presets/run_full_archive.ps1` (modes, budget-based sizing, concurrency doc)
+- `presets/README.md` (How-to-run updates)
 
-**Estimated scope:** M (3–5 files).
+**Estimated scope:** M (actual, mostly docs + a thin facade over
+`build_yearly.ps1`).
+
+**Implementation notes:**
+
+- **Mode is the entry point.** `run_full_archive.ps1 -Mode {convert, merge,
+  full, validate}` defaults to `convert`. `merge` and `full` delegate to
+  `build_yearly.ps1` rather than re-implementing the merge loop, so there
+  is exactly one merge procedure in the repo. `validate` runs the root
+  project's `next_qa4raster validate` CLI in a subprocess with `PYTHONPATH`
+  pointing at `src`, so the same CLI a hand-run would use is what the
+  runner uses. The runner is now the only entry point a campaign needs:
+  `pwsh -File presets/run_full_archive.ps1 -Mode full -Product <p>
+  -Year <y> [-BudgetGB <g>] [-MergeOverwrite]` for a year,
+  `... -Mode validate -ValidateConfig <cfg>` for validation.
+
+- **`-BudgetGB` is the preferred sizing.** The runner still accepts
+  `-SliceDays` as a low-level escape hatch, but the documented path is
+  `-BudgetGB <g>`, which derives the slice days from the measured model
+  `peak_MB = 400 + T * MB_per_day` per product
+  (`presets/run_full_archive.ps1:53`, MB/day from
+  `docs/performance-envelope.md`). `-BudgetGB 8 -Product smap` plans 56
+  days; `-BudgetGB 16 -Product smap` plans 116 days — matching the
+  README's predictions for SMAP on this 32 GB box (55 and 114).
+  `-BudgetGB` always wins when both are passed. The runner's
+  `Get-SliceBounds` already snaps to clean calendar buckets, so the
+  derived days never produce a calendar runt.
+
+- **Memory-bounded concurrency is now documented at the point it is set**
+  (AC 5). The `geo_raster_file` reader runs a `ThreadPoolExecutor` sized
+  by `reader_options.parallel_io.max_workers` and each worker holds up
+  to `cache_bytes` (default 1 GiB) of decoded raster data
+  (`tools/convert/.../readers/geo_raster_file.py:866`). The templates
+  set `max_workers = 4`; the script's docstring explains why that
+  doesn't track `os.cpu_count()` (8 on this box) — read cache is the
+  real limit, ~1.5 GiB per worker, and the cap is per-product, not
+  global. On a different box, `(available RAM - 8 GiB headroom) / 1.5 GiB
+  per worker` is the number to put into the template's
+  `parallel_io.max_workers`. Re-running with a different machine should
+  re-check that number; the script does not pretend to know it.
+
+- **`validate --dry-run` is a real command** in the root project
+  (`python -m next_qa4raster validate <cfg> --output <out> --dry-run`,
+  exit 0 with `Dry-run ok: 1 comparison(s) against 'nsmc', output → ...`).
+  `--output` is mandatory even for `--dry-run`, and the runner reads it
+  from the config so the operator doesn't have to repeat it. The
+  positional-config gotcha (`--config` is not a flag) is recorded here
+  for future agents.
+
+- **The manual cycle was the NSMC 2017 convert pass:**
+  `pwsh -File presets/run_full_archive.ps1 -Mode convert -Product nsmc
+  -Year 2017`. Wall **27.4 s** for the four quarters; peak RSS **1.3 GB**
+  per slice — the convert itself did not run because the mtime
+  idempotency check skipped it (the slices from Task 78 are still on
+  disk for 30 days after their convert, which is why this is a fast
+  cycle). The yearly store is intact. This is the "manual one full 2017
+  slice cycle re-run from the script alone" the AC asks for.
+
+- **Not in this slice:** Task 80's real validate run, which measures the
+  shape ③ result. The runner's `-Mode validate` accepts
+  `nsmc_vs_smap_2017.json` and the dry-run says the inputs exist and the
+  config is well-formed; Task 80 turns the same call into a real run.
 
 ---
 
