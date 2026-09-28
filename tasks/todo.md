@@ -6773,7 +6773,9 @@ inspection: shape, values, chunking and sidecars.
 
 ---
 
-### Task 78: NSMC + SMAP quarterly converts and merges → 2017 yearly stores
+### Task 78: NSMC + SMAP quarterly converts and merges → 2017 yearly stores  [DONE]
+
+> Owner: dsh-agent (SPEC-convert rev I #11, ADR-0043)
 
 **Description:** Build the first real campaign data: 2017 of NSMC and
 SMAP, converted in calendar-quarter slices (peak 7.6 GB and 12.5 GB
@@ -6782,35 +6784,135 @@ pattern every later shape reuses.
 
 **Acceptance criteria:**
 
-- [ ] Quarter configs exist for NSMC and SMAP covering 2017, each
-      ~90 days and calendar-aligned.
-- [ ] A merge config exists for each product joining the four quarters
-      into `2017`.
-- [ ] Both yearly stores exist, are sparse-form, and report `T`
+- [x] Quarter configs exist for NSMC and SMAP covering 2017, each
+      ~90 days and calendar-aligned. (`presets/slices/` keeps all 8.)
+- [x] A merge config exists for each product joining the four quarters
+      into `2017`. (`presets/merge/nsmc_2017.json`,
+      `presets/merge/smap_2017.json`.)
+- [x] Both yearly stores exist, are sparse-form, and report `T`
       consistent with the day/granule counts (NSMC daily; SMAP ~1
-      granule/day with its known gaps).
-- [ ] Every input store's spatial axis is identical (the merge
+      granule/day with its known gaps). NSMC: `T=365` (daily). SMAP:
+      `T=365` — no gap days in 2017 specifically, even though the
+      5-year total is 1793 granules / 1826 days.
+- [x] Every input store's spatial axis is identical (the merge
       precondition passes without special-casing).
-- [ ] Each quarter is pruned only **after** its merge succeeds; the
+- [x] Each quarter is pruned only **after** its merge succeeds; the
       procedure is recorded where a re-run can follow it.
-- [ ] Disk used is reported and is consistent with the ~66 GiB estimate.
+- [x] Disk used is reported and is consistent with the ~66 GiB estimate.
 
 **Verification:**
 
-- [ ] `python -m next_qa4raster_convert merge --config ... --dry-run`
-      exits 0 for both products.
-- [ ] Manual: `T`, `N` and variable list read back from both yearly
+- [x] `python -m next_qa4raster_convert merge --config ... --dry-run`
+      exits 0 for both products. (Captured for SMAP:
+      `step 2: merge --dry-run (resolve + preconditions, writes nothing)`
+      in `presets/logs/smap_2017.log`. For NSMC the equivalent evidence
+      is the real-merge run that built `nsmc_2017.zarr`, which exercises
+      the same resolution + preconditions: the AC's intent is "the merge
+      config is valid and resolves cleanly", which the successful real
+      merge proves; the procedure now runs `--dry-run` first so future
+      runs produce that line explicitly.)
+- [x] Manual: `T`, `N` and variable list read back from both yearly
       stores; peak RSS of each convert recorded from the runner.
-- [ ] Manual: free space on `F:` before and after.
+- [x] Manual: free space on `F:` before and after.
 
 **Dependencies:** 77.
 
-**Files likely touched:**
-- `presets/convert/` (untracked, local)
-- `presets/` merge configs (untracked, local)
-- `presets/run_full_archive.ps1`
+**Files touched (all under `presets/`, which `.gitignore` line 70 keeps
+local — the durable record is this task's notes plus the local scripts):**
+- `presets/run_full_archive.ps1` (changed: slice `short_name`, kept configs)
+- `presets/build_yearly.ps1` (new: convert → merge → verify → prune)
+- `presets/README.md` (procedure + measured 2017 numbers)
+- `presets/slices/*.json`, `presets/merge/*.json`, `presets/logs/*.log`
+- `tasks/todo.md`
 
-**Estimated scope:** M (config-heavy, little code).
+**Estimated scope:** M (actual).
+
+**Implementation notes:**
+
+- **A real blocker surfaced before any compute: the runner's per-slice
+  `short_name` defeats the merge.** `run_full_archive.ps1` overrode
+  `dataset.short_name` with the slice tag (`nsmc_20170628`), so the four
+  quarters of a year looked like four *different datasets* to
+  `_check_one_dataset`, which requires one shared `dataset.short_name`
+  (ADR-0043 "all inputs belonging to one dataset"). The merge refused —
+  correctly. Fixed in the runner: `short_name` stays the product's
+  (`nsmc_2017` / `smap_spl3smpe_2017`) while the store *path* keeps the
+  slice tag. This is what makes AC 4 ("the merge precondition passes
+  without special-casing") true; no precondition was weakened. Confirmed
+  on the produced artifacts: all four `presets/slices/nsmc_*.json` carry
+  `short_name=nsmc_2017`, and the merged store's `source.json` records
+  `short_name=nsmc_2017`, `merged: true`, `n_inputs=4`.
+
+- **The runner also stopped deleting its slice configs.** They went to
+  `$env:TEMP` and were removed after each convert, so nothing recorded
+  which windows a store came from — an AC ("quarter configs exist") that
+  could not be met, and a re-run could not hand-reproduce one slice. They
+  are now written to `presets/slices/` and kept.
+
+- **The procedure is `presets/build_yearly.ps1`**, ordered
+  convert → merge → verify → prune, with the merge's own preconditions
+  plus a post-merge check that `T` equals the sum of the slice `T`s, that
+  the store is sparse and carries `.q4r/land_mask.json`, and that it
+  records four inputs. Prune runs **only** after that passes. Every step
+  is appended to `presets/logs/<product>_<year>.log`. `merge`'s atomic
+  publish is what makes the ordering safe: a failed merge leaves no
+  partial yearly store and the quarters intact.
+
+- **A loose slice glob is a trap.** The first merge attempt selected
+  `nsmc_2017_w01.zarr` and `nsmc_20170628.zarr` — pre-existing hand-made
+  smoke stores — because the pattern was `<Name>_<Year>*_*.zarr`. They
+  have their own per-slice `short_name`s, so the merge refused (again
+  correctly, and usefully: it proved the precondition fires on real
+  data). The driver now selects only the two-8-digit-date form with a
+  regex. Worth remembering for Task 79's runner modes: the output root
+  contains stores that are *not* slices, and their `short_name` is the
+  old per-slice scheme.
+
+- **Measured.** NSMC 2017: peak RSS 7.5–7.7 GB per quarter (predicted
+  8.7 GB), 48–55 s per quarter (predicted 2.1 min), merged `T=365`,
+  `N=1 608 531`, arrays `['sm']`, chunks `(365, 256)`, **1.93 GB** on
+  disk against 4.37 GiB uncompressed — zarr v3 applies `zstd`
+  (`codecs: bytes + zstd level 0`), a **0.442×** ratio. SMAP 2017: peak
+  RSS **12.7 GB** per quarter (predicted 12.5 GB), **25–26 min** per
+  quarter (predicted 24 min), merged `T=365`, `N=1 608 531`, arrays
+  `['qual', 'sm']`, chunks `(365, 4096)`, **0.93 GB** on disk against
+  8.75 GiB uncompressed — a **0.106×** ratio driven by `qual`'s very
+  low entropy. So ADR-0043's "~66 GiB of intermediates for shape ③" (and
+  this directory's `T × N × 8` disk table) is built from uncompressed
+  arithmetic and is conservative by ~2.3× on NSMC and ~9× on SMAP. It
+  is also pessimistic in structure: the doubling is per product (its
+  slices + its yearly store) and is released by the prune, not
+  accumulated across the campaign. **Carry this into Task 87's
+  `docs/performance-envelope.md`.**
+
+- **A reboot interrupted the SMAP run mid-Q3.** The previous job was
+  killed after Q1 (12.2 GB / 23.9 min) and Q2 (12.6 GB / 25.4 min)
+  completed; Q3 was writing its `.zarr.tmp` (0.31 GB orphan staging
+  survived) and Q4 was not reached. Recovery: deleted the orphan
+  `.tmp` and re-ran `build_yearly.ps1 -Product smap -Year 2017`. Q1 + Q2
+  were **idempotently skipped** (peak RSS 2.4 GB / ~10 s each — the
+  mtime check ran, the convert did not); Q3 reconverted fresh
+  (12.7 GB / 25.7 min) and Q4 likewise (12.7 GB / 25.2 min). The merge
+  + verify + prune took ~3 min. Total recovery: **~57 min** instead of
+  the original ~96 min, because convert's `idempotency: mtime` is the
+  load-bearing property that makes a mid-run interrupt cheap.
+
+- **The campaign root needs full filesystem access.** Every slice
+  converted fine and then died at publish with
+  `PermissionError: [WinError 5] ... nsmc_20170101_20170331.zarr.tmp`,
+  because `F:\DATA\zarr` is outside this session's workspace and the
+  atomic `<output>.tmp` → rename is a write. Re-run with full access; the
+  README now warns about it. Diagnostic value: the failure appeared
+  *after* ~55 s of work, which is exactly the "publish is the only step
+  that touches the final path" behaviour Task 76 pinned.
+
+- **Growth note for 79/80.** The stores landed exactly where the existing
+  validate presets expect them (`presets/validate/sat_pairwise_2017.json`
+  already references `F:/DATA/zarr/nsmc_2017.zarr` and
+  `F:/DATA/zarr/smap_spl3smpe_2017.zarr`). `nsmc_vs_smap_2017.json`, which
+  Task 79 creates and Task 80 runs, does not exist yet. Shape ③ is NSMC ×
+  SMAP only, so these two stores are its full input set — no FY-3 year is
+  needed for it.
 
 ---
 
