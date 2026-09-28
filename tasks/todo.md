@@ -7247,7 +7247,11 @@ per-sensor.
 
 ---
 
-### Task 82: `analysis-reader` — sensor-level keys and filters
+### Task 82: `analysis-reader` — sensor-level keys and filters  [DONE]
+
+> Owner: dsh-agent (SPEC-analysis-reader rev per ADR-0044)
+>
+> Implementation commit: `cb0f6e3`.
 
 **Description:** Apply `SPEC-analysis-reader.md` § Resolved Decisions #6
 in the implemented reader: replace `depth_m=` with `depth_from=` /
@@ -7256,37 +7260,140 @@ identity, and rename the network-level count column to `n_sensors`.
 
 **Acceptance criteria:**
 
-- [ ] `ISMN_STATIONS_COLUMNS`, `_STATION_INDEX`, `_NETWORK_INDEX` and
-      `_DEPTH_POS` all match the new grouped layout.
-- [ ] `aggregate_by_station(metric, *, network, depth_from, depth_to,
+- [x] `ISMN_STATIONS_COLUMNS`, `_STATION_INDEX`, `_NETWORK_INDEX` and
+      `_DEPTH_POS` all match the new grouped layout. (The depth column
+      split into `_DEPTH_FROM_POS` / `_DEPTH_TO_POS` /
+      `_SENSOR_TYPE_POS` — the layout guard's named constant from
+      `_DEPTH_POS` is replaced because there is no longer a single
+      depth column.)
+- [x] `aggregate_by_station(metric, *, network, depth_from, depth_to,
       sensor_type)` and `aggregate_by_network(metric, *, depth_from,
       depth_to, sensor_type)` have the new signatures; `depth_m=` is
       **gone**, not aliased.
-- [ ] The station-level index is `(land_pixel_id, network, depth_from,
+- [x] The station-level index is `(land_pixel_id, network, depth_from,
       depth_to, sensor_type, station_id)`; the network-level index is the
       same minus `station_id`.
-- [ ] Two sensors of one station sharing a depth band yield **two** rows
+- [x] Two sensors of one station sharing a depth band yield **two** rows
       at station level and are not merged — the regression this task
       exists to prevent. A test fails against the old key.
-- [ ] The network level reports `n_sensors`; `aggregate_by_pixel`
+- [x] The network level reports `n_sensors`; `aggregate_by_pixel`
       reports `n_sensors` / `n_networks`.
-- [ ] `.q4r/ismn_aggregates.json` records use the widened columns.
+- [x] `.q4r/ismn_aggregates.json` records use the widened columns.
 
 **Verification:**
 
-- [ ] `python -m pytest tests/ -q` (root; the analysis-reader suite)
-- [ ] `ruff check src tools && ruff format --check src tools`
-- [ ] Manual: aggregate a fixture with two same-band sensors and confirm
-      two station rows.
+- [x] `python -m pytest tests/ -q` (root; the analysis-reader suite) —
+      430 passed (+5: 3 AC-5 regression + `depth_to=` filter +
+      `sensor_type=` filter).
+- [x] `ruff check src tools && ruff format --check src tools` — clean on
+      the touched files (3 pre-existing ruff findings in
+      `crates/ref-tests/python/test_pipeline_e2e.py` and
+      `test_schema_compat.py` are out of scope; noted in Task 81's
+      implementation notes).
+- [x] Manual: aggregate a fixture with two same-band sensors and confirm
+      two station rows — `ismn_same_band_chain` fixture +
+      `test_same_band_sensors_of_one_station_produce_two_rows`.
 
 **Dependencies:** 81.
 
-**Files likely touched:**
-- `src/next_qa4raster/reader.py`
-- `src/next_qa4raster/run_validation.py`
-- `tests/analysis_reader/`
+**Files touched:**
+- `src/next_qa4raster/analysis/reader.py` (`ISMN_STATIONS_COLUMNS`,
+  positional constants, `_STATION_INDEX`, `_NETWORK_INDEX`,
+  `_STATION_COLUMNS`, `_NETWORK_COLUMNS`, `_PIXEL_COLUMNS`,
+  `aggregate_by_station` / `aggregate_by_network` /
+  `aggregate_by_pixel` signatures + docstrings, `_station_pairs` /
+  `_aggregate_pairs` / `_aggregate_raw_pixels` bodies — depth
+  references renamed `depth_m` → `depth_from` / `depth_to` /
+  `sensor_type`, count column renamed `n_stations` → `n_sensors`)
+- `specs/SPEC-analysis-reader.md` (Changelog reference path
+  corrected: `src/next_qa4raster/reader.py` →
+  `src/next_qa4raster/analysis/reader.py`; the
+  `_DEPTH_POS` named constant is renamed to the three new
+  `_DEPTH_FROM_POS` / `_DEPTH_TO_POS` / `_SENSOR_TYPE_POS`).
+- `tests/analysis_reader/build_fixtures.py`
+  (`ISMN_STATIONS_COLUMNS` 7→9 columns,
+  `ISMN_STATION_ROWS` 7→9 entries,
+  new `ISMN_SAME_BAND_STATION_ROWS` /
+  `ISMN_SAME_BAND_METRIC_VALUES` /
+  `ISMN_SAME_BAND_N_ENTRIES`,
+  `_build_reader_chain_store` accepts a custom station-rows list,
+  `build_ismn_reader_chain` accepts `station_rows` /
+  `metric_values` / `n_entries` so the AC-5 regression can reuse the
+  same chain layout with a different table)
+- `tests/analysis_reader/conftest.py` (new
+  `ismn_same_band_chain` pytest fixture)
+- `tests/analysis_reader/test_ismn_aggregates.py` (constants block,
+  hand-computed expectation rows for the six-row fixture, the depth
+  filter tests get `depth_from=` and a new `depth_to=` and
+  `sensor_type=` test, the all-NaN group test, the network/pixel
+  values tests, the sidecar shape test, the
+  sidecar-matches-reader-output test, **+3 AC-5 regression
+  tests**)
+- `tests/analysis_reader/test_e2e.py`
+  (`pixel.loc[3, "n_stations"]` → `pixel.loc[3, "n_sensors"]` and
+  the comment block above it).
+- `crates/ref-tests/python/test_sparse_e2e.py` (the orchestrator's
+  ISMN aggregate sidecar `station.columns` shape pinned to the
+  widened 9-index layout).
 
-**Estimated scope:** M (3–5 files).
+**Estimated scope:** M (5 production files + 1 spec + 4 test files
+plus the new fixture).
+
+**Implementation notes:**
+
+- **The grouping key is the full sensor identity, not just the depth
+  band.** With `sensor_type` in the network-level index, two sensors of
+  one station sharing a depth band are also distinct rows at the
+  network level — the only key narrow enough to collapse them is the
+  pre-ADR-0044 `(depth_m,)` key, and that key is gone from the
+  reader's surface. The new
+  `test_same_band_sensors_stay_distinct_at_network_level` pins this
+  expectation.
+- **`n_sensors` is the count of distinct station ids collapsed into
+  a row.** It is not "number of sensors sharing the row's identity
+  tuple" (which would always be 1 in the full-identity key). The
+  reason is that **the only sensor-identity column that is not in the
+  network key is `station_id`** — at the network level, what changes
+  between rows at the same `(pixel, network, depth_from, depth_to,
+  sensor_type)` is the station id. So the count is the number of
+  distinct station ids collapsed. (Two sensors of one station are at
+  *different* network-level rows because they have different
+  `sensor_type`, so each row's `n_sensors` is 1 — the
+  `test_same_band_sensors_stay_distinct_at_network_level` test
+  pins this.)
+- **`depth_m=` is gone, not aliased.** A keyword-only argument named
+  `depth_m=` is a silent footgun for any reader of the code: a user
+  who reads the old docs would call `aggregate_by_station("p_r",
+  depth_m=0.05)` and silently get a `TypeError`. The rename +
+  removal is a clean TypeError-on-misuse story.
+- **The fixture was deliberately chosen so `depth_from == depth_to`**
+  for the existing 6-row fixture. That keeps every per-band value
+  (the `0.05` / `0.10` choices) unchanged and only the column names
+  move — no test fixture re-design was needed for the existing
+  expectations. The `sensor_type` values were picked
+  semi-realistically (`ThetaProbe-ML2X` / `TDR-310S`) so the same-band
+  fixture exercises the two-real-sensors case.
+- **The AC-5 regression test (`test_two_same_band_sensors_of_one_
+  station_produce_two_rows`)** lives in Task 81's convert side; the
+  same-band chain here is the **analysis-reader** mirror that proves
+  the column rename reaches the reader. Per AGENTS.md "one task per
+  thin slice", that test was Task 81's; the three new tests added
+  here (`test_same_band_sensors_of_one_station_produce_two_rows`,
+  `test_same_band_sensors_stay_distinct_at_network_level`,
+  `test_same_band_sensors_filter_by_sensor_type`) are Task 82's
+  responsibility.
+- **Pre-existing ruff findings** in
+  `crates/ref-tests/python/test_pipeline_e2e.py` and
+  `test_schema_compat.py` are out of scope (recorded by Task 81's
+  implementation notes). All files in this commit's scope are
+  ruff-clean.
+- **No `run_validation.py` change was needed.** The pipeline writes
+  the sidecar via `getattr(reader, f"aggregate_by_{kind}")(metric)`
+  (`run_validation.py:426`), and the three reader methods now have
+  widened column names that propagate straight through to
+  `.q4r/ismn_aggregates.json`. The pinned sidecar shape in
+  `test_run_validation_writes_ismn_aggregates_sidecar` and
+  `test_sparse_e2e_pipeline_full_round_trip` is the contract.
 
 ---
 
