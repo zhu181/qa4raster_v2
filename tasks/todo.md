@@ -8137,6 +8137,89 @@ daily — and it is also the cheaper product.
 
 ---
 
+### Task 95: `_meta_tensor` silently discarded a reader's correctly-filtered meta
+
+**Status: [DONE]** (SPEC-convert.md rev N). Found by the first end-to-end
+run of `land_snap: "skip"`; the read was perfect, the write failed.
+
+**Description:** Task 83's daily convert read all 15 691 sensors
+(489 572 770 observations, 22 908 180 day-cells, 1 273 MB peak, 7 621 s)
+and then failed at the write:
+
+```
+error: land_pixel_ids length must match the N axis
+       (land_pixel_ids_len=15691, n_p=15668)
+```
+
+The data was 15 668 wide (23 sensors skipped) but `land_pixel_ids` was
+15 691. The reader was self-consistent — `aligned_gpis`, `lon`, `lat`,
+`values` and `station_rows` were all 15 668. The culprit was the
+converter:
+
+```python
+if arr.size != fallback.size:
+    return fallback
+```
+
+in `_meta_tensor`, present since Phase 3 (`78336f4`). Its intent was a
+shape sanity check after `squeeze()`. But it compares against the
+**input grid** and **silently** substitutes a different-length array.
+Under `land_snap: "skip"` the reader's output is legitimately *shorter*
+than the grid it was given, so the guard threw away the reader's correct
+`gpi` / `lon` / `lat` / `land_pixel_ids` and replaced all four with the
+unfiltered grid.
+
+**This was one API call away from a corrupt store.** The writer's length
+check is the only reason it was caught. Had the reader returned a
+*longer* meta, or had the writer not checked, the store would have
+carried one set of pixel ids over another's data.
+
+**Acceptance criteria:**
+
+- [x] `_meta_tensor` raises `ConvertError` on a size mismatch instead of
+      falling back.
+- [x] It validates against the reader's **output `N`** (the column count
+      of the returned values), not the input grid.
+- [x] The fallback path is validated too, so a reader that supplies no
+      `meta` *and* changes `N` is caught in the converter rather than at
+      the writer.
+- [x] The `read complete, %d timesteps x %d gpis` log reports the
+      converted `N`, not `len(gpis)`.
+- [x] A converter-level test exercises `land_snap: "skip"` end to end —
+      the gap that let this ship.
+
+**Verification:**
+
+- [x] `python -m pytest tools/convert/tests/ -q` — 205 passed (+4).
+- [x] `python -m pytest -q` — 430 passed (root, unchanged).
+- [x] `ruff check` + `ruff format --check` clean.
+- [ ] The all-networks daily convert has not been re-run yet.
+
+**Files touched:**
+
+- `tools/convert/src/next_qa4raster_convert/converter.py`
+- `tools/convert/tests/test_ismn_stations_sidecar.py` (4 new tests)
+- `specs/SPEC-convert.md` (rev N)
+
+**Implementation notes:**
+
+- **The reader-level tests for `land_snap: "skip"` all passed and proved
+  nothing about this.** They stop at `ReadResult`, where the reader is
+  genuinely self-consistent. The bug lives one layer up, in the
+  converter's willingness to override the reader with the input grid. A
+  skip-mode test that only checks the reader is testing the wrong
+  boundary — the converter is where the axis is re-derived.
+- **The misleading log cost the most time.** `read complete, ... 15691
+  gpis` printed `len(gpis)` — the *input* — while the output was 15 668.
+  I spent the first pass hunting a re-assignment of `aligned_gpis` inside
+  the reader before the two numbers in one error message made it clear
+  the reader was fine. It now reports the converted `N`.
+- **The guard's original intent was not wrong, only its target.**
+  Validating meta against the data's own width is the right invariant;
+  validating it against the caller's input grid was the mistake.
+
+---
+
 ### Checkpoint E — Phase 9 complete
 
 - [ ] All four campaign shapes produce complete, documented results.

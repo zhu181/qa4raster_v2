@@ -3,7 +3,7 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`)
+> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback)
 
 ## Objective
 
@@ -1434,6 +1434,49 @@ Decisions resolved by user confirmation during draft review:
   load-bearing claim — the primary validation is satellite vs in-situ —
   so the campaign keeps sat2sat **as year slices only** and adds no
   multiyear sat2sat work.
+
+- **rev N (2026-09-29):** fixes a silent-corruption path in the converter
+  that rev L's `land_snap: "skip"` made reachable (Task 95).
+
+  `_meta_tensor` — the helper that resolves a reader's `meta` array or
+  falls back to the grid handed to `read` — contained a size guard:
+
+  ```python
+  if arr.size != fallback.size:
+      return fallback
+  ```
+
+  It has been there since Phase 3, and its intent was a shape sanity
+  check after `squeeze()` (catching a stray `(1, N)` or `(N, 1)`). But
+  it compares against the **input grid**, and it **silently** substitutes
+  a different-length array when they disagree. Under `land_snap: "skip"`
+  the reader's output is legitimately *shorter* than the grid it was
+  given, so the guard discarded the reader's correct `gpi` / `lon` /
+  `lat` / `land_pixel_ids` and replaced all four with the unfiltered
+  grid. The write then failed on an explicit length check — which is the
+  only reason this was caught rather than shipped.
+
+  Two changes:
+
+  - The guard now **raises** `ConvertError` instead of falling back.
+    Every consumer downstream assumes `meta[key]` is parallel to the
+    reader's own output, so a disagreement is a reader bug and must be
+    loud. Silence here is how a store ends up claiming one set of pixel
+    ids over another's data.
+  - It is validated against the reader's **output `N`** (the column
+    count of the returned values), not the input grid. That is the
+    invariant that actually has to hold.
+
+  Both the meta path and the fallback path are validated, so a reader
+  that supplies no `meta` *and* changes `N` is caught here rather than
+  at the writer.
+
+  **A second, non-load-bearing fix in the same area.** The
+  `read complete, %d timesteps x %d gpis` log printed `len(gpis)` — the
+  grid *passed into* `read` — not the reader's output. During this
+  investigation it reported 15 691 while the output was 15 668, which
+  sent the diagnosis after the reader instead of the converter. It now
+  reports the converted `N`.
 
 ## Open Questions
 

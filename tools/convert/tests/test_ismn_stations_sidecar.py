@@ -104,6 +104,131 @@ def _make_ismn_config(output, ismn_root):
 
 
 # ---------------------------------------------------------------------------
+# ``land_snap: "skip"`` at the converter boundary (rev L + rev N, Task 95)
+#
+# The reader-level skip tests in test_ismn_stm.py stop at ``ReadResult``.
+# These go through ``convert()`` and the writer, because the rev L bug was
+# only ever visible here: the reader returned a correctly *shortened* N
+# while ``converter._meta_tensor`` silently substituted the unfiltered
+# input grid, and the mismatch only surfaced at the writer's length
+# check.
+# ---------------------------------------------------------------------------
+
+# Open Pacific and inland Oklahoma. The ocean station is unplaceable on
+# the M09 land set at the 25 km default; the land one is not.
+_PACIFIC = (36.60540, -160.0)
+_OKLAHOMA = (36.60540, -97.48780)
+
+
+def _make_skip_config(output, ismn_root, **reader_options):
+    from next_qa4raster_convert.config import parse_config
+
+    return parse_config(
+        {
+            "dataset": {
+                "short_name": "ISMN_test",
+                "reader": "ismn_stm",
+                "storage_path": str(ismn_root),
+                "variable": {"short_name": "soil_moisture"},
+                "bbox": [0.0, -180.0, 90.0, 90.0],
+                "reader_options": reader_options,
+            },
+            "time_range": ["2010-07-01", "2010-08-01"],
+            "chunk_hint_pixels": 64,
+            "idempotency": "off",
+            "output": str(output),
+        }
+    )
+
+
+def test_land_snap_skip_converts_end_to_end(tmp_path):
+    """A skipped sensor shrinks N, and the convert still writes a store.
+
+    Regression for rev N. Pre-rev-N this raised
+    ``land_pixel_ids length must match the N axis
+    (land_pixel_ids_len=2, n_p=1)``: the reader correctly dropped the
+    ocean station, but ``_meta_tensor`` threw its filtered ``gpi``/``lon``/
+    ``lat``/``land_pixel_ids`` away and substituted the 2-pixel input
+    grid.
+    """
+    root = tmp_path / "ismn"
+    _build_ismn_tree(root, [("Okla", _OKLAHOMA[0], _OKLAHOMA[1])])
+    _build_ismn_tree(root, [("Pac", _PACIFIC[0], _PACIFIC[1])])
+    out = tmp_path / "out.zarr"
+
+    convert(_make_skip_config(out, root, land_snap="skip"))
+
+    payload = json.loads((out / ".q4r" / "ismn_stations.json").read_text(encoding="utf-8"))
+    # The unplaceable sensor is gone from the sidecar *and* from the arrays.
+    assert len(payload["rows"]) == 1
+    assert payload["rows"][0][ISMN_STATIONS_COLUMNS.index("station_id")] == "Okla"
+
+    import zarr
+
+    g = zarr.open_group(out, mode="r")
+    assert g["soil_moisture"].shape[1] == 1
+    assert g["gpi"].shape[0] == 1
+    assert g["lat"].shape[0] == 1
+    assert g["lon"].shape[0] == 1
+    assert g["land_pixel_id"].shape[0] == 1
+
+
+def test_land_snap_skip_keeps_meta_parallel_to_the_shrunk_axis(tmp_path):
+    """Every stored array is parallel to the *filtered* N, not the input
+    grid -- so the surviving sensor's own coordinates are what is stored.
+    """
+    root = tmp_path / "ismn"
+    _build_ismn_tree(root, [("Okla", _OKLAHOMA[0], _OKLAHOMA[1])])
+    _build_ismn_tree(root, [("Pac", _PACIFIC[0], _PACIFIC[1])])
+    out = tmp_path / "out.zarr"
+
+    convert(_make_skip_config(out, root, land_snap="skip"))
+
+    import zarr
+
+    g = zarr.open_group(out, mode="r")
+    # Oklahoma's longitude, not the Pacific's: proves the unfiltered grid
+    # was not silently substituted for the reader's meta.
+    assert float(g["lon"][0]) == pytest.approx(_OKLAHOMA[1], abs=1e-3)
+    assert float(g["lat"][0]) == pytest.approx(_OKLAHOMA[0], abs=1e-3)
+
+
+def test_reader_meta_must_be_parallel_to_its_own_output():
+    """A reader returning meta of the wrong length now fails loudly.
+
+    This is the rev N contract: silence here is how a store ends up
+    claiming one set of pixel ids over another's data.
+    """
+    from next_qa4raster_convert.converter import _meta_tensor
+
+    meta = {"gpi": np.arange(3, dtype=np.int64)}
+    with pytest.raises(ConvertError, match="parallel to its own output"):
+        _meta_tensor(meta, "gpi", np.arange(5, dtype=np.int64), expected_size=5)
+
+    # The fallback path is validated too: a reader that supplies no meta
+    # and changes N is caught here rather than at the writer.
+    with pytest.raises(ConvertError, match="from the input grid"):
+        _meta_tensor({}, "gpi", np.arange(5, dtype=np.int64), expected_size=3)
+
+    # And the normal case still resolves meta over the fallback.
+    got = _meta_tensor(meta, "gpi", np.arange(5, dtype=np.int64), expected_size=3)
+    assert got.tolist() == [0, 1, 2]
+
+
+def test_land_snap_skip_sidecar_rows_match_the_stored_n(tmp_path):
+    """Sidecar rows, gpi, lat and lon all describe the same N."""
+    root = tmp_path / "ismn"
+    _build_ismn_tree(root, [("Okla", _OKLAHOMA[0], _OKLAHOMA[1])])
+    _build_ismn_tree(root, [("Pac", _PACIFIC[0], _PACIFIC[1])])
+    out = tmp_path / "out.zarr"
+
+    convert(_make_skip_config(out, root, land_snap="skip"))
+
+    payload = json.loads((out / ".q4r" / "ismn_stations.json").read_text(encoding="utf-8"))
+    assert len(payload["rows"]) == payload["n_stations"] == 1
+
+
+# ---------------------------------------------------------------------------
 # Convert-level sidecar tests
 # ---------------------------------------------------------------------------
 

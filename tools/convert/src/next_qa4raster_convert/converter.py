@@ -261,13 +261,6 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
             "reader returned no observations in the requested time range",
             context={"time_range": config.time_range},
         )
-    _LOGGER.info(
-        "convert: read complete, %d timesteps x %d gpis, variables=%s",
-        result.times.size,
-        len(gpis),
-        list(result.data),
-    )
-
     time_ns = to_time_ns(result.times)
     var_names = list(result.data)
     if not var_names:
@@ -282,10 +275,27 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
         if flag_arr is not None:
             flags[f"{name}_flag"] = np.asarray(_to_numpy(flag_arr), dtype=np.uint8)
 
+    _LOGGER.info(
+        "convert: read complete, %d timesteps x %d gpis, variables=%s",
+        result.times.size,
+        # The reader's *output* N, not the grid passed in: rev L's
+        # ``land_snap: "skip"`` can make those differ, and reporting the
+        # input grid here sent this investigation after the reader.
+        values[var_names[0]].shape[1],
+        var_names,
+    )
+
     meta = result.meta or {}
-    gpi_arr = _meta_tensor(meta, "gpi", np.asarray(gpis, dtype=np.int64))
-    lon_arr = _meta_tensor(meta, "lon", np.asarray(lons, dtype=np.float64))
-    lat_arr = _meta_tensor(meta, "lat", np.asarray(lats, dtype=np.float64))
+    # The reader's own N axis. Every ``meta`` array must match this -- it
+    # is *not* necessarily ``len(gpis)``.
+    expected_n = values[var_names[0]].shape[1]
+    gpi_arr = _meta_tensor(meta, "gpi", np.asarray(gpis, dtype=np.int64), expected_size=expected_n)
+    lon_arr = _meta_tensor(
+        meta, "lon", np.asarray(lons, dtype=np.float64), expected_size=expected_n
+    )
+    lat_arr = _meta_tensor(
+        meta, "lat", np.asarray(lats, dtype=np.float64), expected_size=expected_n
+    )
     # ISMN point-to-grid (Task 39): readers that assign stations to
     # SMAP pixels forward the per-station ids; everyone else falls back
     # to the store's own ``gpi`` (rev F), which is the shared M09
@@ -333,7 +343,7 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
         # assign pixels themselves (ISMN point-to-grid, Task 39) still
         # override via ``meta["land_pixel_ids"]``; the two must be
         # parallel, i.e. ``land_pixel_ids[k] == gpi[k]``.
-        land_pixel_ids = _meta_tensor(meta, "land_pixel_ids", gpi_arr)
+        land_pixel_ids = _meta_tensor(meta, "land_pixel_ids", gpi_arr, expected_size=expected_n)
         writer.write_sparse_dataset_zarr(
             output_dir=output,
             time_ns=data.time_ns,
@@ -360,17 +370,43 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
     return data
 
 
-def _meta_tensor(meta: dict[str, Any], key: str, fallback: np.ndarray) -> np.ndarray:
+def _meta_tensor(
+    meta: dict[str, Any], key: str, fallback: np.ndarray, *, expected_size: int
+) -> np.ndarray:
+    """Resolve one ``meta`` array against the reader's own output size.
+
+    ``fallback`` is used only when the reader supplies no value for
+    ``key`` at all. When it does, the value must be parallel to the
+    reader's **output** — not to the grid handed to ``read``. Rev L's
+    ``land_snap: "skip"`` drops unplaceable sensors, so a reader can
+    legitimately return fewer pixels than it was given.
+
+    A disagreement raises. The pre-rev-N code silently returned
+    ``fallback`` here, which substituted the *unfiltered* grid for the
+    reader's correctly filtered ``gpi``/``lon``/``lat``/
+    ``land_pixel_ids`` — a store carrying one set of pixel ids over
+    another's data. Every consumer downstream assumes these arrays are
+    parallel, so the invariant must be enforced rather than smoothed
+    over.
+    """
     val = meta.get(key)
     if val is None:
-        return fallback
-    arr = np.asarray(val)
-    arr = np.asarray(arr).squeeze()
-    if arr.size != fallback.size:
-        return fallback
+        arr = np.asarray(fallback)
+        source = "the input grid"
+    else:
+        arr = np.asarray(val)
+        source = "the reader"
+    arr = arr.squeeze()
+    if arr.size != expected_size:
+        raise ConvertError(
+            f"{key!r} from {source} has {arr.size} element(s) but the converted "
+            f"data has {expected_size} column(s); a reader's meta must be "
+            "parallel to its own output",
+            context={"key": key, "size": int(arr.size), "expected": int(expected_size)},
+        )
     if arr.ndim == 0:
         arr = arr.reshape(1)
-    return arr.astype(fallback.dtype)
+    return arr.astype(np.asarray(fallback).dtype)
 
 
 def _output_is_up_to_date(output: Path, source_path: str) -> bool:
