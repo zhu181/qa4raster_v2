@@ -7844,8 +7844,10 @@ correctness test still passes while testing the old code.
 
 ### Task 103: SNOTEL is a fifth of the campaign and has essentially zero correlation
 
-**Status: [PENDING]** — filed from Task 84's 15-year run on 2026-09-29.
-Nothing is wrong with the machinery; this is a question about the data.
+**Status: [DONE]** — investigated 2026-09-29. **Option 1: expected
+physical result, with a specific mechanism.** Not a data defect, not a
+reader bug. The campaign number stands; the per-network split is
+mandatory reporting.
 
 **Description:** The shape-① campaign scored 15 years against 6 373
 scorable in-situ sensors. Broken down by ISMN network, one network does
@@ -7860,47 +7862,72 @@ SNOTEL's ubRMSD is 61% worse and its correlation is ~0.069 where every
 other network's is ~0.49. Excluding it moves the campaign median from
 0.0526 to 0.0496.
 
-**Why this is worth chasing rather than reporting as a caveat.** SNOTEL
-is a *snow* monitoring network in the western US, and ISMN's entries for
-it are plausibly one of:
+**The three possibilities, and how they were told apart:**
 
-1. the sensor sits under snow or on frozen ground much of the year, so a
-   0.1° global satellite soil-moisture product has nothing to correlate
-   with — an expected result, not a defect;
-2. the archived variable is snow-depth-derived or otherwise not soil
-   moisture, i.e. a **data defect of the same class as Task 96** (a
-   variable that is not the variable); or
-3. something specific to the reader — depth, flag handling, or a
-   variable-code collision for this network.
+1. *The archived variable is not soil moisture* (a Task 96 class defect).
+   **Ruled out by the source files.** `SNOTEL/SNOTEL/AguaCanyon/…_sm_0.050800_0.050800_Hydraprobe-Analog-A_….stm`
+   has depth 0.0508 m, instrument Hydraprobe Analog_A, values 0.23–0.24
+   m³/m³. That is a capacitance probe measuring real soil moisture at
+   5 cm. The values are physically sensible and the depth is in band.
+3. *A reader defect specific to this network.* **No supporting
+   evidence.** The series are well-formed, in-range, and vary daily.
 
-Option 3 would be a bug and option 2 would invalidate a fifth of the
-campaign. Neither can be told apart from the metrics alone.
+2. *Expected physics.* **Confirmed, and the mechanism is specific.**
 
-**Acceptance criteria:**
+**Evidence that it is (2) — the two seasonal cycles are anti-phase.**
 
-- [ ] Determine from the ISMN source files what SNOTEL's `sm` entries
-      actually measure (network metadata + variable description, not a
-      metric).
-- [ ] Decide whether SNOTEL is an expected physical result (option 1) or
-      a data/reader defect (options 2–3), with evidence.
-- [ ] If it is a defect, file a new task for the fix and re-run shape ①.
-- [ ] If it is expected, decide how the campaign reports it — the
-      no-network-balance decision stands, but the per-network breakdown
-      is now required reading, not an appendix.
+| | Jan | Apr | Jul | Sep | Dec | seasonal r |
+|---|---:|---:|---:|---:|---:|---:|
+| SNOTEL in-situ | 0.212 | **0.255** ← peak | 0.126 | **0.115** ← trough | 0.191 | |
+| SNOTEL at those pixels (NSMC 2017) | 0.129 | 0.180 | 0.204 | **0.221** ← peak | 0.134 | **−0.533** |
+| other in-situ | **0.244** ← peak | 0.223 | 0.185 | 0.183 | 0.239 | |
+| other at those pixels (NSMC 2017) | 0.207 | **0.217** ← peak | 0.193 | 0.200 | 0.193 | **+0.534** |
 
-**Note on why the no-balance decision makes this load-bearing:** SNOTEL's
-share of *active* sensors rises 22% → 32% across the campaign, so the
-flat per-sensor 15-year mean is a moving mix whose drift is toward the
-worst-performing network. The two weakest-correlation years, 2012 (r 0.33)
-and 2024 (r 0.36), are consistent with that. A 15-year mean is not a
-stable population and the campaign number should not be quoted alone.
+The in-situ campaign-wide cycle is the textbook Northern-Hemisphere one
+— wettest in January, driest in August. SNOTEL's is **inverted**: it peaks
+in April and troughs in August–September. That is a snowmelt signature
+at 2 710 m in the western US: meltwater infiltrating in spring, then
+vegetation drawing down a shallow, drying profile through summer.
 
-**Dependencies:** none. **Blocks:** Task 89 (campaign summary) should
-quote the per-network split, so this needs at least an interim answer
-first.
+NSMC at those pixels peaks in **September**, five months after the
+in-situ peak, because a 0.1° optical/thermal retrieval over a
+snow-dominated mountain sees bare ground and late-summer vegetation
+drawdown — not the sub-snowpack moisture a 5 cm probe is recording.
+The two signals are **anti-phase by design of the measurement**, which
+is what forces r ≈ 0.07 over a full year.
 
-**Estimated scope:** M (investigation, not code — unless it turns out to
-be option 3).
+**Supporting symptoms, all consistent with frozen/snow-dominated sites:**
+
+| | SNOTEL | other |
+|---|---:|---:|
+| % days NaN | 85.7% | 79.5% |
+| % days sm < 0.02 | **12.0%** | 2.6% |
+| consecutive days exactly equal | **7.5%** | 1.5% |
+
+4.6× the near-zero readings (frozen soil reads as low dielectric) and
+5× the stuck days.
+
+**Conclusion.** Expected. A global 0.1° satellite soil-moisture product
+is not expected to track a 5 cm probe 50 m behind a 2 710 m snowpack
+over a 9 km pixel that is mostly rock, forest and snow. SNOTEL should
+stay in the campaign, and its ubRMSD of 0.0799 is a real number, not a
+defect.
+
+**Consequences carried forward:**
+
+- Task 89 (campaign summary) must quote the per-network split. **A flat
+  15-year figure of "0.0526 ubRMSD, r ≈ 0.48" without it is misleading**,
+  because it implies a population that does not exist.
+- The no-network-balance decision stands unchanged; this is the concrete
+  cost it accepted, now measured rather than assumed.
+- The correlation being season-dependent is a reportable refinement: a
+  melt-season-only SNOTEL comparison is the physically meaningful one
+  and is **not** done here. Filed as its own task only if the campaign
+  summary needs it.
+
+**Dependencies:** none. **Blocks:** Task 89 wording.
+
+**Estimated scope:** M investigation — closed, no code change needed.
 
 ---
 
