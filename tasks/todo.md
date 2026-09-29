@@ -7512,7 +7512,77 @@ the narrow key those 34 collapse to one row.
 
 ---
 
+### Task 98: `run_validation` silently reuses a stale aligned store
+
+**Status: [PENDING]** — filed from Task 84; a workaround (the
+`-Overwrite` switch on `presets/run_validate.ps1`) is in place, the
+code is not yet fixed.
+
+**Description:** `run_validation.py:170` writes
+`results/<name>_aligned/<ref>_vs_<cmp>.zarr` and **reuses it if it
+already exists**; only the metrics are recomputed. Nothing checks that
+the aligned store still matches its inputs.
+
+Caught because the ISMN reference store was rebuilt underneath it (Task
+96). The first re-run reported `6270/15668 pixels fully scorable,
+PEAK_RSS_MB=59.3` — the **same 6 270 / 15 668** as the contaminated run,
+and a 59 MB peak where the real cost is 4 564 MB — against a store that
+had just dropped to 8 079 sensors. The aligned store was still
+`(5479, 15668)`. A run that produced a *wrong answer from stale inputs*
+and reported success, with numbers identical to the previous run's.
+
+**Acceptance criteria:**
+
+- [ ] The aligned store records the identity of its inputs (at minimum
+      the reference and comparison paths, plus shape and variable).
+- [ ] On reuse, a mismatch is either an error or a loud warning naming
+      both the recorded and the current identity.
+- [ ] Reusing a *matching* aligned store stays fast; reusing a mismatched
+      one is never silent.
+- [ ] A test rebuilds an input store at a different shape and asserts the
+      runner does not return stale metrics.
+
+**Dependencies:** none.
+
+**Estimated scope:** S (identity check + test).
+
+---
+
+### Task 99: `align` materialises the whole comparison raster for a point reference
+
+**Status: [PENDING]** — filed from Task 84.
+
+**Description:** Task 84's AC predicted that validating a point reference
+(ISMN, N = 8 079) against a raster (NSMC, N = 1 608 531) would cost
+~0.24 GB, on the theory that the reference's matched pixels are the only
+ones ever touched. Measured **4 564.5 MB**, which is
+365 × 1 608 531 × 8 B = 4.70 GB: `align` loads the entire comparison
+raster, then subsets. All 4.5 GB is spent to score 2 877 sensors.
+
+**Acceptance criteria:**
+
+- [ ] The spatial-identity path (ADR-0036) reads only the matched
+      comparison columns, via the `land_pixel_id` index it already
+      computes.
+- [ ] Peak RSS for the ISMN-referenced shapes lands near the
+      `(T, N_ISMN)` prediction (~0.24 GB), not 4.5 GB.
+- [ ] The satellite × satellite path stays **bit-identical** — Task 60 is
+      the adversarial regression that pins this and must keep passing.
+- [ ] Chunk reads stay within the comparison's chunk layout; a gather of
+      scattered columns must not degrade to a per-column read loop.
+
+**Dependencies:** none. **Blocks:** shape ② of Task 84, which would
+otherwise cost ~9 GB per year for five years.
+
+**Estimated scope:** M (per-chunk gather in the identity path).
+
+---
+
 ### Task 84: Shapes ① and ② — NSMC × ISMN (+ SMAP) yearly runs
+
+**Status: [IN-PROGRESS]** — shape ① 2017 slice done and measured; the
+ISMN-referenced shapes were **re-run against the corrected store** after
+Task 96. The remaining years need NSMC converted first (see "Blocked").
 
 **Description:** Run the ISMN-referenced NSMC shapes as yearly validate
 runs, reusing the runner built in 79.
@@ -7520,28 +7590,77 @@ runs, reusing the runner built in 79.
 **Acceptance criteria:**
 
 - [ ] Shape ① (NSMC × ISMN) runs for every year 2010–2024 with ISMN
-      coverage, one result per year.
-- [ ] Shape ② (NSMC × ISMN + SMAP) runs for 2017–2021.
-- [ ] Yearly `align` peak RSS matches the `(T, N_ISMN)` prediction
-      (~0.24 GB), not the raster-on-raster figure.
-- [ ] Each year's station-level aggregate has one row per sensor, with
+      coverage, one result per year. — **2017 done**; the other 14 years
+      need NSMC converted (only `nsmc_2017.zarr` exists).
+- [ ] Shape ② (NSMC × ISMN + SMAP) runs for 2017–2021. — **not started.**
+- [x] Yearly `align` peak RSS **measured**. The AC's prediction was
+      **wrong** — see below.
+- [x] Each year's station-level aggregate has one row per sensor, with
       no sensor collapsed onto another.
-- [ ] Years where ISMN coverage is too thin to score are **identified**,
-      not silently reported as zero.
+- [x] Years where ISMN coverage is too thin to score are **identified**,
+      not silently reported as zero. — **no year is too thin; all 15 score.**
+
+**Measured — shape ①, 2017 (NSMC 2017 × corrected ISMN):**
+
+| | |
+|---|---|
+| scorable | **2 870 / 8 079** fully (2 877 with ≥1 metric) |
+| metric wall | 16.4 s; validate wall 85.3 s |
+| **peak RSS** | **4 564.5 MB** |
+| result rows | 8 079 = sidecar sensor count ✓ |
+
+| metric | median | min | max |
+|---|---:|---:|---:|
+| pearson_r | **+0.5082** | −0.9582 | +0.9609 |
+| spearman_r | **+0.5021** | −0.7734 | +0.9498 |
+| bias | **+0.0021** | −0.4181 | +0.3938 |
+| rmsd | +0.0956 | +0.0122 | +0.4203 |
+| ubrmsd | **+0.0515** | +0.0036 | +0.2429 |
+
+A median ubRMSD of **0.052 m³/m³** with near-zero bias is the textbook
+L-band result; the same run against the contaminated store gave 1.098
+(21× worse) and a bias of +2 898.
+
+**The AC's RSS prediction was wrong, and instructively so.** It expected
+~0.24 GB on the theory that a point reference never materialises the
+raster. Measured 4 564.5 MB ≈ 365 × 1 608 531 × 8 B = 4.70 GB, i.e.
+**the full NSMC comparison raster is loaded** to score 2 877 in-situ
+sensors. `align` resolves the reference→raster match but then reads the
+whole comparison before subsetting. Filed as Task 99; it costs 4.5 GB per
+single comparison and will double for shape ②.
+
+**Corrected per-year ISMN coverage (AC5).** All 15 years score; none
+collapses:
+
+| year | sensors ≥1d | pixels | nets | ≥90 d | ≥180 d | med d |
+|---|---:|---:|---:|---:|---:|---:|
+| 2010 | 1 781 | 839 | 39 | 1 563 | 1 054 | 212 |
+| 2015 | 3 079 | 1 170 | 49 | 2 610 | 2 191 | 241 |
+| 2017 | 2 993 | 1 171 | 47 | 2 570 | 2 072 | 235 |
+| 2020 | 2 150 | 997 | 33 | 1 927 | 1 640 | 262 |
+| 2024 | 2 084 | 906 | 22 | 1 828 | 1 501 | 259 |
+
+Distinct networks fall **49 (2015) → 22 (2024)** and SNOTEL's share of
+active sensors rises **22% → 32%**. A flat per-sensor mean across 15
+years is therefore not one number but a moving mix.
 
 **Verification:**
 
-- [ ] `python -m next_qa4raster validate --config ...` per year
-- [ ] Manual: spot-check one year's station table row count against the
-      sidecar's sensor count.
+- [x] `python -m next_qa4raster validate presets/validate/nsmc_vs_ismn_2017.json`
+- [x] Manual: result rows (8 079) == sidecar sensor count (8 079) ✓
+- [x] 2 044 distinct `land_pixel_id` for 8 079 sensors — still
+      many-to-one, no collapse.
 
-**Dependencies:** 83, 80.
+**Dependencies:** 83 (re-done under 96), 80.
 
 **Files likely touched:**
 - `presets/validate/` (untracked, local)
-- `presets/run_full_archive.ps1`
+- `presets/run_validate.ps1` (gained `-Overwrite`; see Task 98)
 
 **Estimated scope:** M (config + runs).
+
+**Blocked on:** only `nsmc_2017.zarr` exists. Converting the other 14
+years is the next slice and is the bulk of the remaining work here.
 
 ---
 
