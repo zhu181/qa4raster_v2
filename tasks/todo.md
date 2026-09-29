@@ -7931,6 +7931,55 @@ defect.
 
 ---
 
+### Task 104: SMAP convert writes every data chunk and then hangs before publishing
+
+**Status: [PENDING]** — filed from Task 87's SMAP measurement on
+2026-09-29. Reproduced once; not yet root-caused.
+
+**Description:** Converting a full year of SMAP L3 enhanced 9 km with
+`chunk_hint_pixels: 256` writes **all 12 570 chunk files and both array
+metadata objects** — a store that is 0.89 GB against the complete 2017
+store's 0.93 GB, with `zarr.json`, `gpi`, `land_pixel_id`, `lat`, `lon`,
+`sm`, `qual`, `time`, `.q4r/chunk_hint.json` and `.q4r/land_mask.json`
+all present — and then never returns. The only thing absent is
+`.q4r/source.json` (1 317 bytes).
+
+Observed: **no file written for 35 minutes**, CPU advancing at 16.5 s per
+90 s (18% of one core), 9 392 MB resident, no I/O. Killed by hand.
+
+**Why this is a defect and not a slow path.** A convert that has written
+every data chunk and then does not finish is the worst failure shape
+available: the on-disk result is indistinguishable from a good one until
+you go looking for the provenance sidecar, and the tmp directory is
+never published, so a rerun does not resume either — it starts over.
+There is also no natural ceiling: nothing in the observed state says how
+long it would have taken.
+
+**Acceptance criteria:**
+
+- [ ] Find what runs between the last data chunk and `source.json` and
+      show why it does not terminate for 256-wide chunks.
+- [ ] Fix so the convert completes, or fails loudly, in bounded time.
+- [ ] A regression test that would catch it — most naturally, a convert
+      that must terminate and publish within a time bound, at a chunk
+      width that exercises the streaming path.
+- [ ] `docs/performance-envelope.md` (Task 87) then records the working
+      SMAP full-year configuration rather than only the 4096 failure.
+
+**Context:** 4096-wide chunks do *not* hit this — they fail earlier and
+differently, with `_ArrayMemoryError: Unable to allocate 4.37 GiB` at
+25 739.8 MB peak, because the dense `(365, 1608531)` float64 output is
+materialised. Both measurements are in Task 87. So today there is no
+chunk width that converts a full SMAP year on a 31.9 GB machine: one
+width OOMs and the other hangs.
+
+**Dependencies:** none. **Blocks:** Task 84 shape ② for 2018–2021.
+
+**Estimated scope:** M (diagnosis; the fix size is unknown until the
+cause is found).
+
+---
+
 ### Task 84: Shapes ① and ② — NSMC × ISMN (+ SMAP) yearly runs
 
 **Status: [IN-PROGRESS]** — **shape ① is complete for all 15 years.**
@@ -7945,7 +7994,10 @@ runs, reusing the runner built in 79.
       coverage, one result per year. — **all 15 done, exit 0** via
       `presets/run_ismn_years.ps1 -Force`; rows in
       `presets/validate/ismn/years.csv`.
-- [ ] Shape ② (NSMC × ISMN + SMAP) runs for 2017–2021. — **not started.**
+- [ ] Shape ② (NSMC × ISMN + SMAP) runs for 2017–2021. — **2017 done**
+      (ISMN reference, two comparisons, 2 862/8 079 scorable, peak
+      **770.8 MB**). 2018–2021 **blocked on Task 104**: a full-year SMAP
+      convert neither completes nor fits on this machine.
 - [x] Yearly `align` peak RSS **measured**. The AC's prediction was
       **wrong** — see below.
 - [x] Each year's station-level aggregate has one row per sensor, with
@@ -8010,6 +8062,36 @@ known to *rise* 22% → 32% across the campaign. So the no-balance decision
 has a direction, not just a caveat: the flat 15-year mean drifts
 **worse** over time because the worst network is gaining share. Filed as
 **Task 103**.
+
+**Measured — shape ②, 2017 (ISMN reference, NSMC + SMAP comparisons):**
+
+One reference, two comparisons, one process: peak **770.8 MB**, wall
+82.4 s, 2 862/8 079 scorable, result 0.81 MB.
+
+| comparison | n | med r | med spearman | med bias | med rmsd | med ubRMSD |
+|---|---:|---:|---:|---:|---:|---:|
+| NSMC (cmp0) | 2 871 | +0.5082 | +0.5021 | +0.0021 | +0.0956 | +0.0515 |
+| **SMAP (cmp1)** | 2 943 | **+0.6291** | **+0.6272** | +0.0049 | +0.0923 | +0.0537 |
+
+**SMAP correlates markedly better than NSMC against ISMN — r 0.629 vs
+0.508 — at essentially the same ubRMSD (0.0537 vs 0.0515).** That is the
+expected ordering rather than a surprise: COSMOS-style networks, which
+SNOTEL and most US networks belong to, are what SMAP is calibrated
+against, and SMAP's native 9 km grid is a closer match to a station's
+footprint than NSMC's 0.1° (~11 km) cell. The identical ubRMSD says the
+two products agree on *magnitude* and differ on *ranking*, which is the
+shape of the argument that SMAP is the better-matched reference product
+for this network population.
+
+**The peak is 770.8 MB against 767.8 MB for shape ① — a second comparison
+costs 3 MB.** That is not an accident of the data, it is a property worth
+recording: SMAP's output chunks are `(365, 4096)` against NSMC's
+`(365, 256)`, so a single SMAP chunk buffer is 16× larger
+(11.96 MB vs 0.75 MB). Peak is still flat because SPEC-align rev D's
+gather reads **one chunk at a time** and keeps only the requested
+columns, so peak memory is bounded by *the largest single chunk* plus
+the output — not by chunk width or by the number of chunks read. Wider
+chunks cost I/O here, not RAM.
 
 **Measured — shape ①, 2017 detail (NSMC 2017 × corrected ISMN):**
 
@@ -8160,6 +8242,36 @@ superseded NSMC coefficient. Give the envelope a tracked home.
 - [ ] The `align` memory rule (`9 B × T × N`) and its fit/does-not-fit
       boundary are stated.
 - [ ] Numbers in the doc, the intent doc and ADR-0043 agree.
+- [x] **Add: the SMAP full-year conversion does not fit this machine, and
+      the failure is not the predicted one.** See below.
+
+**New measurement — SMAP full-year convert fails at both chunk widths.**
+
+The existing `SMAP 539 + 132.6·T MB` model predicts 365 × 132.6 + 539 =
+**48.9 GB** for a full year. The machine has 31.9 GB. So the model
+already says full-year SMAP does not fit here — but the *way* it fails
+turned out to be worth recording, because the first failure is a bare
+allocation error that looks like a bug and is not.
+
+| `chunk_hint_pixels` | chunks/array | outcome | peak RSS |
+|---:|---:|---|---:|
+| 4096 (the shipped example default) | 394 | **`_ArrayMemoryError: Unable to allocate 4.37 GiB for an array with shape (365, 1608531)`** after the read phase completed, exit 1 at 449 s | 25 739.8 MB |
+| 256 (the NSMC campaign value) | 6 285 | wrote **all 12 570 chunk files and both array metas** (0.89 GB, matching the 2017 store's 0.93 GB), then **hung**: no file written for 35 min, CPU spinning at 18% of one core, 9 392 MB resident, never publishing the tmp dir | not reached |
+
+So 256-wide chunks do solve the allocation — the dense 4.37 GiB output
+array is never needed, because 365 × 256-column chunks stream instead —
+and the convert gets all the way to a complete-looking store. It then
+stops short of `.q4r/source.json` (1 317 bytes; the only sidecar
+missing) and spins. That is a **hang, not slowness**, and it is a real
+defect worth its own task rather than a performance note: a convert that
+has written every data chunk and then never returns is a bad way to
+fail, because the on-disk state is indistinguishable from a good one
+until you notice the missing sidecar.
+
+**Decision: shape ② covers 2017 only on this machine.** 2018–2021 need
+either a machine with ≥48.9 GB free (per the existing SMAP model) or a
+convert that streams. Not attempted further; a 3-hour batch that hangs
+per year is not worth the machine time.
 
 **Verification:**
 
