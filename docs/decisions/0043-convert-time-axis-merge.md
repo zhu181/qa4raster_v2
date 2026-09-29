@@ -24,6 +24,20 @@ Measured on the campaign machine at `N = 1 608 531` land pixels
 | FY-3 (`geotiff_strip`) | `397 + 62.7·T` | 23.3 GB |
 | SMAP (`hdf5_smap`) | `539 + 132.6·T` | 48.9 GB |
 
+> **Correction (Task 104, 2026-09-30).** The SMAP row does not hold at
+> `T = 365` and the "yearly SMAP convert does not fit" conclusion drawn
+> from it below is **wrong**. The fit is sound at small `T` — it predicts
+> 1 202 MB at `T = 5` against 1 207.2 MB observed — but a full year
+> converts and publishes. The measured figures, the method, and the
+> corrections log are in
+> [`docs/performance-envelope.md`](../performance-envelope.md); read that
+> rather than this table for planning. The NSMC and FY-3 rows have not
+> been re-measured and stand, with NSMC's model ~15% conservative
+> against the 14-year campaign's 24 304.9 MB peak. **The decision below
+> is unaffected** — `merge` is still what lets the campaign span an
+> archive, and a yearly convert that fits is not the same as one that
+> can span fifteen years.
+
 Against ~25 GB usable on a 32 GB machine, a plain **yearly** NSMC or SMAP
 convert does not fit — let alone a multi-year one.
 

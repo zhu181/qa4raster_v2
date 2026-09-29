@@ -8325,67 +8325,113 @@ their full calendar years: FY-3C 2014–2019, FY-3D 2018–2023.
 
 ### Task 87: `docs/performance-envelope.md` + `presets/README.md` correction
 
-**Description:** The campaign's measurements currently live only in the
-intent doc and ADR-0043, and `presets/README.md` still carries a
-superseded NSMC coefficient. Give the envelope a tracked home.
+**Status: [DONE]** — the envelope now has a tracked home at
+`docs/performance-envelope.md`, and Task 104 overturned two of the
+numbers it was written to record.
 
 **Acceptance criteria:**
 
-- [ ] `docs/performance-envelope.md` records the methodology, the
+- [x] `docs/performance-envelope.md` records the methodology, the
       measured models (`NSMC 936 + 74.2·T MB`, `FY-3 397 + 62.7·T`,
       `SMAP 539 + 132.6·T`), the validate fit (`781 + 24·T` s), and the
       slice-sizing table — each with the machine it was measured on.
-- [ ] The measured self-report approach (the child measuring its own peak
+- [x] The measured self-report approach (the child measuring its own peak
       RSS via `PROCESS_MEMORY_COUNTERS`) is documented, including why
       `Start-Process -PassThru` reads the wrong process.
-- [ ] `presets/README.md`'s NSMC coefficient is corrected from the
-      superseded `92.7 MB/day` form to the measured model.
-- [ ] The `align` memory rule (`9 B × T × N`) and its fit/does-not-fit
-      boundary are stated.
-- [ ] Numbers in the doc, the intent doc and ADR-0043 agree.
-- [x] **Add: the SMAP full-year conversion does not fit this machine, and
-      the failure is not the predicted one.** See below.
+- [x] `presets/README.md`'s NSMC coefficient is corrected from the
+      superseded `92.7 MB/day` form to the measured model. — **Note:
+      `presets/` is git-ignored** (`.gitignore:70`, "per-machine
+      validation run configs … contain absolute paths"), so this
+      correction is local to this machine and cannot be committed. The
+      durable record is `docs/performance-envelope.md`, which is why the
+      envelope, not the README, is the source of truth. If the README is
+      meant to be shared it needs a `.gitignore` exception; that is a
+      repo-policy change and is not made unilaterally here.
+- [x] The `align` memory rule (`9 B × T × N`) and its fit/does-not-fit
+      boundary are stated, including the rev D gather (4.70 GB → 0.72 GB
+      full read, 767 MB measured).
+- [x] Numbers in the doc, the intent doc and ADR-0043 agree. — ADR-0043
+      and the intent doc both carry a **correction note** rather than a
+      silent rewrite, so the record of what was believed and when is
+      intact.
+- [x] SMAP full-year. — **Task 104's finding is folded in, and it
+      contradicts the text this task originally recorded.** See below.
+- [x] Slice-sizing table rebuilt from the peak model. — the repo carried
+      **two** linear fits of peak memory (`936 + 74.2·T` and
+      `400 + 92.7·T`) that agree exactly at `T = 30` and diverge at
+      `T = 365` (28.0 vs 34.2 GB). The slice formula is ~41% conservative
+      against the measured 24 304.9 MB NSMC peak; the peak model ~15%. The
+      peak model is now the one the table uses.
 
-**New measurement — SMAP full-year convert fails at both chunk widths.**
+**The SMAP conclusion recorded here was wrong, twice, in the unsafe
+direction.** This task originally recorded: model says 48.9 GB, machine
+has 31.9 GB, therefore shape ② is 2017-only. Two corrections followed.
 
-The existing `SMAP 539 + 132.6·T MB` model predicts 365 × 132.6 + 539 =
-**48.9 GB** for a full year. The machine has 31.9 GB. So the model
-already says full-year SMAP does not fit here — but the *way* it fails
-turned out to be worth recording, because the first failure is a bare
-allocation error that looks like a bug and is not.
+1. The `539 + 132.6·T` fit is accurate at `T = 5` (predicts 1 202 MB,
+   observed 1 207.2 MB) and wrong at `T = 365`. A full year **does**
+   convert and publish.
+2. The peak is **~23.4 GB during the read phase** — measured on a live
+   2018 run, with free physical memory down to 566 MB at the high point
+   and RSS falling to 158 MB once the read completes. It is not 9.4 GB
+   either: that figure, taken from a mid-run sample after the read
+   released its buffers, was written up as the peak before the
+   self-report existed, and it is the number that would have quoted this
+   machine as comfortable when it is not.
 
-| `chunk_hint_pixels` | chunks/array | outcome | peak RSS |
-|---:|---:|---|---:|
-| 4096 (the shipped example default) | 394 | **`_ArrayMemoryError: Unable to allocate 4.37 GiB for an array with shape (365, 1608531)`** after the read phase completed, exit 1 at 449 s | 25 739.8 MB |
-| 256 (the NSMC campaign value) | 6 285 | wrote **all 12 570 chunk files and both array metas** (0.89 GB, matching the 2017 store's 0.93 GB), then **hung**: no file written for 35 min, CPU spinning at 18% of one core, 9 392 MB resident, never publishing the tmp dir | not reached |
-
-So 256-wide chunks do solve the allocation — the dense 4.37 GiB output
-array is never needed, because 365 × 256-column chunks stream instead —
-and the convert gets all the way to a complete-looking store. It then
-stops short of `.q4r/source.json` (1 317 bytes; the only sidecar
-missing) and spins. That is a **hang, not slowness**, and it is a real
-defect worth its own task rather than a performance note: a convert that
-has written every data chunk and then never returns is a bad way to
-fail, because the on-disk state is indistinguishable from a good one
-until you notice the missing sidecar.
-
-**Decision: shape ② covers 2017 only on this machine.** 2018–2021 need
-either a machine with ≥48.9 GB free (per the existing SMAP model) or a
-convert that streams. Not attempted further; a 3-hour batch that hangs
-per year is not worth the machine time.
+Net: shape ② for 2018–2021 is **not** blocked on memory. It is bounded
+by ~1.8 h of wall time per year, ~95 min of which is provenance hashing
+246 GB of HDF5, and by the fact that only one such convert can run at a
+time.
 
 **Verification:**
 
-- [ ] Manual: every figure cross-checked against ADR-0043 and the intent.
-- [ ] Manual: `presets/README.md` contains no stale coefficient.
+- [x] Every figure cross-checked against ADR-0043 and the intent.
+- [x] `presets/README.md` contains no stale coefficient. — its
+      whole-archive SMAP row also moved 7.8 h → 15.7 h, because the old
+      figure came from the warm per-day rate and omitted hashing
+      entirely.
 
-**Dependencies:** 80, 86.
+**Dependencies:** 80, 86. **Blocks:** Task 88 (full campaign).
 
-**Files likely touched:**
-- `docs/performance-envelope.md` (new)
-- `presets/README.md`
-- `docs/intent/full-archive-validation-campaign.md` (cross-links)
+**Estimated scope:** M (documentation). **Actual:** as scoped, plus the
+Task 104 corrections.
 
+**Superseded — the text below is the original filing, retained for the
+record. Every conclusion in it has since been overturned.** Kept
+because the *shape* of the error is the useful part: a model was
+extrapolated past the range it was fitted on, and the conclusion drawn
+from it was recorded with more confidence than the fit deserved.
+
+> **New measurement (as filed 2026-09-29) — SMAP full-year convert fails
+> at both chunk widths.**
+>
+> The existing `SMAP 539 + 132.6·T MB` model predicts 365 × 132.6 + 539 =
+> **48.9 GB** for a full year. The machine has 31.9 GB. So the model
+> already says full-year SMAP does not fit here.
+>
+> | `chunk_hint_pixels` | chunks/array | outcome | peak RSS |
+> |---:|---:|---|---:|
+> | 4096 | 394 | `_ArrayMemoryError: Unable to allocate 4.37 GiB for an array with shape (365, 1608531)` after the read phase, exit 1 at 449 s | 25 739.8 MB |
+> | 256 | 6 285 | wrote all 12 570 chunk files and both array metas (0.89 GB), then **hung**: no file written for 35 min, CPU at 18% of one core, 9 392 MB resident | not reached |
+>
+> **Decision as filed: shape ② covers 2017 only on this machine.**
+
+**What overturned it (Task 104, 2026-09-30):**
+
+- The 256 run **was not hung** — it was hashing, silently, for ~95 min.
+  Its 9 392 MB is a mid-run sample taken *after* the read released its
+  buffers, not a peak.
+- The 4096 run never reaches the slow step at all, so the two widths do
+  not "fail at both chunk widths" in any related sense — they fail in
+  unrelated places.
+- The real peak at `T = 365` is **~23.4 GB, in the read phase**, and
+  the year converts. The 48.9 GB figure came from extrapolating a fit
+  that is accurate to 0.4% at `T = 5` and invalid by a factor of two
+  at `T = 365`.
+- The "≥48.9 GB free or a convert that streams" precondition was never
+  necessary. `docs/performance-envelope.md` has the measurements.
+
+**Estimated scope:** M (documentation).
 **Estimated scope:** M (documentation).
 
 ---

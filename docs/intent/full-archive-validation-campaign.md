@@ -53,6 +53,18 @@ Measured on this machine (`peak ≈ intercept + slope × T` MB, for
 | FY-3 (`geotiff_strip`) | `397 + 62.7·T` | 23.3 GB |
 | SMAP (`hdf5_smap`) | `539 + 132.6·T` | 48.9 GB |
 
+> **Correction (Task 104, 2026-09-30).** The SMAP row does not hold at
+> `T = 365`: a full SMAP year **does** convert and publish on this
+> machine, so "shape ② covers 2017 only" is superseded. The `T = 5`
+> prediction is accurate to 0.4%, so the fit itself is sound — it is
+> the extrapolation to a year that fails, because the cost at `T = 365`
+> is the pair of dense output arrays rather than anything that keeps
+> growing per day. What actually bounds a full SMAP year is wall time,
+> ~1.8 h, of which ~95 min is provenance hashing 246 GB of HDF5.
+> Measurements and the full corrections log:
+> [`docs/performance-envelope.md`](../performance-envelope.md). The
+> NSMC and FY-3 rows stand.
+
 Against ~25 GB usable, so a plain *yearly* NSMC or SMAP convert does not
 fit. Yearly **validation** does: a satellite × satellite `align` is
 `(365, N)·9 B ≈ 5.3 GB`, and every ISMN-referenced `align` is

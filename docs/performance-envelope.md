@@ -1,0 +1,327 @@
+# Performance envelope
+
+Where the memory and wall-time numbers for this campaign came from, what
+they do and do not cover, and which of them have been overturned since
+they were first written.
+
+The authoritative sources for the *design* these numbers justify are
+[ADR-0043](decisions/0043-convert-time-axis-merge.md) and
+[`docs/intent/full-archive-validation-campaign.md`](intent/full-archive-validation-campaign.md).
+This file is the measured record. Where the two disagree, this file is
+newer and the disagreement is listed in [Corrections](#corrections).
+
+## The machine
+
+Every figure below was measured on one machine, and the models do not
+transfer to another without re-measurement:
+
+| | |
+|---|---|
+| RAM | 31.9 GB total, ~26 GB free at the start of a campaign |
+| Data volume `F:` | network-backed, **~43 MB/s cold**, ~1 216 GB free |
+| Source archive | SMAP L3 enhanced 9 km: 1 114.5 GB, 1 793 files, mean 636.5 MB |
+| OS | Windows |
+
+The `F:` bandwidth is the single most load-bearing fact on this page and
+it is *not* something the models below capture. It is also fixed: see
+[Concurrency does not help](#concurrency-does-not-help).
+
+## Methodology: how peak RSS is measured
+
+Every peak-RSS figure is **self-reported by the child process**,
+via `PROCESS_MEMORY_COUNTERS`:
+
+- `presets/run_convert.ps1`, `presets/run_validate.ps1` and the convert
+  loop in `presets/run_full_archive.ps1` each generate a small
+  `memrun.py` wrapper.
+- The wrapper calls `GetProcessMemoryInfo(k32.GetCurrentProcess(), …)`
+  from `psapi` and reads `PeakWorkingSetSize`, then prints
+  `PEAK_RSS_MB=` and `WALL_S=` to stderr alongside the wrapped call.
+- The module itself is invoked through `runpy.run_module`, so the
+  measurement covers exactly the work being measured rather than a
+  parent shell's approximation of it.
+
+**Why not `Start-Process -PassThru`.** That pattern reads the *wrong
+process*. `Start-Process -PassThru` returns a handle to the process it
+launched — for a `pwsh` runner that is the shell, whose peak working set
+is a few tens of MB and which is still alive at the moment you sample
+it. Polling it yields the shell's memory, not the converter's, and the
+shell typically exits before the peak is ever observed. The
+self-report approach cannot drift from its subject because the subject
+is the thing asking.
+
+A consequence worth stating: **`PEAK_RSS_MB` is a peak, not a
+resident set.** Where this document and the task log disagree about a
+memory figure, check which one was being reported. The 2018 SMAP
+figures in [Corrections](#corrections) are `resident`, taken by
+sampling mid-run because the run had not finished.
+
+## Convert: memory
+
+Measured at `N = 1 608 531` land pixels (ADR-0035's frozen M09 grid),
+`peak ≈ intercept + slope · T` MB:
+
+| product | model | at `T = 365` |
+|---|---|---|
+| NSMC (`envi_bsq`) | `936 + 74.2·T` | 28.0 GB |
+| FY-3 (`geotiff_strip`) | `397 + 62.7·T` | 23.3 GB |
+| SMAP (`hdf5_smap`) | `539 + 132.6·T` | 48.9 GB |
+
+**The SMAP row is wrong, and it is wrong in the useful direction.** See
+[SMAP full-year](#smap-full-year-the-model-that-predicted-oom-is-wrong).
+The NSMC and FY-3 rows have not been re-measured since and are believed
+accurate; NSMC's 14-year campaign converted at peaks up to
+**24 304.9 MB** with `T = 365`, which is 24.3 GB against the model's
+28.0 GB — the model over-predicts by ~15% at the top end, i.e. it is
+conservative in the right direction.
+
+### Why peak RSS is linear in `T`
+
+`write_dataset_zarr` receives fully-realised arrays
+(`tools/convert/src/next_qa4raster_convert/writer.py`), and the readers
+hold every decoded timestep while they build them. Nothing streams, so
+peak memory scales with the number of timesteps converted and is
+independent of how much disk is free. That is the ceiling ADR-0043
+exists to break, and `merge` (ADR-0043's decision) is the escape.
+
+### `chunk_hint_pixels` changes the chunk *count*, not the array
+
+`var_chunks = (min(T, T_CHUNK), min(N, chunk_hint_pixels))`, so the
+number of chunk files per array is `ceil(N / chunk_hint_pixels)` —
+**independent of `T`**:
+
+| `chunk_hint_pixels` | chunks/array | files for `sm` + `qual` | on-disk size |
+|---:|---:|---:|---:|
+| 4096 (shipped example default) | 394 | 788 | 0.93 GB |
+| 256 (NSMC campaign value) | 6 285 | 12 570 | 0.89 GB |
+
+Both produce essentially the same store size, but 256 writes 16× more
+files, and on a network volume **file-creation overhead dominates**: a
+5-day SMAP convert at 256 spent 213 s of its 230 s creating and writing
+those 12 570 files, against 8 s hashing. A full year writes the same
+12 570 files, just 365× larger, so this is a fixed cost that the year
+length does not amortise.
+
+## SMAP full-year: the model that predicted OOM is wrong
+
+The `539 + 132.6·T` model predicts 48.9 GB for a full year against
+31.9 GB of RAM, and ADR-0043 plus the campaign intent both record the
+conclusion that a yearly SMAP convert does not fit on this machine.
+Task 104 tested that. **It fits — but only just, and not for the
+reason this page first claimed.**
+
+The model is a good fit at small `T` and badly wrong at large `T`:
+
+| `T` | model predicts | observed | |
+|---:|---|---|---|
+| 5 | 1 202 MB | **1 207.2 MB** peak | 0.4% off — the model is sound |
+
+At `T = 365` the model is off by roughly a factor of two, in the
+*unsafe* direction, and the first correction written here understated
+how close the run comes to the limit. An earlier version of this
+section reported the year's peak as 9.4 GB, taken from a *sampling
+observation mid-run* after the read phase had already released its
+buffers — two dense `(365, 1 608 531)` float64 output arrays. That was
+not the peak, and reporting it as one would have been the more
+comfortable mistake.
+
+The real peak occurs **during the read phase**, and is roughly 2.5×
+that. Directly sampled on a live 2018 full-year run:
+
+| | |
+|---|---|
+| RSS at 2 min into the read | 23 407 MB |
+| free physical memory at that moment | **566 MB** |
+| RSS after the read completes (buffers released) | 158 MB |
+
+The mechanism: the reader holds `sm` and `qual` as float32
+`(365, 1 608 531)` matrices — 4.7 GB together — while decoding 365
+HDF5 files, and RSS also carries the per-file decode buffers and the
+executor. The float64 outputs that replace them (9.4 GB) are what the
+earlier post-read sample caught, which is why it looked so much lower.
+
+So the honest statement is: **a full SMAP year needs ~23.4 GB, not
+48.9 GB and not 9.4 GB.** It fits a 31.9 GB machine, but it drives
+free RAM below 600 MB at peak and leaves **no room for a second
+concurrent job**. Quoting 9.4 GB here would have been advice that
+worked right up until the machine stopped responding.
+
+The consequence for the campaign is narrower than first recorded but
+still real: **shape ② is not blocked on memory** for 2018–2021. It is
+bounded by wall time, and by running one convert at a time.
+
+### What a full SMAP year actually costs
+
+A full year re-reads 246 GB during provenance, and that is now the
+dominant cost, not memory.
+
+| step | 5-day convert | full year (2018, live) |
+|---|---|---|
+| read source | ~6 s | **485 s** |
+| write 12 570 chunks | 213 s | see below (same file count, 73× data) |
+| **provenance hash** | **8 s** | **~95 min** (estimated — see below) |
+| total | 230.1 s | ~1.8 h (estimated) |
+
+The hash step is the 95-minute one, and the reason it looks like a hang
+is that it used to be **silent**. SHA-256 itself is nearly free
+(~428 MB/s); the cost is that hashing needs the *whole* HDF5 file
+while the convert reads only a few subdatasets, so every file is
+fetched a second time in full. Whether that hurts depends entirely on
+cache residency, which is why short probes are misleading:
+
+| | |
+|---|---|
+| read, cold | 15.4 s per 674.2 MB → **42.7 MB/s** |
+| read, warm (just read by the same convert) | 8 s per 3.21 GB → **400 MB/s** |
+
+A 5-day convert's 3.21 GB is still cached when its hash runs, so the
+hash costs 8 s and looks free. A full year's 246 GB cannot be cached on
+a 32 GB box, so it is a cold read throughout: 246 GB ÷ 43 MB/s ≈ 95 min.
+
+SPEC-convert.md rev P makes this step report its file count, bytes,
+elapsed and **time remaining** every 64 files, precisely because "wait
+or kill" is the question an operator has at minute 35 and a percentage
+does not answer it. A run killed with no output for 35 minutes is what
+this page's existence is a response to.
+
+**Not fixed:** the 246 GB re-read is inherent to content-hashing whole
+HDF5 files whose data is read partially. Removing it means changing
+what provenance asserts — hashing only the subdatasets read, or hashing
+at ingest — which is a SPEC-convert design question, not a performance
+note. The 95-minute figure is therefore a standing cost, not a
+regression.
+
+### Concurrency does not help
+
+`parallel_io.max_workers` applies to file *loading*; the provenance hash
+runs after the data is written. Measured on 8 real SMAP files, cold,
+with disjoint file sets so neither run inherits the other's cache:
+
+| | |
+|---|---|
+| 8 files, 1 thread | 117.5 s → **43 MB/s** |
+| 8 files, 4 threads | 123.2 s → **42 MB/s** |
+
+The volume has a fixed bandwidth ceiling that does not scale with
+concurrency, so a worker-count knob on the hash step would be a promise
+the storage cannot keep. Parallel hashing was implemented, measured,
+and removed. `TestTheWalkIsNotOversold` in
+`tools/convert/tests/test_provenance_hash_progress.py` pins these
+numbers so the idea is not re-added on intuition.
+
+## Align: memory
+
+`align` holds `(T, N)` on both sides, 9 bytes per element (float64
+value + float64 reference + 1 byte of bookkeeping), so
+`peak ≈ 9 B × T × N`:
+
+| shape | `T` | `N` | peak |
+|---|---:|---:|---:|
+| satellite × satellite | 365 | 1 608 531 | **5.3 GB** |
+| ISMN-referenced | 365 | 8 079 | **~0.24 GB** |
+
+Both fit comfortably. This is why the campaign validates year-by-year
+and does not need `align` to stream.
+
+### `align` rev D: the gather is bounded by chunk width, not `N`
+
+`align_one_pair` does not read the whole comparison array. When the
+spatial identity is `land_pixel_id`, it reads one **column chunk** at a
+time and keeps only the columns the reference actually references
+(`align/writer.py::_gather_columns`). For the 15-year ISMN shape ①
+pair:
+
+| | |
+|---|---|
+| ISMN sensors matched | 8 079 / 8 079 comparison columns |
+| distinct columns referenced | 2 044 |
+| column chunks touched | 962 of 6 283 |
+| full read | 4.70 GB |
+| **gathered read** | **0.72 GB (−84.7%)** |
+| measured peak RSS | **767 MB** (was 4 564.5 MB) |
+
+The saving is **clustering, not sparsity**: the reference touches only
+31% of the columns, but those cluster into 15% of the chunks, so
+chunk-level granularity returns most of the benefit. A second
+comparison on the same store costs ~3 MB more.
+
+## Validate: wall time
+
+`peak_wall ≈ 781 + 24·T` seconds. Across the 15-year shape ① campaign
+the measured range was **35–54 s** per year at peak RSS 762–768 MB,
+which is far below the model — the model was fitted on the heavier
+pre-rev-D `align` path and validate now runs against the gathered read
+above.
+
+## Choosing a slice length
+
+Two linear fits of the same quantity exist in this repo, they agree at
+`T = 30`, and they disagree badly at `T = 365`. Use the peak model.
+
+| fit | NSMC | at `T = 365` |
+|---|---|---|
+| peak model (`intercept + slope·T` MB) | `936 + 74.2·T` | 28.0 GB |
+| slice formula (`400 MB + T·MB/day`) | `400 + 92.7·T` | 34.2 GB |
+
+Both reproduce the measured 30-day NSMC peak of 3 181 MB exactly, which
+is why the disagreement went unnoticed: they are two lines through one
+point with different slopes, and the campaign only ever ran 30-day
+slices while it was deciding. Against the 14-year campaign's actual
+**24 304.9 MB** peak the peak model is ~15% conservative and the slice
+formula ~41% conservative. The peak model wins because it errs less, and
+because at large `T` a 41% over-estimate is the difference between a run
+that fits and one that does not.
+
+Inverting the peak model for a RAM budget `B` gives
+`T ≤ (B − intercept) / slope`:
+
+| product | model | `T` for 8 GB | for 16 GB | for 24 GB | `T = 365` |
+|---|---|---:|---:|---:|---:|
+| NSMC | `936 + 74.2·T` | 97 | 208 | 318 | 28.0 GB ✓ |
+| FY-3 | `397 + 62.7·T` | 124 | 254 | 385 | 23.3 GB ✓ |
+| SMAP | `539 + 132.6·T` | 57 | 119 | 181 | **48.9 GB ✗ — model invalid, see above** |
+
+The SMAP row's large-`T` column should not be used: that model is the
+one Task 104 disproved. A full SMAP year is known to need ~23.4 GB
+(measured), so the honest SMAP entry is "a year fits at 8 GB of *slice*
+budget only because a year is not a slice" — the real SMAP constraint
+is that the year is indivisible here and peaks at 23.4 GB on the read.
+
+**A 90-day (quarter) slice remains the safe default on this box** for
+everything that goes through the full-archive slice path. That advice is
+unaffected by the corrections above: slicing is about memory, and the
+corrected SMAP finding is that a *year* fits too — it costs ~1.8 h of
+wall time, which is a different budget question from a memory one.
+
+## Corrections
+
+Recorded so a future reader does not re-learn them.
+
+| what was recorded | status | by |
+|---|---|---|
+| SMAP full-year convert does not fit (48.9 GB predicted vs 31.9 GB RAM) | **wrong** — it fits, at ~23–25 GB rather than 48.9 GB; the linear model does not hold to `T = 365` | Task 104 |
+| "one chunk width OOMs and the other hangs" | **wrong** — 4096 OOMs materialising the dense output and never reaches the slow step; 256 was slow, not hung | Task 104 |
+| a convert that writes every chunk then never returns | **wrong** — it was hashing, silently, for ~95 min | Task 104 |
+| a failed convert does not resume | **wrong but explainable** — the hash cache lives in the output tmp dir, which is deleted when the run does not finish | Task 104 |
+| shape ② covers 2017 only on this machine | **superseded** — 2018–2021 are bounded by wall time and by not running two jobs at once, not by memory | Task 104 |
+| NSMC costs `92.7 MB/day` (`presets/README.md`) | **superseded** — the measured model is `936 + 74.2·T` MB; the per-day form is from a different fit | Task 87 |
+| parallel hashing would cut the provenance cost ~4× | **wrong** — 43 MB/s on 1 thread, 42 MB/s on 4; the volume is the bottleneck | Task 104 |
+
+### Two ways this page has already been wrong
+
+Recorded because both were comfortable mistakes, and both were caught
+only by going back to the measurement rather than reasoning about it.
+
+1. **A sampling observation was reported as a peak.** The 2018 run was
+   observed at 9 392 MB *resident, mid-run, after the read phase* — and
+   that figure was written up as the year's peak before the self-report
+   existed. The actual peak is the read phase, at roughly 2.5× that.
+   Prefer the child's own `PEAK_RSS_MB` over a number sampled by an
+   observer, which is the entire reason the self-report method exists.
+2. **A speedup was claimed and then refuted by the same measurement that
+   seemed to support it.** Parallel hashing first measured at 24× —
+   because the first run had warmed the drive. Re-measured with disjoint
+   file sets it was **1.0×**, and the code was removed. The contaminated
+   run was not a fluke: it was faster in the direction the change was
+   supposed to help, which is exactly when a measurement is most likely
+   to be believed.
