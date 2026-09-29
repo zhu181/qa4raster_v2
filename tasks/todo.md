@@ -7717,6 +7717,34 @@ code now produces:
 Survivors: the 7 stores the committed examples name, plus the 3 campaign
 stores (`ismn_2010_2024`, `nsmc_2017`, `smap_spl3smpe_2017`).
 
+**Restored after the campaign runs (the over-broad delete, put right):**
+
+| regenerated | result | peak RSS | notes |
+|---|---|---:|---|
+| `smap_vs_ismn.zarr` | **24/56** scorable | 112.3 MB | reproduces Task 100's recorded number exactly |
+| `sat_pairwise_2017w01.zarr` | 4 822/1 608 531 fully (1 165 882 with ≥1 metric) | 509.1 MB | 1 053.8 s; result 159.55 MB + aligned 156.21 MB |
+| `sat_tcol_2017w01.zarr` | 76 889/1 608 531 fully | 386.5 MB | 1 140.3 s; result 147.27 MB + aligned 156.21 MB |
+| `nsmc_vs_ismn_2010..2024.zarr` (15) | 1 597 – 2 963 scorable | 762–768 MB | shape ① campaign, see Task 84 |
+| `ismn_vs_nsmc_smap_2017.zarr` | 2 862/8 079 | 770.8 MB | shape ②, see Task 84 |
+
+Still absent **on purpose**: `fy3b_vs_ismn`, `smap_fy3b_vs_ismn` and
+`fy3_all_vs_ismn`. Those are Task 101's three presets; rebuilding them
+as written would reproduce the 0-of-N result Task 101 exists to fix, so
+they stay deleted until the window moves.
+
+**One config-hygiene wart found while checking sizes.**
+`nsmc_vs_ismn_2017_aligned` is 93.92 MB where every other year is
+~46.9 MB. Not a leak: it holds **two** aligned stores, because the
+standalone `presets/validate/nsmc_vs_ismn_2017.json` names its pair
+`nsmc` (`ismn_vs_nsmc.zarr`) while the batch-generated
+`presets/validate/ismn/nsmc_vs_ismn_2017.json` names it `nsmc_2017`
+(`ismn_vs_nsmc_2017.zarr`), and both write the same result path. rev E
+reused each correctly because the recorded input paths and shapes match,
+so nothing is wrong — but the standalone config is superseded by the
+generated one and is a footgun for the next reader. Worth deleting or
+annotating; not done here because it is a `presets/` file and the
+generated set is the one the campaign used.
+
 **I deleted too much.** The filter was a negation
 (`Where-Object { $_.Name -notin $keep }`) applied to the *top level* of
 `F:/DATA/zarr`, and `results` was not in the keep-list, so the whole
