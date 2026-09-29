@@ -7442,9 +7442,10 @@ daily, and confirm the sensor-level sidecar populates correctly at scale.
 
 **Verification:**
 
-- [ ] Manual: read back `N`, the sidecar's distinct networks, the
+- [x] Manual: read back `N`, the sidecar's distinct networks, the
       duplicate-`land_pixel_id` count, and the `time` axis length
       (expect ~5 479 daily rows).
+      `presets/verify_ismn_store.py` — **all checks passed**.
 
 **Dependencies:** 81, 82, 90, 91, 92, 93, 94.
 
@@ -7454,14 +7455,59 @@ daily, and confirm the sensor-level sidecar populates correctly at scale.
 
 **Estimated scope:** M (config + verification).
 
+**Measured (2026-09-29, daily store, `F:/DATA/zarr/ismn_2010_2024.zarr`):**
+
+| | value |
+|---|---|
+| `T` | **5 479** days, 2010-01-01 .. 2024-12-31 |
+| time axis | all midnight UTC, strictly increasing, every gap exactly 1 day |
+| `N` | **15 668** (15 691 discovered − 23 unplaceable) |
+| sidecar rows | 15 668 — agrees with `N` |
+| distinct networks | **83** |
+| distinct `sensor_type` | **236** |
+| distinct `land_pixel_id` | 2 051; 1 676 carry >1 sensor; max **402** on a pixel |
+| distinct `station_id` | 3 138; 2 354 carry >1 sensor; max **34** on a station |
+| observations read | **489 572 770** from 15 691/15 691 files |
+| non-empty day-cells | **22 908 180** of 85 829 972 (26.7%) |
+| peak RSS | **1 273.9 MB** |
+| wall | **7 924.6 s** (2 h 12 m) |
+| store on disk | **0.11 GB** |
+
+**Checkpoint C result: same-band sensors are not collapsed.** The full
+identity key yields **10 540** station-level rows against **6 562** for
+the pre-ADR-0044 key — **3 978 sensors** the narrow key would have
+merged. The concrete example is ARM `Pawhuska`: 34 sensors, all on
+`land_pixel_id=1250239`, distinguished only by depth band and instrument
+(`Hydraprobe II Sdi-12 E`/`S`/`W` at 0.05/0.1/0.2 m, and so on). Under
+the narrow key those 34 collapse to one row.
+
+**Notes worth carrying into the results write-up:**
+
+- **SNOTEL is 3 731 of 15 668 sensors (23.8%)** and SCAN another 2 935
+  (18.7%). Both are cold-climate networks whose soil moisture is strongly
+  snow-influenced. A network-balanced aggregate, not a flat per-sensor
+  mean, is what any headline ISMN number should be built on.
+- **The sampled fill fraction (19.7% over the first 512 columns) is not
+  representative**; the true figure is 26.7% of the full grid. The
+  sample is taken in grid order, and grid order is not density order.
+- **Store is 0.11 GB on disk** against a 0.69 GB dense array — sparse
+  form plus compression, consistent with the 26.7% fill.
+- The daily read took **6 817 s** where the hourly run (Task 91) spent
+  2 h 53 m for the same source at a 24× larger `T`.
+
 ---
 
 ### Checkpoint C — sensor-level ISMN available
 
-- [ ] The all-network ISMN store exists with a sensor-level sidecar.
-- [ ] `reader.py` aggregation works against it and does not collapse
-      same-band sensors.
-- [ ] Pre-change ISMN figures are documented as incomparable.
+- [x] The all-network ISMN store exists with a sensor-level sidecar.
+      `F:/DATA/zarr/ismn_2010_2024.zarr`, 5 479 × 15 668, 83 networks,
+      0.11 GB, verified.
+- [x] `reader.py` aggregation works against it and does not collapse
+      same-band sensors. The identity key yields 10 540 station-level
+      rows against 6 562 for the pre-ADR-0044 key — **3 978 sensors**
+      kept distinct. Extreme case: ARM `Pawhuska`, 34 sensors on one
+      `land_pixel_id`, separated only by depth band and instrument.
+- [x] Pre-change ISMN figures are documented as incomparable.
 - [ ] **Human review.**
 
 ---
