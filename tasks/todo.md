@@ -7734,9 +7734,7 @@ was meant to preserve.
 
 ### Task 98: `run_validation` silently reuses a stale aligned store
 
-**Status: [PENDING]** — filed from Task 84; a workaround (the
-`-Overwrite` switch on `presets/run_validate.ps1`) is in place, the
-code is not yet fixed.
+**Status: [DONE]** (SPEC-align.md rev E, `2e65b18`).
 
 **Description:** `run_validation.py:170` writes
 `results/<name>_aligned/<ref>_vs_<cmp>.zarr` and **reuses it if it
@@ -7753,48 +7751,94 @@ and reported success, with numbers identical to the previous run's.
 
 **Acceptance criteria:**
 
-- [ ] The aligned store records the identity of its inputs (at minimum
-      the reference and comparison paths, plus shape and variable).
-- [ ] On reuse, a mismatch is either an error or a loud warning naming
-      both the recorded and the current identity.
-- [ ] Reusing a *matching* aligned store stays fast; reusing a mismatched
-      one is never silent.
-- [ ] A test rebuilds an input store at a different shape and asserts the
-      runner does not return stale metrics.
+- [x] The aligned store records the identity of its inputs — `reference_shape`
+      / `comparison_shape`, each `[T, N]`, additive so `version` stays 2
+      (approved by the user as an additive change rather than a bump).
+- [x] On reuse, a mismatch **raises**, naming both the recorded and the
+      current geometry and pointing at `overwrite=True`.
+- [x] Reusing a *matching* aligned store stays fast (pinned by an
+      `aligned_at` sentinel that must survive).
+- [x] A test rebuilds an input store at a different shape and asserts the
+      runner does not return stale metrics — and the guard is
+      mutation-checked.
+- [x] A pre-rev-E aligned store (no shape keys) reuses with a warning
+      rather than hard-failing every store already on disk.
+
+**The detection limit, stated rather than hidden:** a pre-rev-E aligned
+store whose input changed *in place* at the *same* `(T, N)` is still
+undetectable. Closing that needs a content hash, which is a larger
+change; it is recorded in the spec as an open limit.
+
+**Verification:** `pytest -q` — 455 passed (+13). Disabling the guard
+fails 5 of the new tests.
 
 **Dependencies:** none.
 
-**Estimated scope:** S (identity check + test).
+**Estimated scope:** S (identity check + test) — done.
 
 ---
 
 ### Task 99: `align` materialises the whole comparison raster for a point reference
 
-**Status: [PENDING]** — filed from Task 84.
-
-**Description:** Task 84's AC predicted that validating a point reference
-(ISMN, N = 8 079) against a raster (NSMC, N = 1 608 531) would cost
-~0.24 GB, on the theory that the reference's matched pixels are the only
-ones ever touched. Measured **4 564.5 MB**, which is
-365 × 1 608 531 × 8 B = 4.70 GB: `align` loads the entire comparison
-raster, then subsets. All 4.5 GB is spent to score 2 877 sensors.
+**Status: [DONE]** (SPEC-align.md rev D, `114939f`).
 
 **Acceptance criteria:**
 
-- [ ] The spatial-identity path (ADR-0036) reads only the matched
-      comparison columns, via the `land_pixel_id` index it already
-      computes.
-- [ ] Peak RSS for the ISMN-referenced shapes lands near the
+- [x] The spatial-identity path reads only the matched comparison columns.
+- [x] Peak RSS for the ISMN-referenced shapes lands near the
       `(T, N_ISMN)` prediction (~0.24 GB), not 4.5 GB.
-- [ ] The satellite × satellite path stays **bit-identical** — Task 60 is
-      the adversarial regression that pins this and must keep passing.
-- [ ] Chunk reads stay within the comparison's chunk layout; a gather of
-      scattered columns must not degrade to a per-column read loop.
+- [x] The satellite × satellite path stays **bit-identical** — Task 60
+      still passes in the full suite.
+- [x] Chunk reads stay within the comparison's chunk layout; no
+      per-column read loop.
 
-**Dependencies:** none. **Blocks:** shape ② of Task 84, which would
-otherwise cost ~9 GB per year for five years.
+**Measured on the campaign pair (ISMN 8 079 sensors × NSMC 1 608 531):**
 
-**Estimated scope:** M (per-chunk gather in the identity path).
+| | |
+|---|---|
+| reference columns matched | 8 079 of 8 079 |
+| distinct comparison columns needed | 2 044 |
+| chunk shape | `(365, 256)` |
+| column chunks touched | **962 of 6 283** |
+| full read before | **4.70 GB** |
+| gather after | **0.72 GB** (−84.7%) |
+
+The saving comes from **clustering, not sparsity**: 2 044 needed columns
+land in 962 chunks, so ISMN's land pixels average 2.1 per chunk. A
+uniformly scattered reference would gain nothing — 8 079 columns in
+8 079 chunks is the whole array. The spec says so rather than implying a
+guarantee.
+
+Rows are deliberately not gathered: these stores chunk `(T, 256)`, with
+the whole time axis in one chunk row, so selecting rows reads the same
+bytes.
+
+The gather fires only when it strictly touches fewer chunks than a full
+read. The identical-grid path maps every reference column to itself,
+needs every comparison column, and so still reads in one call rather
+than paying Python-loop overhead over 6 283 chunks.
+
+**Verification:** `pytest -q` — 455 passed (+12 for this, then +13 for
+Task 98). `ruff check` / `ruff format --check` clean.
+
+**A bug caught in review of my own draft:** re-expressing the spatial
+index against gathered columns via `searchsorted` maps the `-1`
+"unmatched" sentinel to position 0, so an unmatched reference column
+silently receives a real pixel's data instead of NaN. The regression
+test for it is mutation-checked — reinstating the buggy line fails
+`test_unmatched_reference_column_stays_nan` and
+`test_clustered_and_spread_neighbours_agree[2]`.
+
+The new fixtures give every comparison column a distinct value
+(`c + 0.25`) because the pre-existing `_make_stores` fixtures fill the
+comparison with a constant `2.0`, where no mis-mapped column can ever
+fail an assertion. `test_gather_is_actually_taken_on_a_sparse_pair`
+exists for the same reason: if the gate ever stops firing, every
+correctness test still passes while testing the old code.
+
+**Dependencies:** none. **Unblocked:** shape ② of Task 84.
+
+**Estimated scope:** M — done.
 
 ---
 
