@@ -1478,6 +1478,75 @@ Decisions resolved by user confirmation during draft review:
   sent the diagnosis after the reader instead of the converter. It now
   reports the converted `N`.
 
+- **rev P (2026-09-30, Task 104):** The `.q4r/source.json`
+  `source_file_hashes` step now **reports progress**. The provenance
+  record itself is unchanged.
+
+  The defect was found by a convert that *looked* hung. A full-year SMAP
+  L3 convert writes all 12 570 data chunks and then sits silent for well
+  over half an hour — CPU at 18% of one core, no disk activity —
+  indistinguishable from a hang. It is not hung. It is re-reading every
+  source file to hash it, and it does that **after** the data is
+  written, so there is nothing on screen to say so.
+
+  Measured, SMAP L3 enhanced 9 km on this machine (F: network-backed
+  volume, 1 114.5 GB over 1 793 files, mean 636.5 MB):
+
+  | | |
+  |---|---|
+  | one source file | 674.2 MB |
+  | read, cold (never touched) | 15.4 s → 42.7 MB/s |
+  | read, warm (just read by the convert) | 8 s / 3.21 GB → 400 MB/s |
+  | SHA-256 over 656 MB | ~1.5 s (≈428 MB/s) |
+  | 8 files, 1 thread, cold | 117.5 s → 43 MB/s |
+  | 8 files, 4 threads, cold | 123.2 s → 42 MB/s |
+
+  Three things follow.
+
+  **SHA-256 is not the cost.** Hashing needs the *whole* file, while an
+  HDF5-SMAP convert reads only a few subdatasets, so the file is fetched
+  a second time in full. For a full year that is 365 × 674 MB ≈
+  **246 GB**.
+
+  **Whether that re-read is cheap depends entirely on cache
+  residency**, which is what makes the symptom so confusing. A 5-day
+  convert's 3.21 GB is still in cache when the hash runs, so hashing
+  costs 8 s and looks free. A full year's 246 GB cannot be, and at the
+  cold 43 MB/s it is ≈ **95 minutes** against ~6 minutes of actual
+  data conversion — ~94% of the run's wall time, reported as nothing.
+  The two regimes are the same code.
+
+  **The volume does not scale with concurrency.** 1 thread reads at
+  43 MB/s and 4 threads at 42 MB/s. Parallelising this walk was
+  implemented, measured, and removed; there is a fixed bandwidth
+  ceiling, so a worker-count knob would be a promise the storage
+  cannot keep. `TestTheWalkIsNotOversold` pins that measurement so the
+  idea is not re-added on intuition.
+
+  A fourth cost is worth separating out, because it is easy to
+  misattribute to hashing. At `chunk_hint_pixels: 256` the chunk
+  **count** is `1 608 531 / 256 × 2 arrays` = **12 568 files
+  regardless of how many days the store covers**, and a 5-day probe
+  spent 213 s of its 230 s writing them, against 8 s hashing. A full
+  year writes those same 12 568 files just 73× larger, so file-creation
+  overhead is a fixed cost the year length does not amortise.
+
+  **The change is one thing: it reports itself.** A line naming the
+  file count and bytes before the walk, then a line every 64 files with
+  files done, bytes done, elapsed, and **time remaining**. The estimate
+  is the point — the operator's question at minute 35 is "wait or
+  kill", and a percentage does not answer it while an ETA does. A
+  cache-hit run says so instead of staying silent, and
+  `idempotency: "off"` announces itself as a guaranteed full re-read.
+
+  **What this does not fix, stated rather than left implied.** The
+  246 GB re-read is inherent to hashing whole HDF5 files whose data is
+  read partially. Removing it means changing what provenance asserts —
+  hashing only the subdatasets actually read, or hashing at ingest —
+  which changes the `source_file_hashes` contract and is deliberately
+  **not** done here. A full-year SMAP convert still takes ~95 minutes;
+  it now tells you so, every 64 files, with a finish time.
+
 - **rev O (2026-09-30):** fixes a filter that silently accepted every
   file (Task 96). **This one contaminated the ISMN reference store.**
 

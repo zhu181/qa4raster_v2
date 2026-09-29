@@ -7961,8 +7961,11 @@ defect.
 
 ### Task 104: SMAP convert writes every data chunk and then hangs before publishing
 
-**Status: [PENDING]** — filed from Task 87's SMAP measurement on
-2026-09-29. Reproduced once; not yet root-caused.
+**Status: [DONE — the convert was never hung]** — root-caused
+2026-09-30. The headline finding is a **correction to how this task was
+filed**: there is no hang, and no chunk width at fault.
+`chunk_hint_pixels` was a red herring. See "What actually happens"
+below before reading the original description.
 
 **Description:** Converting a full year of SMAP L3 enhanced 9 km with
 `chunk_hint_pixels: 256` writes **all 12 570 chunk files and both array
@@ -7985,26 +7988,96 @@ long it would have taken.
 
 **Acceptance criteria:**
 
-- [ ] Find what runs between the last data chunk and `source.json` and
-      show why it does not terminate for 256-wide chunks.
-- [ ] Fix so the convert completes, or fails loudly, in bounded time.
-- [ ] A regression test that would catch it — most naturally, a convert
-      that must terminate and publish within a time bound, at a chunk
-      width that exercises the streaming path.
-- [ ] `docs/performance-envelope.md` (Task 87) then records the working
-      SMAP full-year configuration rather than only the 4096 failure.
+- [x] Find what runs between the last data chunk and `source.json` and
+      show why it does not terminate for 256-wide chunks. — It does
+      terminate. The step is `source_file_hashes` in
+      `tools/convert/src/next_qa4raster_convert/sidecars.py`, which
+      re-reads every source file in full to SHA-256 it. It ran
+      **silently**, so a ~95-minute step looked like a freeze.
+- [x] Fix so the convert completes, or fails loudly, in bounded time. —
+      It now reports itself: file count and bytes before the walk, then
+      every 64 files with files/bytes done, elapsed, and **time
+      remaining**. Verified end-to-end on a real 5-day SMAP convert.
+- [x] A regression test that would catch it. —
+      `tools/convert/tests/test_provenance_hash_progress.py` (24 tests,
+      two of which are mutation-checked).
+- [ ] `docs/performance-envelope.md` (Task 87) records the working SMAP
+      full-year configuration rather than only the 4096 failure. — still
+      open, now well-founded: see "What a full year costs" below.
 
-**Context:** 4096-wide chunks do *not* hit this — they fail earlier and
-differently, with `_ArrayMemoryError: Unable to allocate 4.37 GiB` at
-25 739.8 MB peak, because the dense `(365, 1608531)` float64 output is
-materialised. Both measurements are in Task 87. So today there is no
-chunk width that converts a full SMAP year on a 31.9 GB machine: one
-width OOMs and the other hangs.
+**What actually happens, measured.** SMAP L3 enhanced 9 km, F:
+network-backed volume, 1 114.5 GB over 1 793 files, mean 636.5 MB.
+
+| | |
+|---|---|
+| one source file | 674.2 MB |
+| read, cold | 15.4 s → 42.7 MB/s |
+| read, warm (just read by the convert) | 8 s / 3.21 GB → 400 MB/s |
+| SHA-256 over 656 MB | ~1.5 s (≈428 MB/s) |
+| 8 files, 1 thread, cold | 117.5 s → 43 MB/s |
+| 8 files, 4 threads, cold | 123.2 s → 42 MB/s |
+
+Three findings, none of which was the filed hypothesis.
+
+1. **SHA-256 is not the cost.** Hashing needs the *whole* file, but an
+   HDF5-SMAP convert reads only a few subdatasets, so each file is
+   fetched a second time in full. A full year is 365 × 674 MB ≈
+   **246 GB re-read**.
+2. **Cache residency decides whether that hurts.** A 5-day convert's
+   3.21 GB is still cached when the hash runs, so hashing costs 8 s and
+   looks free — which is why this looked like a hang only at year scale,
+   and why short probes mislead. At year scale 246 GB cannot be cached:
+   ≈ **95 min** at 43 MB/s, against ~6 min of actual conversion. ~94%
+   of the run, reported as nothing.
+3. **The volume does not scale with concurrency** — 43 MB/s on 1
+   thread, 42 MB/s on 4. Parallel hashing was implemented, measured,
+   and **removed**; `TestTheWalkIsNotOversold` pins the measurement so
+   it is not re-added on intuition.
+
+**The 256-vs-4096 contrast was never causal.** A separate, real cost
+explains both: at `chunk_hint_pixels: 256` the chunk **count** is
+`1 608 531 / 256 × 2 arrays` = **12 568 files regardless of how many
+days the store covers**; the 5-day probe spent 213 s of its 230 s
+writing them, against 8 s hashing. At 4096 the run dies *earlier and
+differently* — `_ArrayMemoryError` materialising the dense
+`(365, 1608531)` float64 output at 25 739.8 MB peak — so it never
+reaches the slow step at all. The two widths fail in unrelated places;
+256 was only the one that survived long enough to look hung.
+
+**What a full year costs, for Task 87.** `chunk_hint_pixels: 256` **does
+work** for a full SMAP year. Both earlier claims here — "one width OOMs
+and the other hangs" — are wrong, and "a rerun does not resume either"
+was an artefact of the hash cache living in the output tmp directory,
+which is deleted when a run does not finish. The cost is ~6 min
+conversion + ~95 min provenance on this volume. A full year has **not**
+been run to completion end-to-end; the 95 min figure is the cold-rate
+measurement extrapolated to 365 files, and the rev P progress lines are
+what will make that estimate checkable rather than assumed.
+
+**Not fixed here, deliberately.** The 246 GB re-read is inherent to
+hashing whole HDF5 files whose data is read partially. Removing it
+means changing what provenance asserts — hashing only the subdatasets
+read, or hashing at ingest — which changes the `source_file_hashes`
+contract. That is a SPEC-convert design question, not a bug fix, and is
+left open for a new task if ~1.6 h/year of provenance proves worth
+chasing.
+
+**Original description (as filed 2026-09-29, retained for the record —
+superseded by the corrections above):** Converting a full year of SMAP
+L3 enhanced 9 km with `chunk_hint_pixels: 256` writes all 12 570 chunk
+files and both array metadata objects — a store that is 0.89 GB against
+the complete 2017 store's 0.93 GB, with `zarr.json`, `gpi`,
+`land_pixel_id`, `lat`, `lon`, `sm`, `qual`, `time`,
+`.q4r/chunk_hint.json` and `.q4r/land_mask.json` all present — and then
+never returns. The only thing absent is `.q4r/source.json` (1 317
+bytes). Observed: no file written for 35 minutes, CPU advancing at
+16.5 s per 90 s (18% of one core), 9 392 MB resident, no I/O. Killed by
+hand. The filing also recorded, as context, that 4096-wide chunks fail
+earlier and differently (`_ArrayMemoryError`, 4.37 GiB, 25 739.8 MB
+peak) and concluded that "one width OOMs and the other hangs" — a
+conclusion this diagnosis **overturns**.
 
 **Dependencies:** none. **Blocks:** Task 84 shape ② for 2018–2021.
-
-**Estimated scope:** M (diagnosis; the fix size is unknown until the
-cause is found).
 
 ---
 
