@@ -7512,6 +7512,122 @@ the narrow key those 34 collapse to one row.
 
 ---
 
+### Task 100: The shipped shape-② example scored 0 of 56 stations on a COSMOS winter week
+
+**Status: [DONE for `validate_smap_ismn.json`; [PENDING] for the other
+three ISMN-referenced presets** (Task 101).
+
+**Description:** `examples/from_F_DATA/validate_smap_ismn.json` ran clean
+(exit 0) and scored **nothing**: `0/56 pixels fully scorable`. Not a
+crash, not a warning — a successful run with an empty result, which is
+the worst shape a failure can take in a shipped example.
+
+**Cause:** the preset's window, `2017-01-01 … 2017-01-07`. Two
+independent thinnesses, measured on the aligned store:
+
+| window | ISMN station-days | SMAP station-days | both |
+|---|---:|---:|---:|
+| 2017-01-01 … 07 | 72 / 392 | 98 / 392 | 29 |
+| 2017-07-01 … 07 | 175 / 392 | 178 / 392 | 82 |
+| 2017-07-01 … 14 | 351 / 784 | 373 / 784 | 173 |
+
+1. **January is COSMOS's annual minimum.** A US network at its
+   snow-season low: 72 of 392 possible station-days carry quality-`G`
+   data, against 351 of 784 over a July fortnight.
+2. **SMAP L3 clears its quality mask on ~4 of 7 days** at most of these
+   pixels, independent of season. ADR-0039 scores a station on the days
+   *both* sides have data with a floor of **5**, so the best January
+   station reached 4 joint days and nothing could be scored.
+
+The first is fixable by season. The second is not fixable by season at
+all — it needs a **longer** window, which is why moving to July alone
+only got 1/56: July 1–7 still left most stations at 4 joint days.
+
+**What changed:**
+
+- New `convert_smap_l3_summer.json` → `smap_spl3smpe_2017_s27.zarr`,
+  `2017-07-01 … 2017-07-14`. It exists **only** to serve shape ②; the
+  `sat × sat` presets keep the January week so the README's coverage
+  table stays reproducible.
+- `validate_smap_ismn.json` re-pointed to that store and window.
+- `convert_ismn.json` gained `time_aggregation: "daily"`.
+
+**Result: 24 of 56 stations scorable**, all five metrics, over 14 days.
+
+| metric | median | min | max |
+|---|---:|---:|---:|
+| pearson_r | +0.4385 | −0.5956 | +0.9934 |
+| spearman_r | +0.4286 | −0.9000 | +1.0000 |
+| bias | +0.0142 | −0.0527 | +0.2476 |
+| rmsd | +0.0561 | +0.0094 | +0.2532 |
+| ubrmsd | **+0.0334** | +0.0060 | +0.0689 |
+
+A median ubRMSD of 0.033 m³/m³ sits just under SMAP's own 0.04 target,
+which is the expected result against COSMOS — the gravimetric network
+SMAP is itself calibrated and validated against. A number in the right
+band is the proof that the window is now representative rather than
+merely non-empty.
+
+**Verification:**
+
+- [x] `python -m next_qa4raster validate examples/from_F_DATA/validate_smap_ismn.json`
+      → 24/56, all five metrics finite
+- [x] `ruff check tools/convert/` clean
+- [x] `python -m pytest tools/convert/tests/ -q` — 210 passed
+- [x] `python -m pytest -q` — 430 passed (root)
+
+**Implementation notes:**
+
+- **The first diagnosis was wrong twice.** I assumed the
+  re-windowing-to-July would fix it and ran a 7-day July window; it
+  scored 1/56, because SMAP's 4-of-7 availability is the binding
+  constraint, not the season. The number that settled it was the
+  per-station joint-day histogram: 54 of 56 pixels *were* matched, so
+  the spatial join was fine, and the shortfall was purely temporal.
+- I wrote a placeholder row into the README's overlap table and only
+  caught it because I measured the real figures before committing. The
+  placeholders (372/380/219) were wrong; the measured values are
+  351/373/173. **A table in a spec or README is a claim, and a guessed
+  number in a claim is worse than an empty cell.**
+- The example's own 1.03 % out-of-range values turned out to have a
+  *different* cause from the all-networks store's 44 %: COSMOS's
+  flagged-out rows (`C02,C03,M` up to 6.9880, `C01,M` down to −0.4150)
+  leaking through the **rev M `_accepts_flag` gap**, not the rev O
+  variable filter — every COSMOS file in 0–0.2 m is an `sm` file, so
+  COSMOS's `N` never moved from 56. Two defects, one visible in the
+  campaign store and one in the example store, distinguished by
+  whether `N` changed.
+
+---
+
+### Task 101: three ISMN-referenced example presets still use the COSMOS winter week
+
+**Status: [PENDING]** — filed from Task 100.
+
+**Description:** `validate_fy3b_ismn.json`, `validate_smap_fy3b_ismn.json`
+and `validate_fy3_all_ismn.json` still point at `2017-01-01 … 2017-01-07`
+and will score at or near zero for the same reason `validate_smap_ismn.json`
+did. Each needs its comparison re-windowed onto a growing-season
+fortnight, which means a new convert per product (FY-3B 2017 July,
+FY-3C 2017 July, and FY-3B + FY-3C for the multi-comparison preset).
+
+**Acceptance criteria:**
+
+- [ ] A July-2017 fortnight convert exists for FY-3B and FY-3C, or a
+      documented reason one product cannot be re-windowed.
+- [ ] Each of the three presets scores a non-trivial number of stations
+      and its median ubRMSD lands in a plausible band.
+- [ ] The README's expected-output table and order-to-run list cover the
+      new configs.
+- [ ] A note states which presets use which window and why, so the next
+      person does not "fix" the sat × sat week by accident.
+
+**Dependencies:** 100.
+
+**Estimated scope:** S (configs + converts) plus a doc pass.
+
+---
+
 ### Task 98: `run_validation` silently reuses a stale aligned store
 
 **Status: [PENDING]** — filed from Task 84; a workaround (the

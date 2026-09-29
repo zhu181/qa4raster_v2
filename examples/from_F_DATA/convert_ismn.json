@@ -11,7 +11,8 @@
       "min_depth_m": 0.0,
       "max_depth_m": 0.2,
       "network_filter": ["COSMOS"],
-      "quality_flags": ["G"]
+      "quality_flags": ["G"],
+      "time_aggregation": "daily"
     }
   },
   "time_range": ["2010-01-01", "2018-12-31"],

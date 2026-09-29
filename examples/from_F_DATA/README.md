@@ -95,11 +95,17 @@ distinct land pixels, so `land_pixel_id` is **not unique** on the ISMN
 axis — which is why shape 2 joins on it but keeps one result row per
 station rather than per pixel.
 
+`convert_ismn.json` sets `reader_options.time_aggregation: "daily"`, so
+the ISMN store is a **3 165-day** axis over 2010-01-01..2018-12-31, not
+an hourly one. Daily is what shape 2's `window_hours: 24.0` comparisons
+want, and it is what every satellite product already is.
+
 ## Order to run
 
 ```bash
 # 1. Convert each dataset to per-dataset zarr (paths come from each config).
 python -m next_qa4raster_convert convert --config examples/from_F_DATA/convert_smap_l3.json
+python -m next_qa4raster_convert convert --config examples/from_F_DATA/convert_smap_l3_summer.json
 python -m next_qa4raster_convert convert --config examples/from_F_DATA/convert_fy3b_2010.json
 python -m next_qa4raster_convert convert --config examples/from_F_DATA/convert_fy3c_2017.json
 python -m next_qa4raster_convert convert --config examples/from_F_DATA/convert_fy3d_2018.json
@@ -132,11 +138,55 @@ defaults to `<output.parent>/datasets`, so pass
 > rm -rf F:/DATA/zarr/results/smap_vs_ismn.zarr F:/DATA/zarr/results/smap_vs_ismn_aligned
 > ```
 
+## Two windows, and why
+
+The presets use **two different windows on purpose**:
+
+| window | used by | why |
+|---|---|---|
+| `2017-01-01 … 2017-01-07` | shape ① (sat × sat) | a fixed 7-day slice; the coverage table below is measured on it |
+| `2017-07-01 … 2017-07-14` | shape ② (`validate_smap_ismn.json`) | COSMOS's growing season, and long enough to clear ADR-0039's floor |
+
+Shape ② originally used the January week and scored **0 of 56 stations**,
+which looks like a pipeline failure and is not. The arithmetic over the
+aligned store:
+
+| window | ISMN station-days | SMAP station-days | both |
+|---|---:|---:|---:|
+| 2017-01-01 … 07 | 72 / 392 | 98 / 392 | 29 |
+| 2017-07-01 … 07 | 175 / 392 | 178 / 392 | 82 |
+| 2017-07-01 … 14 | 351 / 784 | 373 / 784 | 173 |
+
+January is COSMOS's annual minimum (a US network at its snow-season
+minimum), and SMAP L3 itself only clears its quality mask on ~4 of 7
+days at most of these pixels. ADR-0039 scores a station on the days
+**both** sides have data, with a floor of 5, so a station needs ≥5 joint
+days: the best January station reached 4. Moving to a fortnight of July
+puts SMAP's typical station at ~8 valid days and the example scores
+**24 of 56 stations**:
+
+| metric | median | min | max |
+|---|---:|---:|---:|
+| pearson_r | +0.4385 | −0.5956 | +0.9934 |
+| spearman_r | +0.4286 | −0.9000 | +1.0000 |
+| bias | +0.0142 | −0.0527 | +0.2476 |
+| rmsd | +0.0561 | +0.0094 | +0.2532 |
+| ubrmsd | +0.0334 | +0.0060 | +0.0689 |
+
+A median ubRMSD of 0.033 m³/m³ sits just under SMAP's 0.04 target,
+which is the expected result against COSMOS — a gravimetric network
+SMAP is itself calibrated and validated against.
+
+`convert_smap_l3_summer.json` exists **only** to serve shape ②. The
+`sat × sat` presets keep the January week so the coverage table below
+stays reproducible.
+
 ## Expected output zarr paths
 
 | Config | Output zarr |
 |---|---|
 | `convert_smap_l3.json` | `F:/DATA/zarr/smap_spl3smpe_2017_w01.zarr` |
+| `convert_smap_l3_summer.json` | `F:/DATA/zarr/smap_spl3smpe_2017_s27.zarr` |
 | `convert_fy3b_2010.json` | `F:/DATA/zarr/fy3b_mwri_2017_w01.zarr` |
 | `convert_fy3c_2017.json` | `F:/DATA/zarr/fy3c_mwri_2017_w01.zarr` |
 | `convert_fy3d_2018.json` | `F:/DATA/zarr/fy3d_mwri_20180101.zarr` |
@@ -264,13 +314,45 @@ already the default; the preset would have to write
 
 Two consequences for these presets:
 
-- **Existing `ismn_cosmos.zarr` is stale and must be re-converted.** The
-  store written before rev H carries the unfiltered series.
+- **`ismn_cosmos.zarr` has been re-converted** (Task 96). The store that
+  predated rev O was built with a `variable_filter` that matched nothing
+  and read the whole archive, and with no `_accepts_flag` check in the
+  fill loop. The rebuilt store is 3 165 × 56 and its values span
+  **0.0000 … 0.5896 m³/m³** with nothing outside physical range. The old
+  one reached 6.9880 and −0.4150, because COSMOS's flagged-out rows
+  (`C02,C03,M` and `C01,M`) were being kept.
 - **Every ISMN figure moves.** The ISMN store is the *reference* in all
   four shape-2 presets, so its filtered time axis sets the aligned
   `n_reference_timesteps`, and per-station sample sizes drop wherever a
   station reported non-`G` data. Do not compare pre-/post-rev-H ISMN
   results.
+
+### COSMOS rows are never a bare `G`
+
+`quality_flags: ["G"]` matches the ISMN **flag** column, which is a
+single comma-joined token. COSMOS writes two columns: the flag
+(`G`, or `C02,C03`, or `C01`) and the provider's original flag (`M`).
+So a good COSMOS row reads `G M` and its parsed flag is exactly `G` — the
+match is equality against `parts[3]`, not a subset test, and a subset
+test would silently drop **100 % of COSMOS** (`G,M` is not ⊆ `{G}`).
+
+Measured over the 56 COSMOS `sm` files in 0–0.2 m:
+
+| flag | observations | value range | kept? |
+|---|---:|---|---|
+| `G,M` | 1 491 835 | 0.0000 … 0.6000 | yes |
+| `D03,M` | 202 370 | 0.0080 … 0.4900 | no |
+| `C03,M` | 85 378 | 0.4040 … 0.6000 | no |
+| `C02,C03,M` | 48 059 | 0.6010 … **6.9880** | no |
+| `C01,M` | 1 859 | **−0.3340** … −0.0010 | no |
+| `C01,D09,M` | 293 | **−0.4150** … −0.0030 | no |
+
+The `C01*` negatives and the `C02*` values above 1.0 are exactly the
+range the pre-fix store exhibited, which is how the two ISMN defects
+were told apart: the variable filter (rev O) hit the all-networks store
+at 44 % contamination, the `_accepts_flag` gap (rev M) hit this one at
+1.1 %, and the COSMOS `N` never moved from 56 because every COSMOS file
+in 0–0.2 m is an `sm` file.
 
 ### ISMN bbox lives in `reader_options.bbox`
 
