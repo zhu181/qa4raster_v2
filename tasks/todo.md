@@ -7961,11 +7961,24 @@ defect.
 
 ### Task 104: SMAP convert writes every data chunk and then hangs before publishing
 
-**Status: [DONE — the convert was never hung]** — root-caused
-2026-09-30. The headline finding is a **correction to how this task was
-filed**: there is no hang, and no chunk width at fault.
+**Status: [DONE — verified end-to-end]** — root-caused and confirmed
+2026-09-30 by a full-year 2018 convert that **completed, exit 0**. The
+headline finding is a **correction to how this task was filed**: there
+is no hang, and no chunk width at fault.
 `chunk_hint_pixels` was a red herring. See "What actually happens"
 below before reading the original description.
+
+**The full-year convert works.** `F:/DATA/zarr/smap_spl3smpe_2018.zarr`,
+365 × 1 608 531, all three sidecars, 365 provenance hash entries, 6 285
+chunks per variable array:
+
+| | |
+|---|---|
+| `PEAK_RSS_MB` | **23 762.3** |
+| wall | **6 168.5 s (1.71 h)** |
+| read | 485 s |
+| write 12 570 chunks | 117 s |
+| provenance hash | **5 562 s (92.7 min)**, 240.19 GB at 43.2 MB/s |
 
 **Description:** Converting a full year of SMAP L3 enhanced 9 km with
 `chunk_hint_pixels: 256` writes **all 12 570 chunk files and both array
@@ -8001,9 +8014,11 @@ long it would have taken.
 - [x] A regression test that would catch it. —
       `tools/convert/tests/test_provenance_hash_progress.py` (24 tests,
       two of which are mutation-checked).
-- [ ] `docs/performance-envelope.md` (Task 87) records the working SMAP
-      full-year configuration rather than only the 4096 failure. — still
-      open, now well-founded: see "What a full year costs" below.
+- [x] `docs/performance-envelope.md` (Task 87) records the working SMAP
+      full-year configuration rather than only the 4096 failure. — done:
+      the 2018 year converted and published, and the envelope carries its
+      measured `PEAK_RSS_MB` 23 762.3, wall 6 168.5 s, and hash
+      5 562 s / 240.19 GB.
 
 **What actually happens, measured.** SMAP L3 enhanced 9 km, F:
 network-backed volume, 1 114.5 GB over 1 793 files, mean 636.5 MB.
@@ -8021,14 +8036,14 @@ Three findings, none of which was the filed hypothesis.
 
 1. **SHA-256 is not the cost.** Hashing needs the *whole* file, but an
    HDF5-SMAP convert reads only a few subdatasets, so each file is
-   fetched a second time in full. A full year is 365 × 674 MB ≈
-   **246 GB re-read**.
+   fetched a second time in full. A full year is **240.19 GB**, and the
+   completed run hashed it in 5 562 s.
 2. **Cache residency decides whether that hurts.** A 5-day convert's
    3.21 GB is still cached when the hash runs, so hashing costs 8 s and
    looks free — which is why this looked like a hang only at year scale,
-   and why short probes mislead. At year scale 246 GB cannot be cached:
-   ≈ **95 min** at 43 MB/s, against ~6 min of actual conversion. ~94%
-   of the run, reported as nothing.
+   and why short probes mislead. At year scale 240.19 GB cannot be
+   cached: **92.7 min at 43.2 MB/s**, against ~10 min of actual
+   conversion. ~86% of the run, previously reported as nothing.
 3. **The volume does not scale with concurrency** — 43 MB/s on 1
    thread, 42 MB/s on 4. Parallel hashing was implemented, measured,
    and **removed**; `TestTheWalkIsNotOversold` pins the measurement so
@@ -8036,7 +8051,7 @@ Three findings, none of which was the filed hypothesis.
 
 **The 256-vs-4096 contrast was never causal.** A separate, real cost
 explains both: at `chunk_hint_pixels: 256` the chunk **count** is
-`1 608 531 / 256 × 2 arrays` = **12 568 files regardless of how many
+`1 608 531 / 256 × 2 arrays` = **12 570 files regardless of how many
 days the store covers**; the 5-day probe spent 213 s of its 230 s
 writing them, against 8 s hashing. At 4096 the run dies *earlier and
 differently* — `_ArrayMemoryError` materialising the dense
@@ -8044,15 +8059,24 @@ differently* — `_ArrayMemoryError` materialising the dense
 reaches the slow step at all. The two widths fail in unrelated places;
 256 was only the one that survived long enough to look hung.
 
+**A second defect, found by the confirming run: the progress cadence
+was count-only, and so still went silent.** A full year's 365 files are
+~658 MB each, so the first progress line at file 64 is 42 GB and
+**15.4 minutes** away. The 2018 run demonstrated it exactly — 921 s
+between its start line and its first tick. Rev P was amended to fire on
+64 files *or* 120 s, because "report more often" is the wrong fix and
+"never exceed 2 minutes of silence" is the guarantee an operator can
+use. `TestTheCadenceIsNotCountOnly` covers it; all three mutations
+(drop-interval, drop-count, drop-final) fail.
+
 **What a full year costs, for Task 87.** `chunk_hint_pixels: 256` **does
 work** for a full SMAP year. Both earlier claims here — "one width OOMs
 and the other hangs" — are wrong, and "a rerun does not resume either"
 was an artefact of the hash cache living in the output tmp directory,
-which is deleted when a run does not finish. The cost is ~6 min
-conversion + ~95 min provenance on this volume. A full year has **not**
-been run to completion end-to-end; the 95 min figure is the cold-rate
-measurement extrapolated to 365 files, and the rev P progress lines are
-what will make that estimate checkable rather than assumed.
+which is deleted when a run does not finish. The cost is ~10 min of
+conversion + ~93 min of provenance on this volume, and **only one such
+convert can run at a time** — the read phase drives free physical memory
+to 566 MB.
 
 **Not fixed here, deliberately.** The 246 GB re-read is inherent to
 hashing whole HDF5 files whose data is read partially. Removing it
@@ -8077,7 +8101,13 @@ earlier and differently (`_ArrayMemoryError`, 4.37 GiB, 25 739.8 MB
 peak) and concluded that "one width OOMs and the other hangs" — a
 conclusion this diagnosis **overturns**.
 
-**Dependencies:** none. **Blocks:** Task 84 shape ② for 2018–2021.
+**Dependencies:** none. **Blocks:** Task 84 shape ② for 2018–2021 —
+**2018 is now done**, so only 2019–2021 remain.
+
+**The confirming run also found a second defect.** Rev P's count-only
+progress cadence still left 15.4 minutes of silence on a full year,
+because 64 of ~658 MB files is 42 GB. Amended to fire on 64 files *or*
+120 s. That is recorded above and committed separately.
 
 ---
 

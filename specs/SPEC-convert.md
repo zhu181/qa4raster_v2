@@ -1505,15 +1505,16 @@ Decisions resolved by user confirmation during draft review:
 
   **SHA-256 is not the cost.** Hashing needs the *whole* file, while an
   HDF5-SMAP convert reads only a few subdatasets, so the file is fetched
-  a second time in full. For a full year that is 365 × 674 MB ≈
-  **246 GB**.
+  a second time in full. For a full year that is **240.19 GB**, the
+  completed 2018 run's own figure.
 
   **Whether that re-read is cheap depends entirely on cache
   residency**, which is what makes the symptom so confusing. A 5-day
   convert's 3.21 GB is still in cache when the hash runs, so hashing
-  costs 8 s and looks free. A full year's 246 GB cannot be, and at the
-  cold 43 MB/s it is ≈ **95 minutes** against ~6 minutes of actual
-  data conversion — ~94% of the run's wall time, reported as nothing.
+  costs 8 s and looks free. A full year's 240.19 GB cannot be, and the
+  completed 2018 run hashed all 365 files in **5 562 s = 92.7 minutes**
+  at 43.2 MB/s, against ~10 minutes of actual data conversion — ~86% of
+  the run's wall time, previously reported as nothing.
   The two regimes are the same code.
 
   **The volume does not scale with concurrency.** 1 thread reads at
@@ -1550,11 +1551,11 @@ Decisions resolved by user confirmation during draft review:
   unconditionally on the last file.
 
   **What this does not fix, stated rather than left implied.** The
-  246 GB re-read is inherent to hashing whole HDF5 files whose data is
+  240.19 GB re-read is inherent to hashing whole HDF5 files whose data is
   read partially. Removing it means changing what provenance asserts —
   hashing only the subdatasets actually read, or hashing at ingest —
   which changes the `source_file_hashes` contract and is deliberately
-  **not** done here. A full-year SMAP convert still takes ~95 minutes;
+  **not** done here. A full-year SMAP convert still takes ~93 minutes;
   it now tells you so, every 64 files, with a finish time.
 
 - **rev O (2026-09-30):** fixes a filter that silently accepted every

@@ -126,13 +126,14 @@ not the peak, and reporting it as one would have been the more
 comfortable mistake.
 
 The real peak occurs **during the read phase**, and is roughly 2.5×
-that. Directly sampled on a live 2018 full-year run:
+that. The 2018 full-year run, which completed, self-reported:
 
 | | |
 |---|---|
-| RSS at 2 min into the read | 23 407 MB |
-| free physical memory at that moment | **566 MB** |
+| **`PEAK_RSS_MB`** | **23 762.3 MB** |
+| free physical memory sampled at the read's high point | **566 MB** |
 | RSS after the read completes (buffers released) | 158 MB |
+| wall, total | **6 168.5 s (1.71 h)** |
 
 The mechanism: the reader holds `sm` and `qual` as float32
 `(365, 1 608 531)` matrices — 4.7 GB together — while decoding 365
@@ -140,7 +141,7 @@ HDF5 files, and RSS also carries the per-file decode buffers and the
 executor. The float64 outputs that replace them (9.4 GB) are what the
 earlier post-read sample caught, which is why it looked so much lower.
 
-So the honest statement is: **a full SMAP year needs ~23.4 GB, not
+So the honest statement is: **a full SMAP year needs 23.8 GB, not
 48.9 GB and not 9.4 GB.** It fits a 31.9 GB machine, but it drives
 free RAM below 600 MB at peak and leaves **no room for a second
 concurrent job**. Quoting 9.4 GB here would have been advice that
@@ -148,19 +149,39 @@ worked right up until the machine stopped responding.
 
 The consequence for the campaign is narrower than first recorded but
 still real: **shape ② is not blocked on memory** for 2018–2021. It is
-bounded by wall time, and by running one convert at a time.
+bounded by ~1.7 h of wall time per year, ~93 min of which is provenance
+hashing, and by running one convert at a time.
 
 ### What a full SMAP year actually costs
 
-A full year re-reads 246 GB during provenance, and that is now the
+A full year re-reads **240.19 GB** during provenance, and that is now the
 dominant cost, not memory.
 
-| step | 5-day convert | full year (2018, live) |
+| step | 5-day convert | full year (2018, completed) |
 |---|---|---|
 | read source | ~6 s | **485 s** |
-| write 12 570 chunks | 213 s | see below (same file count, 73× data) |
-| **provenance hash** | **8 s** | **~95 min** (estimated — see below) |
-| total | 230.1 s | ~1.8 h (estimated) |
+| write 12 570 chunks | 213 s | **117 s** |
+| **provenance hash** | **8 s** | **5 562 s (92.7 min)** |
+| total | 230.1 s | **6 168.5 s (1.71 h)** |
+
+The write step is *cheaper* for a full year than for 5 days, which is
+counter-intuitive until you notice what it is: at
+`chunk_hint_pixels: 256` the chunk count is 12 570 either way, so the
+5-day store pays the same per-file cost for 2 KB chunks while a year
+pays it for 748 KB ones. Per-file overhead, not bytes.
+
+The hash step is the long pole, and its rate is measured rather than
+guessed — the 2018 run's own progress output, at the 64-file mark:
+
+```
+23:03:12  64/365 files, 40.09/240.19 GB, 921s elapsed, 1h 16m left
+```
+
+40.09 GB in 921 s is **43.5 MB/s sustained**, and the run finished all
+365 files in 5 562 s — 92.7 min at 43.2 MB/s. That is a real
+measurement of a real year, not an extrapolation. The store published
+complete: 365 × 1 608 531, all three sidecars, 365 provenance hash
+entries, 6 285 chunks per variable array.
 
 The hash step is the 95-minute one, and the reason it looks like a hang
 is that it used to be **silent**. SHA-256 itself is nearly free
@@ -175,8 +196,9 @@ cache residency, which is why short probes are misleading:
 | read, warm (just read by the same convert) | 8 s per 3.21 GB → **400 MB/s** |
 
 A 5-day convert's 3.21 GB is still cached when its hash runs, so the
-hash costs 8 s and looks free. A full year's 246 GB cannot be cached on
-a 32 GB box, so it is a cold read throughout: 246 GB ÷ 43 MB/s ≈ 95 min.
+hash costs 8 s and looks free. A full year's 240.19 GB cannot be cached on
+a 32 GB box, so it is a cold read throughout: the completed 2018 run
+hashed all 365 files in **5 562 s at 43.2 MB/s ≈ 93 minutes**.
 
 SPEC-convert.md rev P makes this step report its file count, bytes,
 elapsed and **time remaining**, precisely because "wait or kill" is the
@@ -188,12 +210,17 @@ The reporting cadence is dual — 64 files *or* 120 s, whichever comes
 first — and the interval half is load-bearing. A full year's 365 files
 are ~658 MB each, so 64 of them is 42 GB and about 16 minutes at this
 volume's rate. The live 2018 run demonstrated the failure directly: with
-a count-only cadence it sat silent for 7.8 minutes of its 95-minute hash
-before emitting anything. The fix is not "report more often", it is "never
-go longer than 2 minutes without a line", which is a different guarantee
-and the one an operator can actually rely on.
+a count-only cadence it went **15.4 minutes** between its start line and
+its first progress line. The fix is not "report more often", it is
+"never go longer than 2 minutes without a line", which is a different
+guarantee and the one an operator can actually rely on.
 
-**Not fixed:** the 246 GB re-read is inherent to content-hashing whole
+The same run also shows the ETA is worth having: at the 64-file mark the
+reported remaining time was 1 h 16 m against an actual ~88 min total,
+so it was within a few minutes on a 95-minute step. An operator asking
+"wait or kill" at minute 35 gets a usable answer.
+
+**Not fixed:** the 240.19 GB re-read is inherent to content-hashing whole
 HDF5 files whose data is read partially. Removing it means changing
 what provenance asserts — hashing only the subdatasets read, or hashing
 at ingest — which is a SPEC-convert design question, not a performance
@@ -310,7 +337,7 @@ Recorded so a future reader does not re-learn them.
 |---|---|---|
 | SMAP full-year convert does not fit (48.9 GB predicted vs 31.9 GB RAM) | **wrong** — it fits, at ~23–25 GB rather than 48.9 GB; the linear model does not hold to `T = 365` | Task 104 |
 | "one chunk width OOMs and the other hangs" | **wrong** — 4096 OOMs materialising the dense output and never reaches the slow step; 256 was slow, not hung | Task 104 |
-| a convert that writes every chunk then never returns | **wrong** — it was hashing, silently, for ~95 min | Task 104 |
+| a convert that writes every chunk then never returns | **wrong** — it was hashing, silently, for 92.7 min | Task 104 |
 | a failed convert does not resume | **wrong but explainable** — the hash cache lives in the output tmp dir, which is deleted when the run does not finish | Task 104 |
 | shape ② covers 2017 only on this machine | **superseded** — 2018–2021 are bounded by wall time and by not running two jobs at once, not by memory | Task 104 |
 | NSMC costs `92.7 MB/day` (`presets/README.md`) | **superseded** — the measured model is `936 + 74.2·T` MB; the per-day form is from a different fit | Task 87 |
