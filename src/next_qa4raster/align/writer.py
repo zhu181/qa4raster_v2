@@ -128,6 +128,44 @@ def _resolve_spatial_columns(
     )
 
 
+def _gather_columns(zarr_arr, need: np.ndarray) -> np.ndarray:
+    """Read ``zarr_arr`` restricted to the columns in ``need``.
+
+    ``need`` must be a sorted 1-D array of column indices, all valid.
+    Returns an ``(T, need.size)`` array whose column ``j`` is column
+    ``need[j]`` of ``zarr_arr``.
+
+    Reads a whole column-chunk at a time and keeps only the requested
+    columns out of it, so the bytes handed to NumPy are the bytes a full
+    read would have produced -- the result is bit-identical, not merely
+    close. Reading chunk-at-a-time is what makes the saving: these stores
+    chunk ``(T, 256)``, so a handful of scattered pixels costs whole
+    256-column blocks, not single-column reads.
+
+    Only the column axis is gathered. These stores put the entire time
+    axis in one chunk row, so selecting rows would not avoid reading
+    anything.
+    """
+    n_time, n_cols = zarr_arr.shape
+    chunk_cols = int(zarr_arr.chunks[1])
+    out = np.empty((n_time, need.size), dtype=zarr_arr.dtype)
+
+    chunk_id = need // chunk_cols
+    uniq, inverse = np.unique(chunk_id, return_inverse=True)
+    for k, cid in enumerate(uniq):
+        lo = int(cid) * chunk_cols
+        hi = min(lo + chunk_cols, n_cols)
+        block = np.asarray(zarr_arr[:, lo:hi])
+        members = inverse == k
+        out[:, members] = block[:, need[members] - lo]
+    return out
+
+
+def _n_column_chunks(zarr_arr) -> int:
+    n_cols = int(zarr_arr.shape[1])
+    return -(-n_cols // int(zarr_arr.chunks[1]))
+
+
 def _pkg_version() -> str:
     from next_qa4raster import __version__
 
@@ -313,12 +351,41 @@ def write_aligned_pair(
     win_ns = int(float(window_hours) * 3_600_000_000_000)
     best = nearest_indices(ref_time_ns, cmp_time_ns, win_ns)
 
-    cmp_values = np.asarray(comparison_zarr[variable][:])  # (T_cmp, N_cmp)
-    cmp_flag = (
-        np.asarray(comparison_zarr[f"{variable}_flag"][:])
-        if f"{variable}_flag" in comparison_zarr.array_keys()
-        else None
+    # Read the comparison, restricted to the columns the spatial index
+    # actually points at (rev D, Task 99). On a point-reference pair the
+    # index is sparse -- 2 044 of 1 608 531 columns for the 2017 ISMN x
+    # NSMC campaign -- and reading the whole array to then subset it cost
+    # 4.70 GB to score 2 877 sensors. The gather is used only when it
+    # strictly touches fewer chunks than a full read; the identical-grid
+    # path needs every column, so it still reads in one call rather than
+    # looping over 6 283 chunks.
+    cmp_arr = comparison_zarr[variable]
+    need_cols = np.unique(cmp_col[cmp_col >= 0])
+    use_gather = (
+        spatial_mode == SPATIAL_MODE_LAND_PIXEL_ID
+        and need_cols.size > 0
+        and need_cols.size < cmp_arr.shape[1]
+        and np.unique(need_cols // int(cmp_arr.chunks[1])).size < _n_column_chunks(cmp_arr)
     )
+    if use_gather:
+        cmp_values = _gather_columns(cmp_arr, need_cols)
+        # Re-express the spatial index against the gathered columns,
+        # keeping -1 for unmatched references. The -1 is load-bearing:
+        # the NaN-fill below keys off it, and mapping it through
+        # searchsorted would silently hand those columns whatever
+        # sits at gathered position 0.
+        remapped = np.full(cmp_col.shape, -1, dtype=np.int64)
+        matched = cmp_col >= 0
+        remapped[matched] = np.searchsorted(need_cols, cmp_col[matched])
+        cmp_col = remapped
+    else:
+        cmp_values = np.asarray(cmp_arr[:])  # (T_cmp, N_cmp)
+
+    if f"{variable}_flag" in comparison_zarr.array_keys():
+        flag_arr = comparison_zarr[f"{variable}_flag"]
+        cmp_flag = _gather_columns(flag_arr, need_cols) if use_gather else np.asarray(flag_arr[:])
+    else:
+        cmp_flag = None
 
     # Apply the spatial index to the comparison's columns. A reference
     # pixel with no counterpart becomes a NaN column for every row;

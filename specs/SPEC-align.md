@@ -875,6 +875,52 @@ Decisions resolved by user confirmation during draft review:
 
 ## Changelog
 
+- **rev D (2026-09-30, Task 99):** Makes the `land_pixel_id` path read
+  **only the comparison columns it needs**, instead of materialising the
+  whole comparison array and subsetting afterwards. No output change;
+  this is purely a memory contract.
+
+  Rev C resolved the join — it computes, for each reference column, the
+  comparison column that matches — and then threw that information away
+  at the read:
+
+  ```python
+  cmp_values = np.asarray(comparison_zarr[variable][:])  # (T_cmp, N_cmp)
+  ...
+  cmp_values = cmp_values[:, safe_col]                   # then subset
+  ```
+
+  For a point reference this is the wrong order. Measured on the Task 84
+  campaign (ISMN 2010–2024, 8 079 sensors × 1 608 531 NSMC pixels):
+
+  | | |
+  |---|---|
+  | reference columns matched | 8 079 of 8 079 |
+  | distinct comparison columns needed | 2 044 |
+  | comparison chunk shape | `(365, 256)` |
+  | distinct column chunks touched | **962** of 6 283 |
+  | full read (today) | **4.70 GB** |
+  | chunked gather | **0.72 GB** |
+
+  An **84.7 % reduction**, and the reason is clustering rather than
+  sparsity: 2 044 needed columns land in 962 chunks, so the ISMN
+  stations' land pixels average 2.1 per chunk. A uniformly scattered
+  reference would gain nothing — 8 079 columns in 8 079 chunks is the
+  whole array — so the saving is a property of the network
+  geography, not a guarantee.
+
+  The gather reads a chunk at a time and keeps only the requested
+  columns, so the bytes handed to NumPy are the same bytes a full read
+  would have produced: **the `sat × sat` path and the identity-grid path
+  are bit-identical**, which Task 60 pins. Row selection is *not*
+  attempted, because these stores chunk `(T, 256)` — one chunk row spans
+  the whole time axis, so dropping rows would save nothing.
+
+  The gather is used only when it strictly touches fewer chunks than a
+  full read. The `identical-grid` path maps every reference column to
+  itself, needs every comparison column, and therefore still reads in
+  one call rather than paying Python-loop overhead over 6 283 chunks.
+
 - **rev C (per ADR-0036):** Adds **spatial identity resolution** so a
   point reference (ISMN, one row per station) can pair with a raster
   comparison (SMAP/FY-3/NSMC, 1 608 531 land pixels). Corrects the
