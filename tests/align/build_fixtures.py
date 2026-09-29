@@ -174,9 +174,7 @@ PVR_STATION_IDS = np.array([300, 100, 300, 200], dtype=np.int64)
 PVR_RASTER_IDS = np.array([100, 200, 300, 999], dtype=np.int64)
 
 
-def build_point_vs_raster_pair(
-    output_root: Path, *, force: bool = False
-) -> tuple[Path, Path]:
+def build_point_vs_raster_pair(output_root: Path, *, force: bool = False) -> tuple[Path, Path]:
     """Write the rev-C point-vs-raster pair (``SPEC-align.md`` rev C
     § Spatial identity resolution, per ADR-0036).
 
@@ -209,9 +207,7 @@ def build_point_vs_raster_pair(
     st.create_array("lat", data=st_lat, chunks=(n_st,))
     st.create_array("lon", data=st_lon, chunks=(n_st,))
     st.create_array("gpi", data=np.arange(n_st, dtype=np.int64), chunks=(n_st,))
-    st.create_array(
-        "land_pixel_id", data=PVR_STATION_IDS, chunks=(n_st,)
-    )
+    st.create_array("land_pixel_id", data=PVR_STATION_IDS, chunks=(n_st,))
     st.create_array(
         VARIABLE,
         data=np.zeros((1, n_st), dtype=np.float64),

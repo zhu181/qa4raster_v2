@@ -60,8 +60,10 @@ def _pair(write_zarr, open_group, tmp_path, ref_ids, cmp_ids, *, n_cmp=N_CMP, sa
     )
     # A different lat/lon grid on the comparison side is what forces the
     # id join; ``same_grid`` exercises the positional path instead.
-    lat_cmp = np.zeros(n_cmp, dtype=np.float64) if same_grid else (
-        np.arange(n_cmp, dtype=np.float64) + 100.0
+    lat_cmp = (
+        np.zeros(n_cmp, dtype=np.float64)
+        if same_grid
+        else (np.arange(n_cmp, dtype=np.float64) + 100.0)
     )
     cmp_path = write_zarr(
         time_ns=t,
@@ -243,9 +245,7 @@ class TestGatheredPairIsCorrect:
 
 
 @pytest.mark.parametrize("n_ref", [1, 2, 17, 33])
-def test_clustered_and_spread_neighbours_agree(
-    write_zarr, open_group, tmp_path, n_ref
-) -> None:
+def test_clustered_and_spread_neighbours_agree(write_zarr, open_group, tmp_path, n_ref) -> None:
     """Whatever the column layout, the answer is the matched columns.
 
     Sweeping the reference size walks from fully clustered (neighbouring
