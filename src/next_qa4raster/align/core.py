@@ -28,6 +28,8 @@ is pure-Python and lives in the ``next_qa4raster`` runtime surface
 
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +37,8 @@ from pathlib import Path
 import zarr
 
 from next_qa4raster.align.writer import write_aligned_pair
+
+_LOGGER = logging.getLogger(__name__)
 
 __all__ = [
     "AlignedPair",
@@ -103,6 +107,74 @@ def align_one_pair(
     )
 
 
+def _current_shape(path: Path, variable: str) -> tuple[int, int] | None:
+    """``(T, N)`` of ``path[variable]``, or ``None`` if unreadable.
+
+    Metadata only, so this is effectively free even for a 1 608 531-pixel
+    raster -- which is the point: the staleness check must not cost what
+    the align it is protecting costs.
+    """
+    try:
+        g = zarr.open_group(str(path), mode="r")
+        arr = g[variable]
+        return int(arr.shape[0]), int(arr.shape[1])
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def _check_aligned_freshness(out: Path, pair: AlignedPair) -> None:
+    """Raise if ``out`` was aligned from different inputs than ``pair``.
+
+    Skip-if-exists is a real optimisation, but a store rebuilt in place
+    keeps its path, so "the file is there" does not mean "these inputs
+    were used". ``SPEC-align.md`` rev E: the aligned sidecar records its
+    inputs' shapes, and a disagreement is a hard error -- the previous
+    behaviour returned metrics computed against a superseded geometry
+    while reporting success.
+
+    An aligned store written before rev E records no shapes. Its reuse
+    is allowed with a warning: refusing would invalidate every aligned
+    store already on disk, and the recorded paths plus
+    ``n_reference_timesteps`` still catch the repointing case.
+    """
+    sidecar = out / ".q4r" / "alignment.json"
+    try:
+        recorded = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+
+    for key, path in (("reference", Path(pair.reference)), ("comparison", Path(pair.comparison))):
+        if key in recorded and Path(recorded[key]).resolve() != path.resolve():
+            raise RuntimeError(
+                f"refusing to reuse aligned store {out}: it was aligned from "
+                f"{key} {recorded[key]!r}, but this run was given {str(path)!r}. "
+                f"Delete the aligned store, or pass overwrite=True."
+            )
+
+    for key, path in (
+        ("reference_shape", Path(pair.reference)),
+        ("comparison_shape", Path(pair.comparison)),
+    ):
+        if key not in recorded:
+            _LOGGER.warning(
+                "aligned store %s predates the input-shape record (SPEC-align.md rev E); "
+                "reusing it without checking that its inputs still match",
+                out,
+            )
+            continue
+        now = _current_shape(path, pair.variable)
+        if now is None:
+            continue
+        if list(now) != list(recorded[key]):
+            raise RuntimeError(
+                f"refusing to reuse aligned store {out}: it was aligned from a "
+                f"{key} of {tuple(recorded[key])}, but {str(path)!r} is now "
+                f"{now}. Its inputs were rebuilt; the metrics it feeds would be "
+                f"computed against the old geometry. Delete the aligned store, or "
+                f"pass overwrite=True."
+            )
+
+
 def reference_driven(
     pairs: Sequence[AlignedPair],
     *,
@@ -150,7 +222,10 @@ def reference_driven(
     for idx, pair in enumerate(pairs):
         out = Path(pair.output)
         if out.exists() and not overwrite:
-            # Skip-if-exists. Still include in the reported list so
+            # Skip-if-exists, but only when the aligned store actually
+            # came from these inputs (rev E, Task 98).
+            _check_aligned_freshness(out, pair)
+            # Still include in the reported list so
             # callers can see the full inventory.
             written.append(out)
             continue

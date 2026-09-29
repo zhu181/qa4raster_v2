@@ -875,6 +875,49 @@ Decisions resolved by user confirmation during draft review:
 
 ## Changelog
 
+- **rev E (2026-09-30, Task 98):** The aligned store records the
+  **shape** of its inputs, and reusing a stale aligned store becomes a
+  hard error instead of a silent skip.
+
+  `reference_driven` skips an output that already exists and recomputes
+  only the metrics. Nothing checked that the aligned store still matched
+  its inputs, and **paths are not identity**: a store rebuilt in place
+  keeps its path. Measured on the Task 84 campaign, after the ISMN
+  reference was re-converted under `SPEC-convert.md` rev O, the first
+  re-run reported `6270/15668 pixels fully scorable, PEAK_RSS_MB=59.3` —
+  the *previous* run's exact numbers, and a 59 MB peak where the real
+  cost is 4 564 MB — against a reference that now had 8 079 sensors. The
+  aligned store was still `(5479, 15668)`. The run exited 0. A wrong
+  answer that reports success and coincides with the prior result is
+  close to the hardest failure mode to notice.
+
+  Two additive keys, `reference_shape` and `comparison_shape`, each a
+  `[T, N]` list, record the inputs' geometry:
+
+  | key | meaning |
+  |---|---|
+  | `reference_shape` | `(T_ref, N_ref)` of the reference value array |
+  | `comparison_shape` | `(T_cmp, N_cmp)` of the comparison value array |
+
+  On skip-if-exists, `reference_driven` compares the recorded shapes
+  with the current inputs' — metadata reads, so effectively free — and
+  **raises** on any difference, naming both the recorded and the current
+  geometry. The recorded `reference` / `comparison` paths are checked
+  too, which catches an input being repointed under the same name.
+
+  **`version` stays 2.** This is additive: a consumer reading the keys
+  it knows is unaffected, and the rev-C bump is reserved for a genuine
+  break. Approved as an additive change on 2026-09-30 rather than
+  treated as a version bump.
+
+  An aligned store written **before** rev E has no such keys. Its reuse
+  is allowed through, with a warning — refusing would break every
+  existing on-disk aligned store, and the recorded paths and
+  `n_reference_timesteps` still give a partial check. The honest limit
+  is that a pre-rev-E aligned store whose input changed *in place* at
+  the *same* shape is still undetectable; closing that needs a content
+  hash, which is a larger change than this one.
+
 - **rev D (2026-09-30, Task 99):** Makes the `land_pixel_id` path read
   **only the comparison columns it needs**, instead of materialising the
   whole comparison array and subsetting afterwards. No output change;

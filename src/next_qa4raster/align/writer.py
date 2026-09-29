@@ -196,6 +196,8 @@ def _write_alignment_sidecar(
     *,
     reference_path: Path,
     comparison_path: Path,
+    reference_shape: tuple[int, int],
+    comparison_shape: tuple[int, int],
     variable: str,
     window_hours: float,
     n_ref: int,
@@ -227,6 +229,12 @@ def _write_alignment_sidecar(
         "version": 2,
         "reference": str(Path(reference_path).resolve()),
         "comparison": str(Path(comparison_path).resolve()),
+        # rev E: a path is not identity -- a store rebuilt in place keeps
+        # its path. These two are what let reference_driven notice that a
+        # skip-if-exists is reusing an aligned store whose inputs moved
+        # underneath it. Additive, so `version` stays 2.
+        "reference_shape": [int(reference_shape[0]), int(reference_shape[1])],
+        "comparison_shape": [int(comparison_shape[0]), int(comparison_shape[1])],
         "variable": variable,
         "window_hours": float(window_hours),
         "n_reference_timesteps": int(n_ref),
@@ -462,6 +470,8 @@ def write_aligned_pair(
             tmp,
             reference_path=_group_store_path(reference_zarr),
             comparison_path=_group_store_path(comparison_zarr),
+            reference_shape=(n_ref, n_pix),
+            comparison_shape=(int(cmp_time_ns.shape[0]), int(cmp_arr.shape[1])),
             variable=variable,
             window_hours=window_hours,
             n_ref=n_ref,
