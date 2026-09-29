@@ -7842,20 +7842,82 @@ correctness test still passes while testing the old code.
 
 ---
 
+### Task 103: SNOTEL is a fifth of the campaign and has essentially zero correlation
+
+**Status: [PENDING]** — filed from Task 84's 15-year run on 2026-09-29.
+Nothing is wrong with the machinery; this is a question about the data.
+
+**Description:** The shape-① campaign scored 15 years against 6 373
+scorable in-situ sensors. Broken down by ISMN network, one network does
+not behave like the rest:
+
+| | n_sens | share | med ubRMSD | med r |
+|---|---:|---:|---:|---:|
+| **SNOTEL** | **1 368** | **21.5%** | **0.0799** | **0.0688** |
+| all other networks | 5 005 | 78.5% | 0.0496 | 0.4899 |
+
+SNOTEL's ubRMSD is 61% worse and its correlation is ~0.069 where every
+other network's is ~0.49. Excluding it moves the campaign median from
+0.0526 to 0.0496.
+
+**Why this is worth chasing rather than reporting as a caveat.** SNOTEL
+is a *snow* monitoring network in the western US, and ISMN's entries for
+it are plausibly one of:
+
+1. the sensor sits under snow or on frozen ground much of the year, so a
+   0.1° global satellite soil-moisture product has nothing to correlate
+   with — an expected result, not a defect;
+2. the archived variable is snow-depth-derived or otherwise not soil
+   moisture, i.e. a **data defect of the same class as Task 96** (a
+   variable that is not the variable); or
+3. something specific to the reader — depth, flag handling, or a
+   variable-code collision for this network.
+
+Option 3 would be a bug and option 2 would invalidate a fifth of the
+campaign. Neither can be told apart from the metrics alone.
+
+**Acceptance criteria:**
+
+- [ ] Determine from the ISMN source files what SNOTEL's `sm` entries
+      actually measure (network metadata + variable description, not a
+      metric).
+- [ ] Decide whether SNOTEL is an expected physical result (option 1) or
+      a data/reader defect (options 2–3), with evidence.
+- [ ] If it is a defect, file a new task for the fix and re-run shape ①.
+- [ ] If it is expected, decide how the campaign reports it — the
+      no-network-balance decision stands, but the per-network breakdown
+      is now required reading, not an appendix.
+
+**Note on why the no-balance decision makes this load-bearing:** SNOTEL's
+share of *active* sensors rises 22% → 32% across the campaign, so the
+flat per-sensor 15-year mean is a moving mix whose drift is toward the
+worst-performing network. The two weakest-correlation years, 2012 (r 0.33)
+and 2024 (r 0.36), are consistent with that. A 15-year mean is not a
+stable population and the campaign number should not be quoted alone.
+
+**Dependencies:** none. **Blocks:** Task 89 (campaign summary) should
+quote the per-network split, so this needs at least an interim answer
+first.
+
+**Estimated scope:** M (investigation, not code — unless it turns out to
+be option 3).
+
+---
+
 ### Task 84: Shapes ① and ② — NSMC × ISMN (+ SMAP) yearly runs
 
-**Status: [IN-PROGRESS]** — shape ① 2017 slice done and measured; the
-ISMN-referenced shapes were **re-run against the corrected store** after
-Task 96. The remaining years need NSMC converted first (see "Blocked").
+**Status: [IN-PROGRESS]** — **shape ① is complete for all 15 years.**
+Shape ② (2017–2021) not started.
 
 **Description:** Run the ISMN-referenced NSMC shapes as yearly validate
 runs, reusing the runner built in 79.
 
 **Acceptance criteria:**
 
-- [ ] Shape ① (NSMC × ISMN) runs for every year 2010–2024 with ISMN
-      coverage, one result per year. — **2017 done**; the other 14 years
-      need NSMC converted (only `nsmc_2017.zarr` exists).
+- [x] Shape ① (NSMC × ISMN) runs for every year 2010–2024 with ISMN
+      coverage, one result per year. — **all 15 done, exit 0** via
+      `presets/run_ismn_years.ps1 -Force`; rows in
+      `presets/validate/ismn/years.csv`.
 - [ ] Shape ② (NSMC × ISMN + SMAP) runs for 2017–2021. — **not started.**
 - [x] Yearly `align` peak RSS **measured**. The AC's prediction was
       **wrong** — see below.
@@ -7864,13 +7926,71 @@ runs, reusing the runner built in 79.
 - [x] Years where ISMN coverage is too thin to score are **identified**,
       not silently reported as zero. — **no year is too thin; all 15 score.**
 
-**Measured — shape ①, 2017 (NSMC 2017 × corrected ISMN):**
+**Measured — shape ①, all 15 years (NSMC ⟨year⟩ × corrected ISMN):**
+
+Peak RSS is **762–768 MB for every year**, wall 35–54 s, result 0.5 MB
+each, all exit 0. Flat against year length (2024 has 271 days, 2016 has
+366) because the cost is the reference, not the comparison.
+
+| year | scorable | med ubRMSD | med r | med bias | peak RSS (MB) |
+|---|---:|---:|---:|---:|---:|
+| 2010 | 1 597 | 0.0516 | 0.5130 | −0.0140 | 767.0 |
+| 2011 | 1 849 | 0.0528 | 0.4944 | −0.0100 | 767.0 |
+| 2012 | 2 337 | 0.0562 | **0.3254** | +0.0009 | 767.1 |
+| 2013 | 2 363 | 0.0530 | 0.4264 | −0.0067 | 767.9 |
+| 2014 | 2 636 | 0.0498 | 0.4586 | −0.0007 | 767.1 |
+| 2015 | 2 961 | 0.0519 | 0.4381 | −0.0016 | 768.5 |
+| 2016 | 2 955 | 0.0527 | 0.4966 | −0.0049 | 767.9 |
+| 2017 | 2 870 | 0.0515 | 0.5082 | +0.0021 | 767.8 |
+| 2018 | 2 758 | 0.0527 | 0.4902 | −0.0040 | 768.2 |
+| 2019 | 2 719 | 0.0519 | 0.4902 | −0.0031 | 768.2 |
+| 2020 | 2 057 | 0.0532 | **0.5327** | −0.0064 | 766.6 |
+| 2021 | 2 063 | 0.0530 | 0.4849 | −0.0032 | 766.9 |
+| 2022 | 2 188 | 0.0533 | 0.5094 | −0.0055 | 768.1 |
+| 2023 | 1 893 | 0.0541 | 0.4223 | −0.0093 | 766.9 |
+| 2024 | 1 907 | 0.0551 | 0.3580 | −0.0068 | 762.1 |
+
+**ubRMSD spans 0.0498–0.0562 across fifteen years — a range of 0.006.**
+Bias is within ±0.014 every year, mostly negative. This is the result
+the campaign exists to produce, and it is stable.
+
+**The peak RSS is now 0.77 GB, not 4.56 GB**, because Task 99 / SPEC-align
+rev D reads only the matched comparison columns. Measured 767 MB against
+the 0.72 GB the rev D chunk arithmetic predicted — within 7% — and the
+2017 scorable count is 2 870 both before and after, so the memory change
+did not move the answer.
+
+**Flat per-sensor 15-year mean (ubRMSD), per the recorded no-network-balance
+decision:** median **0.0526**, mean 0.0572, p10 0.0327, p90 0.0884.
+6 373 of 8 079 sensors scorable in ≥1 year; **286 in all 15**.
+
+**Per-network breakdown (15-year per-sensor means, n ≥ 50), which the
+decision made a reporting obligation:**
+
+| | n_sens | med ubRMSD | med r |
+|---|---:|---:|---:|
+| **SNOTEL** | **1 368** | **0.0799** | **0.0688** |
+| everything else | 5 005 | 0.0496 | 0.4899 |
+
+SNOTEL is not a tail, it is a fifth of the campaign. Its ubRMSD is **61%
+worse** than the rest and its correlation is **essentially zero** (0.069
+vs 0.490 — an 86% collapse). It alone moves the campaign median from
+0.0496 to 0.0526.
+
+That also explains the weak-correlation years. 2012 (r 0.33) and 2024
+(r 0.36) are the two lowest, and SNOTEL's share of active sensors is
+known to *rise* 22% → 32% across the campaign. So the no-balance decision
+has a direction, not just a caveat: the flat 15-year mean drifts
+**worse** over time because the worst network is gaining share. Filed as
+**Task 103**.
+
+**Measured — shape ①, 2017 detail (NSMC 2017 × corrected ISMN):**
 
 | | |
 |---|---|
 | scorable | **2 870 / 8 079** fully (2 877 with ≥1 metric) |
 | metric wall | 16.4 s; validate wall 85.3 s |
-| **peak RSS** | **4 564.5 MB** |
+| **peak RSS** | **4 564.5 MB** (pre-rev-D; 767.8 MB after) |
 | result rows | 8 079 = sidecar sensor count ✓ |
 
 | metric | median | min | max |
