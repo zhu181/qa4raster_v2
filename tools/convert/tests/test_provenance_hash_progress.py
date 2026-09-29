@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -273,6 +274,59 @@ class TestFailedHashDoesNotCorruptTheCache:
             )
         assert cache_path.read_text(encoding="utf-8") == good_cache
         assert first[files[1].as_posix()] == sidecars._sha256(files[1])
+
+
+class TestTheCadenceIsNotCountOnly:
+    """A count-only cadence is still a long silence over large files."""
+
+    def test_reports_on_the_interval_with_few_files_done(self, monkeypatch, caplog) -> None:
+        """The first progress line must not wait for file 64.
+
+        A full SMAP year's 365 source files are ~658 MB each, so 64 of
+        them is 42 GB -- about 16 minutes at this volume's 43 MB/s. With
+        a count-only cadence the run prints its start line and then says
+        nothing for 16 minutes, which is the failure rev P exists to
+        prevent, just moved earlier. The live 2018 run is what showed it.
+        """
+        caplog.set_level(logging.INFO, logger="next_qa4raster_convert.sidecars")
+        clock = [0.0]
+        monkeypatch.setattr(sidecars.time, "monotonic", lambda: clock[0])
+
+        rep = sidecars._ProgressReporter(total=365, total_bytes=365 * 658_000_000)
+
+        for done in (1, 2):
+            clock[0] += 0.5
+            rep.tick(done, 658_000_000)
+        assert not [r for r in caplog.records if "files," in r.getMessage()]
+
+        clock[0] += 400.0
+        rep.tick(3, 658_000_000)
+        msgs = [r.getMessage() for r in caplog.records if "3/365" in r.getMessage()]
+        assert msgs, caplog.text
+        assert "left" in msgs[0]
+
+    def test_completion_always_reports(self, monkeypatch, caplog) -> None:
+        """A 2-file walk finishes inside one interval; it must still report."""
+        caplog.set_level(logging.INFO, logger="next_qa4raster_convert.sidecars")
+        clock = [0.0]
+        monkeypatch.setattr(sidecars.time, "monotonic", lambda: clock[0])
+        rep = sidecars._ProgressReporter(total=2, total_bytes=2000)
+        clock[0] = 1.0
+        rep.tick(1, 1000)
+        assert not [r for r in caplog.records if "files," in r.getMessage()]
+        clock[0] = 2.0
+        rep.tick(2, 1000)
+        assert [r for r in caplog.records if "2/2" in r.getMessage()]
+
+    def test_does_not_spam_within_one_interval(self, monkeypatch, caplog) -> None:
+        """The interval must bound the rate, not merely add a first tick."""
+        clock = [0.0]
+        monkeypatch.setattr(sidecars.time, "monotonic", lambda: clock[0])
+        rep = sidecars._ProgressReporter(total=100, total_bytes=100_000)
+        for done in range(1, 21):
+            clock[0] += 0.1  # 2 s total, well inside one 120 s interval
+            rep.tick(done, 1000)
+        assert not [r for r in caplog.records if "files," in r.getMessage()]
 
 
 class TestDurationFormatting:

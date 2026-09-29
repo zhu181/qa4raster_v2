@@ -179,10 +179,19 @@ hash costs 8 s and looks free. A full year's 246 GB cannot be cached on
 a 32 GB box, so it is a cold read throughout: 246 GB ÷ 43 MB/s ≈ 95 min.
 
 SPEC-convert.md rev P makes this step report its file count, bytes,
-elapsed and **time remaining** every 64 files, precisely because "wait
-or kill" is the question an operator has at minute 35 and a percentage
-does not answer it. A run killed with no output for 35 minutes is what
-this page's existence is a response to.
+elapsed and **time remaining**, precisely because "wait or kill" is the
+question an operator has at minute 35 and a percentage does not answer
+it. A run killed with no output for 35 minutes is what this page's
+existence is a response to.
+
+The reporting cadence is dual — 64 files *or* 120 s, whichever comes
+first — and the interval half is load-bearing. A full year's 365 files
+are ~658 MB each, so 64 of them is 42 GB and about 16 minutes at this
+volume's rate. The live 2018 run demonstrated the failure directly: with
+a count-only cadence it sat silent for 7.8 minutes of its 95-minute hash
+before emitting anything. The fix is not "report more often", it is "never
+go longer than 2 minutes without a line", which is a different guarantee
+and the one an operator can actually rely on.
 
 **Not fixed:** the 246 GB re-read is inherent to content-hashing whole
 HDF5 files whose data is read partially. Removing it means changing

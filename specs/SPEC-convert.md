@@ -1532,12 +1532,22 @@ Decisions resolved by user confirmation during draft review:
   overhead is a fixed cost the year length does not amortise.
 
   **The change is one thing: it reports itself.** A line naming the
-  file count and bytes before the walk, then a line every 64 files with
-  files done, bytes done, elapsed, and **time remaining**. The estimate
-  is the point — the operator's question at minute 35 is "wait or
-  kill", and a percentage does not answer it while an ETA does. A
-  cache-hit run says so instead of staying silent, and
-  `idempotency: "off"` announces itself as a guaranteed full re-read.
+  file count and bytes before the walk, then progress lines with files
+  done, bytes done, elapsed, and **time remaining**. The estimate is
+  the point — the operator's question at minute 35 is "wait or kill",
+  and a percentage does not answer it while an ETA does. A cache-hit run
+  says so instead of staying silent, and `idempotency: "off"` announces
+  itself as a guaranteed full re-read.
+
+  **The cadence is dual, and the interval half is not optional.** A
+  full year's 365 source files are ~658 MB each, so 64 of them is 42 GB
+  — about 16 minutes at this volume's 43 MB/s. A count-only cadence
+  prints the start line and then says nothing for 16 minutes, which is
+  the failure this rev exists to prevent, just moved earlier in the run.
+  Observed directly: a live 2018 full-year run sat silent for 7.8
+  minutes of its 95-minute hash with no progress line emitted. The walk
+  now reports when **either** 64 files **or** 120 s have elapsed, plus
+  unconditionally on the last file.
 
   **What this does not fix, stated rather than left implied.** The
   246 GB re-read is inherent to hashing whole HDF5 files whose data is

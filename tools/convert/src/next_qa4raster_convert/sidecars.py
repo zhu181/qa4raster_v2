@@ -27,11 +27,15 @@ _LOGGER = logging.getLogger(__name__)
 HASH_CACHE_NAME = ".hash_cache.json"
 HASH_PREFIX = "sha256:"
 
-#: Progress cadence for the provenance walk, in files. Chosen so a
-#: full-year SMAP run (~365 files, ~94 min) emits a handful of lines
-#: rather than thousands, while a short run still says more than
-#: "starting" and then nothing.
+#: Progress cadence for the provenance walk. Both bounds apply, whichever
+#: fires first. The file count keeps a small walk from spamming, and the
+#: interval keeps a walk over *large* files from going quiet: a full SMAP
+#: year's 365 files are ~658 MB each, so 64 of them is 42 GB and ~16
+#: minutes at this volume's 43 MB/s. A count-only cadence would have left
+#: the first 16 minutes silent, which is the failure this reporting
+#: exists to prevent, just moved earlier in the run.
 _HASH_PROGRESS_EVERY = 64
+_HASH_PROGRESS_SECONDS = 120.0
 
 
 def _sha256(path: Path) -> str:
@@ -42,31 +46,46 @@ def _sha256(path: Path) -> str:
     return f"{HASH_PREFIX}{digest.hexdigest()}"
 
 
-def _report_progress(
-    done: int, total: int, done_bytes: int, total_bytes: int, started: float
-) -> None:
-    """Log how far the provenance walk has got, and when it will finish.
+class _ProgressReporter:
+    """Emits a progress line for the provenance walk, on a dual cadence.
 
-    A full-year SMAP convert spends ~95 min in this function. Reporting
-    only "started" leaves that indistinguishable from a hang, which is
-    exactly how this defect was first reported -- a run killed after
-    35 min of apparent silence. An ETA matters more than a percentage
-    because the operator's question is "should I keep waiting or kill
-    this", and that is answered by a finish time, not a ratio.
+    Reports when the file count, the interval, or completion is reached,
+    whichever comes first. See :data:`_HASH_PROGRESS_SECONDS` for why a
+    count-only cadence is not enough over large files.
     """
-    elapsed = time.monotonic() - started
-    rate = done_bytes / elapsed if elapsed > 0 else 0.0
-    remaining = total_bytes - done_bytes
-    eta = remaining / rate if rate > 0 else float("inf")
-    _LOGGER.info(
-        "source_file_hashes: %d/%d files, %.2f/%.2f GB, %.0fs elapsed, %s left",
-        done,
-        total,
-        done_bytes / 1e9,
-        total_bytes / 1e9,
-        elapsed,
-        _humanise(eta),
-    )
+
+    def __init__(self, total: int, total_bytes: int) -> None:
+        self._total = total
+        self._total_bytes = total_bytes
+        self._done_bytes = 0
+        self._started = time.monotonic()
+        self._last = self._started
+
+    def tick(self, done: int, file_bytes: int) -> None:
+        self._done_bytes += file_bytes
+        now = time.monotonic()
+        final = done >= self._total
+        due = (
+            final
+            or done % _HASH_PROGRESS_EVERY == 0
+            or (now - self._last) >= _HASH_PROGRESS_SECONDS
+        )
+        if not due:
+            return
+        self._last = now
+        elapsed = now - self._started
+        rate = self._done_bytes / elapsed if elapsed > 0 else 0.0
+        remaining = self._total_bytes - self._done_bytes
+        eta = remaining / rate if rate > 0 else float("inf")
+        _LOGGER.info(
+            "source_file_hashes: %d/%d files, %.2f/%.2f GB, %.0fs elapsed, %s left",
+            done,
+            self._total,
+            self._done_bytes / 1e9,
+            self._total_bytes / 1e9,
+            elapsed,
+            _humanise(eta),
+        )
 
 
 def _humanise(seconds: float) -> str:
@@ -151,7 +170,6 @@ def source_file_hashes(
 
         result: dict[str, str] = {}
         changed = False
-        started = time.monotonic()
         total_bytes = sum(p.stat().st_size for p in files)
 
         # Cache hits are separated out first so the announced count is
@@ -184,15 +202,13 @@ def source_file_hashes(
             todo_bytes / 1e9,
         )
 
-        done_bytes = 0
+        reporter = _ProgressReporter(len(to_hash), todo_bytes)
         for done, p in enumerate(to_hash, start=1):
             digest = _sha256(p)
             result[p.as_posix()] = digest
             cache[f"f:{p.as_posix()}"] = f"{fingerprint(p)} {digest}"
             changed = True
-            done_bytes += p.stat().st_size
-            if done % _HASH_PROGRESS_EVERY == 0 or done == len(to_hash):
-                _report_progress(done, len(to_hash), done_bytes, todo_bytes, started)
+            reporter.tick(done, p.stat().st_size)
 
         if changed:
             _save_hash_cache(cache_path, cache)
@@ -207,15 +223,12 @@ def source_file_hashes(
         len(files),
         sum(p.stat().st_size for p in files) / 1e9,
     )
-    started = time.monotonic()
     todo_bytes = sum(p.stat().st_size for p in files)
     out: dict[str, str] = {}
-    done_bytes = 0
+    reporter = _ProgressReporter(len(files), todo_bytes)
     for done, p in enumerate(files, start=1):
         out[p.as_posix()] = _sha256(p)
-        done_bytes += p.stat().st_size
-        if done % _HASH_PROGRESS_EVERY == 0 or done == len(files):
-            _report_progress(done, len(files), done_bytes, todo_bytes, started)
+        reporter.tick(done, p.stat().st_size)
     return out
 
 
