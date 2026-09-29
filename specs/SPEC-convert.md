@@ -1478,6 +1478,68 @@ Decisions resolved by user confirmation during draft review:
   sent the diagnosis after the reader instead of the converter. It now
   reports the converted `N`.
 
+- **rev O (2026-09-30):** fixes a filter that silently accepted every
+  file (Task 96). **This one contaminated the ISMN reference store.**
+
+  `_passes_filters` rejects a file on variable when *both* sides
+  disagree:
+
+  ```python
+  return not (
+      self._variable_token_filter is not None
+      and sensor_id.variable != self._variable_token_filter
+      and sensor_id.variable_short_name != self._variable_filter
+  )
+  ```
+
+  The first clause is an **and**, so a `None` token makes the whole
+  expression `not False` — every file passes. And the token is `None`
+  for the most ordinary config there is. `_short_name_to_token`
+  inverts `VARIABLE_CODES` (`{"sm": "soil_moisture", ...}`), so it maps
+  the **long** form to a token and returns `None` for the **token**
+  form. A config written `"variable": "sm"` — which is what the
+  campaign preset does — therefore had **no variable filter at all**.
+
+  **Measured consequence.** The archive is 34 823 `.stm` files:
+
+  | variable | files | share |
+  |---|---:|---:|
+  | `sm` (soil moisture) | 17 568 | 50.4% |
+  | `ts` (soil temperature) | 13 459 | 38.6% |
+  | `ta` (air temperature) | 1 528 | 4.4% |
+  | `p` (precipitation) | 939 | 2.7% |
+  | `sd` (snow depth) | 626 | 1.8% |
+  | `sweq`, `tsf`, `su` | 692 | 2.0% |
+  | unparseable filename | 703 | — |
+
+  Only **8 089** of the 17 568 `sm` files are inside the configured
+  0–0.2 m band. The store reported **15 668** sensors, so **7 579 of
+  them (48.4%) were not soil moisture** — they were soil temperature
+  (°C, which is exactly the −40…70 range that surfaced as
+  "out-of-range"), air temperature, precipitation (mm), snow depth
+  (mm) and SWE, all of which pass the 0–0.2 m depth filter because
+  their nominal depth is shallow too.
+
+  Two changes:
+
+  - `_short_name_to_token` accepts **either** form: a value in
+    `VARIABLE_CODES` maps to its token (unchanged), and a key in
+    `VARIABLE_CODES` maps to **itself**. `"sm"` now resolves to `"sm"`.
+  - **A filter that cannot be resolved is no longer silently "no
+    filter".** It logs a warning naming the known variables. The
+    general rule this restores: *a filter that quietly means "accept
+    everything" is a defect*, because the reader looks like it is
+    filtering and is not.
+
+  The test fixtures could never have caught this: every one uses an
+  `sm` filename, so "filtered" and "unfiltered" give the same answer.
+  A filter is only tested by a file it must **reject**.
+
+  **VARIABLE_CODES is also incomplete against the archive** — it lists
+  `swe` and `ssm`, but the files use `sweq`, `tsf` and `su`. Left as a
+  filed follow-up (Task 97) rather than silently widened here, because
+  the vendored schema is someone else's contract.
+
 ## Open Questions
 
 None at this revision. Both questions raised by rev I were closed before

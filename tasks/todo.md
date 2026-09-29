@@ -8266,6 +8266,134 @@ carried one set of pixel ids over another's data.
 
 ---
 
+### Task 96: `variable_filter` silently accepted every file — 48.4% of the ISMN store was not soil moisture
+
+**Status: [DONE]** (SPEC-convert.md rev O). **The most consequential
+defect found in the campaign. The store built under Task 94 is void and
+must be re-converted.**
+
+**Description:** Found while starting Task 84. The 2017 NSMC × ISMN run
+produced a `bias` reaching **+2 898** and `rmsd` **+3 889** — impossible
+for m³/m³ soil moisture. NSMC 2017 was clean (0.020–0.699, nothing above
+1), so the contamination was in the ISMN reference: **43% of its finite
+values exceeded 1.0**, max 6 364.
+
+Root cause, in `_passes_filters`:
+
+```python
+return not (
+    self._variable_token_filter is not None
+    and sensor_id.variable != self._variable_token_filter
+    and sensor_id.variable_short_name != self._variable_filter
+)
+```
+
+The first clause is an **and**, so a `None` token makes the expression
+`not False` — every file passes. And `_short_name_to_token` inverted
+`VARIABLE_CODES` (`{"sm": "soil_moisture", …}`), so it understood only
+the **long** form and returned `None` for the **token** form. A config
+written `"variable": "sm"` — which is what the campaign preset does —
+therefore had **no variable filter at all**.
+
+**Measured damage.** The archive is 34 823 `.stm` files:
+
+| variable | files | share |
+|---|---:|---:|
+| `sm` soil moisture | 17 568 | 50.4% |
+| `ts` soil temperature | 13 459 | 38.6% |
+| `ta` air temperature | 1 528 | 4.4% |
+| `p` precipitation | 939 | 2.7% |
+| `sd` snow depth | 626 | 1.8% |
+| `sweq` / `tsf` / `su` | 692 | 2.0% |
+
+Only **8 089** `sm` files are inside 0–0.2 m. The store held **15 668**
+sensors, so **7 579 (48.4%) were not soil moisture** — and the depth
+filter could not have caught them, because soil temperature at 0 m, snow
+depth and precipitation are *also* nominally shallow. The −40…70 °C
+range that showed up as "out of range" is soil temperature.
+
+Concretely: SNOTEL `Css_Lab` carries an **`sd`** (snow depth) file with
+values to ±9 137 mm, and CAMPANIA `Melizzano` a **`p`** (precipitation)
+file at 0–29 mm — both ingested as soil moisture.
+
+**Acceptance criteria:**
+
+- [x] `_short_name_to_token` accepts either spelling: a value in
+      `VARIABLE_CODES` maps to its token, and a key in `VARIABLE_CODES`
+      maps to **itself**, so `"sm"` resolves to `"sm"`.
+- [x] An unresolvable `variable_filter` is **no longer silently "no
+      filter"** — it logs a warning naming the known variables. A filter
+      that quietly means "accept everything" is the defect.
+- [x] The long form (`"soil_moisture"`, which is what
+      `dataset.variable.short_name` carries) keeps working and selects
+      the identical files.
+- [x] Tests exercise a file the filter must **reject**.
+- [x] The ISMN store is re-converted and re-verified.
+
+**Verification:**
+
+- [x] `python -m pytest tools/convert/tests/ -q` — 210 passed (+5).
+- [x] `python -m pytest -q` — 430 passed (root, unchanged).
+- [x] `ruff check` + `ruff format --check` clean.
+- [ ] The all-networks convert has not been re-run yet.
+
+**Files touched:**
+
+- `tools/convert/src/next_qa4raster_convert/readers/ismn_stm.py`
+  (`_short_name_to_token`, the unresolvable-filter warning)
+- `tools/convert/tests/test_ismn_stm.py` (5 new tests)
+- `specs/SPEC-convert.md` (rev O)
+
+**Implementation notes:**
+
+- **The test suite could never have caught this.** Every fixture in
+  `test_ismn_stm.py` uses an `sm` filename, so "filtered" and
+  "unfiltered" return the same grid. A filter is only tested by a file
+  it must **reject**; the new fixture writes one station per variable at
+  0.0 m and asserts only the `sm` one survives.
+- **It was found by a number that did not make sense, not by a test.**
+  `bias = +2 898` for soil moisture is impossible, and the fastest way to
+  localise it was to compare the two stores' value ranges: NSMC clean,
+  ISMN 43% over 1.0. The metric was the canary.
+- Two of my own mistakes while writing the tests, both the same shape:
+  I named a module-level constant `_MIXED_PERIOD` when one already
+  existed further down the file, so a later rebind silently retargeted
+  my 2020 tests at a 2010 window; and I asserted the station name came
+  from the directory when ISMN filenames are authoritative for it (a
+  consequence of Task 93). Both produced failures that looked like code
+  bugs and were not.
+- **VARIABLE_CODES is stale against the archive** — it lists `swe` and
+  `ssm` where the files use `sweq`, `tsf` and `su`. Filed as Task 97
+  rather than silently widened: the vendored schema is someone else's
+  contract.
+
+---
+
+### Task 97: `VARIABLE_CODES` is incomplete against the real ISMN archive
+
+**Status: [PENDING]** — filed from Task 96.
+
+**Description:** `schema_ismn.VARIABLE_CODES` is
+`{"sm", "ts", "p", "ta", "swe", "sd", "ssm"}`. The archive also contains
+the tokens `sweq` (492 files), `tsf` (127) and `su` (73). A config
+asking for `swe` or `ssm` will match nothing; asking for `sweq` will
+now warn and match nothing.
+
+**Acceptance criteria:**
+
+- [ ] Determine what each of `sweq`, `tsf`, `su` denotes (ground truth
+      from the ISMN data documentation, not inference from the names).
+- [ ] Either extend `VARIABLE_CODES` with the real tokens, or record why
+      the vendored spelling is retained.
+- [ ] The unresolvable-filter warning names whatever the final set is.
+- [ ] A test pins the mapping for every token the reader will accept.
+
+**Dependencies:** 96.
+
+**Estimated scope:** S (schema + tests), but needs an external reference.
+
+---
+
 ### Checkpoint E — Phase 9 complete
 
 - [ ] All four campaign shapes produce complete, documented results.

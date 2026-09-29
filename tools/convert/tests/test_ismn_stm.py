@@ -825,6 +825,116 @@ def test_hourly_remains_the_default(tmp_path) -> None:
     assert np.isnan(result.data["soil_moisture"][sentinel_at, 0])
 
 
+# ---------------------------------------------------------------------------
+# ``variable_filter`` actually filters (rev O, Task 96)
+#
+# A filter is only tested by a file it must *reject*. Every other fixture
+# in this module uses an ``sm`` filename, so "filtered" and "unfiltered"
+# give the same answer -- which is exactly why the broken filter went
+# unnoticed: it silently accepted every variable in the archive.
+# ---------------------------------------------------------------------------
+
+
+def _write_mixed_variable_tree(root: Path) -> dict[str, int]:
+    """One station per ISMN variable, all at 0.0-0.0 m depth.
+
+    Soil temperature at 0 m passes the 0-0.2 m depth filter, so a
+    depth-only config cannot be defended against this -- only the
+    variable filter can.
+    """
+    expected = {"sm": 1, "ts": 1, "ta": 1, "p": 1, "sd": 1}
+    for variable in expected:
+        # Station names carry no underscore: ISMN filenames are parsed
+        # positionally, so "st_sm" would shift the variable token.
+        station = f"st{variable}"
+        stm = (
+            root
+            / "MIXED"
+            / station
+            / (f"MIXED_MIXED_{station}_{variable}_0.000000_0.000000_Probe_20100101_20241231.stm")
+        )
+        _write_stm(
+            stm,
+            network="MIXED",
+            station=station,
+            lat=36.60540,
+            lon=-97.48780,
+            rows=[("2020/06/01", "06:00", 0.25 if variable == "sm" else 18.0, "G")],
+        )
+    return expected
+
+
+# Named distinctly from the 2010-based ``_MIXED_PERIOD`` further down this
+# module: a module-level rebind of that name would silently retarget
+# these tests to the wrong year.
+_VAR_2020_PERIOD = (datetime(2020, 1, 1), datetime(2020, 12, 31))
+
+
+def test_variable_filter_rejects_other_variables(tmp_path) -> None:
+    """``variable: "sm"`` must drop the ts/ta/p/sd files.
+
+    Regression for rev O. The token form ``"sm"`` did not resolve, the
+    filter silently became "accept everything", and 48.4% of the
+    resulting store was not soil moisture.
+    """
+    _write_mixed_variable_tree(tmp_path)
+    reader = IsmnStmReader(_make_dataset(tmp_path))
+    grid = reader.grid
+    assert len(grid.gpis) == 1, "only the sm file may survive the variable filter"
+
+    result = reader.read(grid.gpis, grid.lons, grid.lats, _VAR_2020_PERIOD)
+    arr = result.data["soil_moisture"]
+    assert arr.shape[1] == 1
+    # The surviving value is the sm one (0.25), not a temperature (18.0).
+    assert arr[0, 0] == pytest.approx(0.25)
+    assert result.ismn_stations[0][5] == "stsm"
+
+
+def test_variable_filter_accepts_the_long_form_too(tmp_path) -> None:
+    """``"soil_moisture"`` must filter identically to ``"sm"``.
+
+    The long form is what ``dataset.variable.short_name`` carries, so it
+    is the other half of the same contract.
+    """
+    _write_mixed_variable_tree(tmp_path)
+    reader = IsmnStmReader(_make_dataset(tmp_path, variable_filter="soil_moisture"))
+    assert len(reader.grid.gpis) == 1
+
+
+def test_long_form_and_token_form_select_the_same_files(tmp_path) -> None:
+    """The two spellings must not drift apart."""
+    _write_mixed_variable_tree(tmp_path)
+    token_form = IsmnStmReader(_make_dataset(tmp_path, variable_filter="sm"))
+    long_form = IsmnStmReader(_make_dataset(tmp_path, variable_filter="soil_moisture"))
+    assert token_form.grid.gpis == long_form.grid.gpis
+
+
+def test_short_name_to_token_resolves_both_spellings() -> None:
+    assert ismn_stm_module._short_name_to_token("sm") == "sm"
+    assert ismn_stm_module._short_name_to_token("soil_moisture") == "sm"
+    assert ismn_stm_module._short_name_to_token("ts") == "ts"
+    assert ismn_stm_module._short_name_to_token("soil_temperature") == "ts"
+    # Genuinely unknown stays unknown.
+    assert ismn_stm_module._short_name_to_token("nonsense") is None
+
+
+def test_unknown_variable_filter_warns_rather_than_silently_matching_all(tmp_path, caplog) -> None:
+    """An unresolvable filter must be visible in the log.
+
+    "Silently no filter" is the defect; a warning is the minimum honest
+    behaviour. It is a warning, not an error, because
+    ``VARIABLE_CODES`` is incomplete against the real archive (it lists
+    ``swe``/``ssm`` where the files use ``sweq``/``tsf``/``su``) -- see
+    Task 97.
+    """
+    _write_mixed_variable_tree(tmp_path)
+    with caplog.at_level("WARNING", logger="next_qa4raster_convert.readers.ismn_stm"):
+        reader = IsmnStmReader(_make_dataset(tmp_path, variable_filter="nonsense"))
+    assert "matches no known ISMN variable" in caplog.text
+    # And it really is unfiltered -- documented, not accidental.
+    assert len(reader.grid.gpis) == 5
+
+
 def test_grid_walks_network_station_layout(tmp_path) -> None:
     """``grid`` discovers the single fake station and returns its header coords."""
     fname = _stm_filename("COSMOS", "ARM-1", "20100101", "20100723")

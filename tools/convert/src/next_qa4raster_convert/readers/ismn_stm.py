@@ -120,6 +120,20 @@ class IsmnStmReader(BaseReader):
         # raw filename token ("sm") when possible, so the filter applies
         # to the SensorId.variable field.
         self._variable_token_filter: str | None = _short_name_to_token(self._variable_filter)
+        if self._variable_filter and self._variable_token_filter is None:
+            # A filter that cannot be resolved must not quietly become
+            # "no filter" -- that is what let the whole archive through
+            # (rev O). Warn loudly enough to find in a log, and name the
+            # variables we do know so the fix is obvious.
+            from next_qa4raster_convert.readers.schema_ismn import VARIABLE_CODES
+
+            _LOGGER.warning(
+                "ismn_stm: variable_filter=%r matches no known ISMN variable, so it will "
+                "NOT filter by variable -- every variable in the archive will be read. "
+                "Known variables: %s",
+                self._variable_filter,
+                ", ".join(sorted(VARIABLE_CODES)),
+            )
         self._network_filter: list[str] | None = ro.get("network_filter")
         # ISMN quality flags to keep (rev H, per ADR-0042). ``G`` is the
         # "good" class the field validates against, and a G-only convert
@@ -903,17 +917,31 @@ def _normalise_flags(raw: object) -> frozenset[str]:
 
 
 def _short_name_to_token(short_name: str | None) -> str | None:
-    """Map a canonical ISMN variable short name to its filename token.
+    """Map a canonical ISMN variable name to its filename token.
 
-    The vendored :data:`schema_ismn.VARIABLE_CODES` maps ``"sm"`` →
-    ``"soil_moisture"``; we invert it. Returns ``None`` for unknown /
-    empty inputs (the caller then treats the filter as "no filter",
-    matching the historical sibling behaviour).
+    Accepts **either** spelling:
+
+    * the long form (``"soil_moisture"``), which is what
+      :data:`schema_ismn.VARIABLE_CODES` keys on, and
+    * the filename token itself (``"sm"``), which is what a config
+      written ``"variable": "sm"`` supplies — and what the campaign
+      presets actually use.
+
+    Pre-rev-O this inverted ``VARIABLE_CODES`` and therefore only
+    understood the long form, returning ``None`` for the token form.
+    ``None`` then disabled the variable filter entirely (see
+    :meth:`IsmnStmReader._passes_filters`), so a config naming the
+    obvious ``"sm"`` silently ingested **every** variable in the
+    archive. Returns ``None`` only for a name that is neither — the
+    caller warns rather than treating it as "no filter".
     """
     if not short_name:
         return None
     from next_qa4raster_convert.readers.schema_ismn import VARIABLE_CODES
 
+    if short_name in VARIABLE_CODES:
+        # Already a filename token: "sm" -> "sm".
+        return short_name
     inverted = {v: k for k, v in VARIABLE_CODES.items()}
     return inverted.get(short_name)
 
