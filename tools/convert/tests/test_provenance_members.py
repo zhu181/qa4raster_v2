@@ -159,6 +159,96 @@ class TestScopeIsAllOrNothing:
         assert scope == provenance.SCOPE_WHOLE_FILE
 
 
+class TestUnreadableFilesAreExcluded:
+    """rev R: a file that yielded no data must not downgrade the record.
+
+    SMAP 2020.01.04 is truncated at 186 MB of 667 MB. Under rev Q that
+    one file downgraded the whole year to `whole_file` and the run
+    announced 241.51 GB with 12 h remaining.
+    """
+
+    def test_unreadable_file_is_not_hashed_and_scope_survives(self, tmp_path) -> None:
+        src = tmp_path / "src"
+        src.mkdir()
+        good = _h5(src / "a.h5", {"g/sm": ((2,), np.float32, [1.0, 2.0])})
+        bad = src / "b.h5"
+        bad.write_bytes(b"truncated")
+        out = tmp_path / "o.zarr"
+
+        hashes, scope = sidecars.source_file_hashes(
+            str(src),
+            root=out,
+            idempotency="mtime",
+            files=[good, bad],
+            members={good.resolve().as_posix(): ["g/sm"]},
+            fmt="hdf5_smap",
+            unreadable=[bad],
+        )
+        assert scope == provenance.SCOPE_READ_MEMBERS
+        assert set(hashes) == {good.resolve().as_posix()}
+
+    def test_unreadable_file_is_reported_separately(self, tmp_path) -> None:
+        """The omission must be visible, not inferred from a smaller map."""
+        from .conftest import make_synthetic_config
+
+        src = tmp_path / "src"
+        src.mkdir()
+        good = src / "a.bin"
+        good.write_bytes(b"ok")
+        bad = src / "b.bin"
+        bad.write_bytes(b"truncated")
+
+        out = tmp_path / "o.zarr"
+        cfg = make_synthetic_config(out)
+        sidecars.write_sidecars(
+            out,
+            cfg,
+            n_pixels=4,
+            n_timesteps=1,
+            converter_version="test",
+            files=[good, bad],
+            unreadable=[bad],
+        )
+        src_json = json.loads((out / ".q4r" / "source.json").read_text(encoding="utf-8"))
+        assert src_json["unreadable_files"] == [bad.resolve().as_posix()]
+        assert bad.resolve().as_posix() not in src_json["source_file_hashes"]
+
+    def test_field_is_present_even_when_empty(self, tmp_path) -> None:
+        from .conftest import make_synthetic_config
+
+        out = tmp_path / "o.zarr"
+        cfg = make_synthetic_config(out)
+        sidecars.write_sidecars(out, cfg, n_pixels=4, n_timesteps=1, converter_version="test")
+        src_json = json.loads((out / ".q4r" / "source.json").read_text(encoding="utf-8"))
+        assert src_json["unreadable_files"] == []
+
+    def test_read_result_defaults_to_no_unreadable_files(self) -> None:
+        from next_qa4raster_convert.readers.base import ReadResult
+
+        assert ReadResult(times=[]).unreadable is None
+
+    def test_mixed_scope_still_falls_back(self, tmp_path) -> None:
+        """rev R must not weaken the rule that still applies.
+
+        Excluding *unreadable* files is fine. A file that WAS read but
+        cannot report its members is a different failure, and the record
+        still has to say `whole_file`.
+        """
+        src = tmp_path / "src"
+        src.mkdir()
+        a = _h5(src / "a.h5", {"g/sm": ((2,), np.float32, [1.0, 2.0])})
+        b = _h5(src / "b.h5", {"g/sm": ((2,), np.float32, [3.0, 4.0])})
+        _, scope = sidecars.source_file_hashes(
+            str(src),
+            root=tmp_path / "o.zarr",
+            idempotency="mtime",
+            files=[a, b],
+            members={a.resolve().as_posix(): ["g/sm"]},  # b contributes nothing
+            fmt="hdf5_smap",
+        )
+        assert scope == provenance.SCOPE_WHOLE_FILE
+
+
 class TestSchemaShape:
     def test_values_are_always_dicts(self, tmp_path) -> None:
         """Uniform shape across scopes; the `""` key is the whole-file case."""

@@ -7959,6 +7959,64 @@ defect.
 
 ---
 
+### Task 106: an `path_template` naming an exact filename silently drops processing-level variants
+
+**Status: [OPEN — diagnosed, not fixed].** Found while building Task 84
+shape ②. Data loss, silent, no warning.
+
+**The bug.** `path_template` in the SMAP config names an exact file:
+
+```
+{year}.{month}.{day}/SMAP_L3_SM_P_E_{year}{month}{day}_R19240_001.h5
+```
+
+`_find_files` resolves it and, when that exact path is not a file,
+returns `[]` — the glob fallback only runs when the resolved path is a
+*directory*. So a day whose only file is `_R19240_002.h5` or `_003.h5`
+produces **no candidate, no warning, and no timesteps**. The reader is
+not wrong about the files; it never sees them.
+
+**What it cost.** 2020 built at T=362. Three of the four missing days
+are valid data:
+
+| day | file | status |
+|---|---|---|
+| 2020.01.04 | `_R19240_001.h5` | **genuinely truncated**, 186 MB of 667 MB — recorded in `unreadable_files` (rev R) |
+| 2020.08.29 | `_R19240_002.h5` | valid, dropped by this bug |
+| 2020.09.09 | `_R19240_003.h5` | valid, dropped by this bug |
+| 2020.09.16 | `_R19240_003.h5` | valid, dropped by this bug |
+
+All three read cleanly in full: shape (1624, 3856), 6 262 144/6 262 144
+finite values, ranges matching neighbouring days.
+
+**Scope of the damage: 3 days, in 2020 only.** Every other year is
+uniform `_001`; 2019's `{'001': 332}` is 33 genuinely empty day
+directories, not variants.
+
+**Why it is worse than a wrong count.** A missing day and an absent day
+look identical in `n_timesteps`. Only the filename survey separates
+"the archive lacks it" from "we failed to find it", and nothing in the
+normal run log distinguishes them.
+
+**Proposed fix, not yet built.** When the resolved template path is not
+a file, glob the resolved path's *parent* directory and warn if the
+directory holds files the template did not match — so the fallback
+actually fires where it was written to, and a mismatch is never silent.
+That changes `path_template` semantics, so it is a SPEC-convert rev,
+and it re-opens 2020's build (~11 min).
+
+**Acceptance criteria**
+
+- [ ] `_find_files` falls back to the template's parent directory.
+- [ ] A day directory containing files the template did not match logs a
+      warning naming the directory and the files it skipped.
+- [ ] Regression test: a day holding only `_R19240_002.h5` is discovered,
+      and the warning fires.
+- [ ] 2020 rebuilt at T=365 with `unreadable_files` holding only
+      `2020.01.04`.
+
+---
+
 ### Task 105: hash the members the reader read, not whole source files
 
 **Status: [DONE]** — implements SPEC-convert.md rev Q. The 240.19 GB
@@ -8149,22 +8207,61 @@ because 64 of ~658 MB files is 42 GB. Amended to fire on 64 files *or*
 
 ### Task 84: Shapes ① and ② — NSMC × ISMN (+ SMAP) yearly runs
 
-**Status: [IN-PROGRESS]** — **shape ① is complete for all 15 years.**
-Shape ② (2017–2021) is **rebuilding its input stores** under
-`presets/build_smap_shape2.ps1`.
+**Status: [IN-PROGRESS — 5 of 5 stores built; one defect filed as Task 106]**
 
-**Rebuilding all five SMAP years, not just 2019–2021.** 2017 and 2018
+**Built, all exit 0, all `hash_scope: read_members`:**
+
+| year | T | wall | peak RSS | unreadable | gap |
+|---|---|---|---|---|---|
+| 2017 | 365 | 714 s | 24 503 MB | 0 | — |
+| 2018 | 365 | 668 s | 27 519 MB | 0 | — |
+| 2019 | **332** | 599 s | 28 083 MB | 0 | 33 days absent (06-20 → 07-22) |
+| 2020 | **362** | 650 s¹ | 26 577 MB | 1 | 01-04 truncated; **3 days dropped by Task 106** |
+| 2021 | 365 | 650 s | 27 833 MB | 0 | — |
+
+¹ 2020's first rebuild took 2 759 s because a cancelled run's orphaned
+child kept reading the same volume; it was killed and 2021's 650 s is the
+clean per-year figure.
+
+**Rev R earned its place on the first real test.** 2020's truncated
+`2020.01.04` made rev Q's all-or-nothing rule downgrade the whole year to
+`whole_file` — **241.51 GB, 12 h remaining**. Excluding unreadable files
+and naming them in `unreadable_files` kept the year on the member path.
+
+**Two independent data problems, both now understood:**
+
+- **2019 — 33 days genuinely absent.** The day directories
+  `2019.06.20` → `2019.07.22` exist but contain no `.h5` at all. Not a
+  reader problem; the archive lacks them.
+- **2020 — 3 valid days silently dropped.** A *reader* bug, filed as
+  **Task 106**: `path_template` names an exact filename ending
+  `_R19240_001.h5`, and `_find_files` returns `[]` when that exact path
+  is not a file, so `_R19240_002`/`_003` days vanish with no warning.
+  2020 is **not yet a complete year**; rebuilding it needs Task 106.
+
+**Disclose in Task 89.** Shape ② rests on 2017 (365), 2018 (365), 2019
+(332), 2020 (362, of which 3 are recoverable), 2021 (365). Any annual
+aggregate over 2019 is a 91% year with a contiguous late-June to
+late-July hole, and 2020 is missing a comparable early-September
+stretch for a different reason. Neither is a valid full-year aggregate
+as it stands, and Task 89 must say so rather than average over it.
+
+**Rebuilding all five years, not just 2019–2021.** 2017 and 2018
 were converted before SPEC-convert.md rev Q, so their `source.json`
 carries the whole-file schema with no `hash_scope` field. Building
 2019–2021 on the new member schema would leave shape ②'s slices
 resting on two different provenance guarantees — exactly the quiet
 inconsistency rev Q exists to remove. The data is byte-identical, only
 the provenance step changed, so re-converting is safe and now costs
-~10 min per year instead of 1.71 h.
+~11 min per year instead of 1.71 h.
 
 Sequential and single-job by necessity: a full SMAP year peaks at
-23.8 GB RSS and drove free RAM to 566 MB during the read, so two at
-once does not fit on this 31.9 GB box.
+24–28 GB RSS and drove free RAM to 566 MB during the read, so two at
+once does not fit on this 31.9 GB box. The five observed peaks
+(24.5–28.1 GB) run **above** the `T = 365` model prediction of
+~23.8 GB, so the model is now under-predicting rather than
+conservative; that is a correction for `docs/performance-envelope.md`.
+
 
 **Description:** Run the ISMN-referenced NSMC shapes as yearly validate
 runs, reusing the runner built in 79.

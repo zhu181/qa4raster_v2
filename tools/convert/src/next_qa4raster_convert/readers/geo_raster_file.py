@@ -1301,7 +1301,24 @@ class GeoRasterFileReader(BaseReader):
             meta=meta,
             files=[path for _, path in files],
             members=self._members_by_file(loaded),
+            unreadable=self._unreadable_by_file(files, loaded),
         )
+
+    def _unreadable_by_file(
+        self,
+        files: Sequence[tuple[datetime, Path]],
+        loaded: Sequence[tuple[datetime, Path, dict[str, np.ndarray]]],
+    ) -> list[Path]:
+        """Discovered files that yielded no usable data (rev R).
+
+        A truncated HDF5 is the motivating case: the container opens,
+        reports plausible metadata, and only fails when a member is
+        actually decompressed. That is why this is derived from what
+        ``loaded`` actually received rather than from a separate
+        validation pass — the load is the test.
+        """
+        got = {path.resolve() for _, path, _ in loaded}
+        return [path for _, path in files if path.resolve() not in got]
 
     # -- regrid read path --------------------------------------------------
 

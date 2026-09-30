@@ -1478,7 +1478,42 @@ Decisions resolved by user confirmation during draft review:
   sent the diagnosis after the reader instead of the converter. It now
   reports the converted `N`.
 
-- **rev Q (2026-09-30, Task 105):** Provenance hashes the **members the
+- **rev R (2026-09-30, Task 105a):** A file that **could not be read
+  is excluded from `source_file_hashes`** and listed instead in a new
+  `unreadable_files` field. This amends rev Q's all-or-nothing rule.
+
+  **Why.** rev Q was written without a corrupt file in mind, and the
+  first real one made the rule's cost concrete. SMAP `2020.01.04` is
+  truncated at 186 MB of 667 MB — an interrupted download. The reader
+  could not extract members from it, so `resolve_scope` correctly
+  downgraded the **entire year** to `whole_file` and the run announced
+  **241.51 GB, 12 h remaining**. One bad file, 241 GB.
+
+  A file that produced no data **cannot have influenced the output**, so
+  listing it in a map that asserts "these files were read" is itself a
+  mild overstatement. Naming it as unread is both **faster and more
+  honest**, which is the direction the whole rev Q change was aiming.
+
+  **Schema.** `.q4r/source.json` gains `unreadable_files`: a sorted list
+  of posix paths, always present (empty when everything read). The
+  entries are the *only* record that those files exist; the omission
+  from `source_file_hashes` is what makes `hash_scope` true, so the two
+  fields must always be written together.
+
+  **Scope.** `resolve_scope` now evaluates only the files that are
+  actually hashed, so an unreadable file cannot downgrade the rest. The
+  rule that survives is the one that matters: among the files the
+  record claims were read, if *any* cannot report its members, the whole
+  record is `whole_file`. Mixed strengths are still not representable.
+
+  **Not silent.** A truncated source is a data-quality fact, not a
+  performance detail, so the convert already logs a warning per failure
+  and now also writes the list. Consumers that compute annual aggregates
+  must read `unreadable_files` alongside `n_timesteps`, because
+  `n_timesteps` alone cannot distinguish "no data that day" from "file
+  never arrived".
+
+  - **rev Q (2026-09-30, Task 105):** Provenance hashes the **members the
   reader actually read** instead of whole files. `source_file_hashes`
   becomes per-member and gains a `hash_scope` discriminator.
 

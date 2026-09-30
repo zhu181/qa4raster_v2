@@ -125,32 +125,37 @@ buffers — two dense `(365, 1 608 531)` float64 output arrays. That was
 not the peak, and reporting it as one would have been the more
 comfortable mistake.
 
-The real peak occurs **during the read phase**, and is roughly 2.5×
-that. The 2018 full-year run, which completed, self-reported:
+The real peak occurs **during the read phase**, not the write. Five
+consecutive full years, all self-reported, all at `T = 365`:
 
-| | |
-|---|---|
-| **`PEAK_RSS_MB`** | **23 762.3 MB** |
-| free physical memory sampled at the read's high point | **566 MB** |
-| RSS after the read completes (buffers released) | 158 MB |
-| wall, total | **6 168.5 s (1.71 h)** |
+| year | T | wall | `PEAK_RSS_MB` | hash |
+|---|---|---|---|---|
+| 2017 | 365 | 714 s | **24 503.0** | 130 s |
+| 2018 | 365 | 668 s | **27 519.4** | 130 s |
+| 2019 | 332 | 599 s | **28 083.4** | 105 s |
+| 2020 | 362 | 650 s | **26 577.0** | 128 s |
+| 2021 | 365 | 650 s | **27 833.3** | 129 s |
+
+**The peak model under-predicts.** It predicted ~23.8 GB for `T = 365`;
+the five years came in at **24.5–28.1 GB**, and the largest is 2019 at
+`T = 332`. So peak is not a clean function of `T` — 2019 has the *fewest*
+timesteps and the *highest* peak. The 2018 figure of 23 762.3 MB that this
+page originally carried was a single sample, and the other four years all
+exceed it. Treat **28.1 GB as the working peak** for a SMAP year on this
+box, not 23.8, and treat the fitted `T`-linear model as unreliable at
+this scale.
 
 The mechanism: the reader holds `sm` and `qual` as float32
-`(365, 1 608 531)` matrices — 4.7 GB together — while decoding 365
-HDF5 files, and RSS also carries the per-file decode buffers and the
-executor. The float64 outputs that replace them (9.4 GB) are what the
-earlier post-read sample caught, which is why it looked so much lower.
+`(365, 1 608 531)` matrices — 4.7 GB together — while decoding, and RSS
+also carries the per-file decode buffers, the executor, and whatever the
+store writer is holding. Free physical memory fell to **566 MB** during
+the 2018 read.
 
-So the honest statement is: **a full SMAP year needs 23.8 GB, not
-48.9 GB and not 9.4 GB.** It fits a 31.9 GB machine, but it drives
-free RAM below 600 MB at peak and leaves **no room for a second
-concurrent job**. Quoting 9.4 GB here would have been advice that
-worked right up until the machine stopped responding.
-
-The consequence for the campaign is narrower than first recorded but
-still real: **shape ② is not blocked on memory** for 2018–2021. It is
-bounded by ~1.7 h of wall time per year, ~93 min of which is provenance
-hashing, and by running one convert at a time.
+So a full SMAP year needs **~28 GB**, and it fits a 31.9 GB machine with
+under 4 GB to spare. Quoting 9.4 GB here would have been advice that
+worked right up until the machine stopped responding; quoting 23.8 GB
+would have been a 15% under-estimate. The consequence for the campaign is
+unchanged: **one convert at a time**, no exceptions.
 
 ### What a full SMAP year actually costs
 
@@ -394,12 +399,14 @@ Recorded so a future reader does not re-learn them.
 | shape ② covers 2017 only on this machine | **superseded** — 2018–2021 are bounded by wall time and by not running two jobs at once, not by memory | Task 104 |
 | NSMC costs `92.7 MB/day` (`presets/README.md`) | **superseded** — the measured model is `936 + 74.2·T` MB; the per-day form is from a different fit | Task 87 |
 | parallel hashing would cut the provenance cost ~4× | **wrong** — 43 MB/s on 1 thread, 42 MB/s on 4; the volume is the bottleneck | Task 104 |
+| a full SMAP year peaks at ~23.8 GB (from one 2018 sample) | **wrong, upward** — building all five years gave 24 503 / 27 519 / **28 083** / 26 577 / 27 833 MB. Every year exceeds the model, and the highest is 2019, which has the *fewest* timesteps. Peak is not a clean function of `T`; work to **~28 GB** | Task 84 |
+| a full SMAP year costs ~93 min of provenance hashing | **fixed** — rev Q hashes only the members read: **105–130 s** per year, a 43× cut, verified across all five | Task 105 |
+| only 2019's SMAP year has missing days | **wrong, and the check was too weak** — a presence-only survey missed that 2020 loses 3 *valid* days to a `path_template` bug (Task 106). One 2020 file is also genuinely truncated. Read-level integrity, not file count, is the check that matters | Task 106 |
 
-### Two ways this page has already been wrong
+### Four ways this page has already been wrong
 
 Recorded because both were comfortable mistakes, and both were caught
 only by going back to the measurement rather than reasoning about it.
-
 1. **A sampling observation was reported as a peak.** The 2018 run was
    observed at 9 392 MB *resident, mid-run, after the read phase* — and
    that figure was written up as the year's peak before the self-report
@@ -413,3 +420,16 @@ only by going back to the measurement rather than reasoning about it.
    run was not a fluke: it was faster in the direction the change was
    supposed to help, which is exactly when a measurement is most likely
    to be believed.
+3. **A data-quality survey was run at the wrong depth, and its clean
+   result was trusted.** "2019 has 33 missing days" came from counting
+   files per day directory. Re-run at read level, the same survey said
+   2020 was clean — while 2020 was in fact dropping 3 valid days to a
+   `path_template` bug and carrying 1 truncated file. A presence check
+   cannot see corruption and cannot see a lookup that silently returns
+   nothing; both need an actual read.
+4. **A one-sample measurement was generalised into a model.** The 23.8 GB
+   SMAP peak came from a single year and was presented as the `T = 365`
+   prediction. Five years later, all five exceed it, and the largest
+   belongs to the year with the fewest timesteps — so the linear fit is
+   not merely imprecise, the quantity it fits is not a function of `T`
+   alone. Building a second sample was the only way to find that out.

@@ -135,6 +135,7 @@ def source_file_hashes(
     idempotency: str,
     files: Sequence[Path] | None = None,
     members: dict[str, list[str]] | None = None,
+    unreadable: Sequence[Path] | None = None,
     fmt: str | None = None,
 ) -> tuple[dict[str, dict[str, str]], str]:
     """Compute mtime-gated SHA-256 hashes for every file under ``source_path``.
@@ -163,6 +164,12 @@ def source_file_hashes(
     being asserted in the provenance record. The cache is still keyed by
     absolute path, so a later run that *does* read a previously-skipped
     file will hash it on first encounter.
+
+    ``unreadable`` (SPEC-convert.md rev R) names files the reader opened
+    but got no data from. They are dropped from the walk and never
+    hashed: one truncated file must not push the whole record onto the
+    whole-file path. ``write_sidecars`` records them in
+    ``unreadable_files`` so the omission stays visible.
     """
     src = Path(source_path)
     if not src.exists():
@@ -174,6 +181,9 @@ def source_file_hashes(
     else:
         # `storage_path` may be a single file (csv_stations) or a directory.
         resolved = [src] if src.is_file() else sorted(p for p in src.rglob("*") if p.is_file())
+    if unreadable:
+        skip = {Path(f).resolve() for f in unreadable}
+        resolved = [p for p in resolved if p not in skip]
     files = resolved
     if not files:
         return {}, provenance.SCOPE_WHOLE_FILE
@@ -274,6 +284,7 @@ def write_sidecars(
     converter_version: str,
     files: Sequence[Path] | None = None,
     members: dict[str, list[str]] | None = None,
+    unreadable: Sequence[Path] | None = None,
 ) -> None:
     """Write ``chunk_hint.json`` and ``source.json`` under ``output/.q4r``.
 
@@ -286,6 +297,10 @@ def write_sidecars(
     ``config``, and either the format or ``members`` being absent keeps
     the whole-file guarantee. The resolved ``hash_scope`` is written
     into ``source.json`` so the record never overstates itself.
+
+    ``unreadable`` lists files the reader opened but got no data from
+    (SPEC-convert.md rev R). They are excluded from the hash walk and
+    written to ``unreadable_files``.
     """
     q4r = output / ".q4r"
     q4r.mkdir(parents=True, exist_ok=True)
@@ -303,6 +318,7 @@ def write_sidecars(
         idempotency=config.idempotency,
         files=files,
         members=members,
+        unreadable=unreadable,
         fmt=provenance.reader_format(config),
     )
 
@@ -321,6 +337,10 @@ def write_sidecars(
         "converter_version": converter_version,
         "hash_scope": scope,
         "source_file_hashes": hashes,
+        # rev R. Written even when empty: the omission from
+        # source_file_hashes is what makes hash_scope true, so the two
+        # fields only mean anything together.
+        "unreadable_files": sorted(Path(f).resolve().as_posix() for f in (unreadable or ())),
     }
     (q4r / "source.json").write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8")
 

@@ -64,6 +64,14 @@ class ReadResult:
     its members, and the record falls back to whole-file hashing rather
     than quietly claiming the narrower guarantee.
 
+    ``unreadable`` (SPEC-convert.md rev R) lists the files the reader
+    opened but could not extract any data from — a truncated download,
+    a corrupt container. They are excluded from ``source_file_hashes``
+    and recorded separately as ``unreadable_files``, because a file
+    that produced nothing cannot have shaped the output, and because one
+    such file must not force the rest of the record onto the much
+    costlier whole-file hashing path.
+
     ``ismn_stations`` (Task 39, convert rev D per ADR-0031 #8; sensor-
     level at rev I #12 / ADR-0044) is the per-sensor row table for
     ISMN-shaped outputs: one row per N entry, each ``[land_pixel_id,
@@ -78,6 +86,7 @@ class ReadResult:
     meta: dict[str, np.ndarray] = field(default_factory=dict)
     files: list[Path] | None = None
     members: dict[str, list[str]] | None = None
+    unreadable: list[Path] | None = None
     ismn_stations: list[list] | None = None
 
     def is_empty(self) -> bool:
