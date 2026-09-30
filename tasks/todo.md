@@ -8150,7 +8150,21 @@ because 64 of ~658 MB files is 42 GB. Amended to fire on 64 files *or*
 ### Task 84: Shapes ① and ② — NSMC × ISMN (+ SMAP) yearly runs
 
 **Status: [IN-PROGRESS]** — **shape ① is complete for all 15 years.**
-Shape ② (2017–2021) not started.
+Shape ② (2017–2021) is **rebuilding its input stores** under
+`presets/build_smap_shape2.ps1`.
+
+**Rebuilding all five SMAP years, not just 2019–2021.** 2017 and 2018
+were converted before SPEC-convert.md rev Q, so their `source.json`
+carries the whole-file schema with no `hash_scope` field. Building
+2019–2021 on the new member schema would leave shape ②'s slices
+resting on two different provenance guarantees — exactly the quiet
+inconsistency rev Q exists to remove. The data is byte-identical, only
+the provenance step changed, so re-converting is safe and now costs
+~10 min per year instead of 1.71 h.
+
+Sequential and single-job by necessity: a full SMAP year peaks at
+23.8 GB RSS and drove free RAM to 566 MB during the read, so two at
+once does not fit on this 31.9 GB box.
 
 **Description:** Run the ISMN-referenced NSMC shapes as yearly validate
 runs, reusing the runner built in 79.
