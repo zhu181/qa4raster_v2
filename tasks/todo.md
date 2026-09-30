@@ -7602,8 +7602,6 @@ merely non-empty.
 
 ### Task 101: three ISMN-referenced example presets still use the COSMOS winter week
 
-**Status: [PENDING]** — filed from Task 100.
-
 **Description:** `validate_fy3b_ismn.json`, `validate_smap_fy3b_ismn.json`
 and `validate_fy3_all_ismn.json` still point at `2017-01-01 … 2017-01-07`
 and will score at or near zero for the same reason `validate_smap_ismn.json`
@@ -7621,6 +7619,61 @@ FY-3C 2017 July, and FY-3B + FY-3C for the multi-comparison preset).
       new configs.
 - [ ] A note states which presets use which window and why, so the next
       person does not "fix" the sat × sat week by accident.
+
+**Status: [DONE — all three presets re-windowed; two fixed outright, one fixed for station count but its tcol metrics are defective (Task 108)]**
+
+**What changed.** The three presets pointed at a `2017-01-01 … 2017-01-07`
+winter week and scored **0 of 56** COSMOS stations. They now use a
+growing-season window, and the ISMN reference needed no change:
+`ismn_cosmos.zarr` already covers 2010-01-01 … 2018-12-31, so July 2017
+was always available — only the *comparison* stores were winter-cropped.
+
+| preset | was | now | scorable |
+|---|---|---|---|
+| `validate_fy3b_ismn` | 0/56 | 2017-07-01..14 | **26/56** |
+| `validate_smap_fy3b_ismn` | 0/56 | 2017-07-01..09-30 | **27/56** |
+| `validate_fy3_all_ismn` | 0/56 | 2017-07-01..14 | **26/56** |
+
+Medians land in plausible bands — FY-3B ubRMSD 0.0229, r 0.5140, bias
++0.0241; FY-3C ubRMSD 0.0200, r 0.4803, bias +0.0141. The low ubRMSD
+relative to the yearly campaign (~0.052) is expected, not a red flag: a
+quiet July fortnight has far less variance than a full year, and
+ubRMSD scales with the window's variability.
+
+**New converts:** `fy3b_2017_s27`, `fy3c_2017_s27` (14 days each,
+1.79 GB peak, 275 s) and `fy3b_2017q3`, `smap_2017q3` (92 days;
+6.20 GB and 12.73 GB peak). SMAP's 14-day July store already existed
+as `smap_spl3smpe_2017_s27.zarr`.
+
+**FY-3D is dropped from `validate_fy3_all_ismn`**, which is the
+"documented reason one product cannot be re-windowed" case: FY-3D has
+**no 2017 data at all** (the archive starts 2018, 365 TIFFs), so it
+cannot appear in a 2017 window. Task 86 covers FY-3D on its own years.
+
+**The tcol preset is only half fixed, and this is the honest part.**
+Re-windowing took `validate_smap_fy3b_ismn` from 0 to 27 scorable
+stations, but its tcol metrics are not trustworthy: `err_std` goes
+negative and `snr` does too. Widening the window 6.6× did not help, so
+it is a kernel defect, filed as **Task 108**. **Task 88 must not run
+shape ③ until that is resolved** — a negative error variance is not a
+number anyone should quote.
+
+**Windows, stated once so nobody "fixes" them by accident:**
+
+| preset | window | why |
+|---|---|---|
+| `validate_smap_ismn` | 2017-07-01..14 | growing season, pairwise |
+| `validate_fy3b_ismn` | 2017-07-01..14 | growing season, pairwise |
+| `validate_fy3_all_ismn` | 2017-07-01..14 | growing season, pairwise |
+| `validate_smap_fy3b_ismn` | 2017-07-01..09-30 | tcol needs a long window — see Task 108 |
+| `validate_sat_pairwise_2017w01` | 2017-01-01..07 | **sat × sat, deliberately the winter week** |
+| `validate_sat_tcol_2017w01` | 2017-01-01..07 | **sat × sat, deliberately the winter week** |
+
+The two `2017w01` presets are **satellite-vs-satellite** and are meant
+to stay on the week: they share the same source composites, so a short
+overlapping window is what makes the comparison meaningful, and there is
+no COSMOS station-count problem to solve. Only ISMN-referenced presets
+needed the growing season.
 
 **Dependencies:** 100.
 
@@ -7959,6 +8012,63 @@ defect.
 
 ---
 
+### Task 108: tcol produces negative error standard deviations and negative SNR
+
+**Status: [OPEN — diagnosed, not fixed].** Found 2026-09-30 while
+re-windowing the FY-3 example presets (Task 101). This is a **kernel**
+defect, not a config or windowing problem, and it is the most
+consequential open item in the campaign.
+
+**The symptom.** `tcol_err_std` goes negative, and so does `tcol_snr`:
+
+| array | min | median | max | exactly 0 |
+|---|---|---|---|---|
+| `tcol_err_std` col1 (FY-3B) | **−0.16631** | 0.00660 | 0.14176 | **9 of 27** |
+| `tcol_snr` col0 | **−18.10** | 0.39 | 5.57 | 0 |
+| `tcol_snr` col1 | **−33.03** | 3.64 | 8.88 | 0 |
+| `tcol_snr` col2 | **−21.31** | 0.45 | 22.97 | 0 |
+
+An error standard deviation cannot be below zero and a
+signal-to-error ratio cannot be negative. Both are being emitted.
+
+**Not sample starvation — tested, not assumed.** The obvious hypothesis
+was that the window is too short to estimate three error variances, so
+it was tested by widening the preset from a 14-day fortnight to the
+92-day quarter `2017-07-01..2017-09-30` (6.6× the samples) and
+re-running. The degeneracy survived: col1 `err_std` still reached
+−0.166 (was −0.184) with 9 of 27 pixels still exactly 0, against 9 of
+25 before. Scorable stations went 25 → 27, so the wider window is
+kept, but it did not address the cause.
+
+**Also noted, possibly the same root cause:** `tcol_beta` col0 is
+exactly 1.00000 for all 27 pixels. That is consistent with a
+convention that pins the reference's scale, but it is worth confirming
+rather than assuming.
+
+**Why it matters beyond the example preset.** Task 88 still has to run
+shape ③, which is the tcol shape, across the campaign. If the kernel
+emits negative error variances there, that shape's results are not
+merely imprecise — they are invalid, and the values would look
+plausible enough to be quoted. Nothing in the pipeline currently
+rejects or flags a negative `err_std`.
+
+**Evidence:** `scripts/check_tcol_degenerate.py` against
+`F:/DATA/zarr/results/smap_fy3b_vs_ismn.zarr`.
+
+**Acceptance criteria**
+
+- [ ] Root cause identified in the tcol error-variance solve
+      (`crates/rust-core`, SPEC-rust-core tcol family).
+- [ ] `err_std` is non-negative by construction, not by post-hoc clamp
+      alone, or negative variances are surfaced as an error.
+- [ ] `snr` is non-negative wherever `err_std` is non-negative.
+- [ ] A regression test asserts non-negativity on a fixture with a
+      known-degenerate covariance.
+- [ ] `tcol_beta` col0 == 1.0 is confirmed as intended convention.
+- [ ] Task 88 does not run shape ③ until this is resolved.
+
+---
+
 ### Task 107: 2010 NSMC coverage is 363/365
 
 **Status: [OPEN — disclosed, not fixed].** Found 2026-09-30 while
@@ -8238,7 +8348,7 @@ because 64 of ~658 MB files is 42 GB. Amended to fire on 64 files *or*
 
 ### Task 84: Shapes ① and ② — NSMC × ISMN (+ SMAP) yearly runs
 
-**Status: [IN-PROGRESS — shape ① done for 14 years; shape ② validation run for 2017–2021]**
+**Status: [DONE] — shape ① complete for 2010–2023 (14 years), shape ② complete for 2017–2021. 2024 dropped by decision; results recorded below.**
 
 **2024 is dropped from the campaign** (user decision, 2026-09-30). The
 source holds only 271 of 366 days, so it was a 74% year validated

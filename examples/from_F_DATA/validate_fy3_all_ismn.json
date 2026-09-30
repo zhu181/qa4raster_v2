@@ -8,19 +8,13 @@
   "comparisons": [
     {
       "short_name": "fy3b",
-      "dataset_zarr": "F:/DATA/zarr/fy3b_mwri_2017_w01.zarr",
+      "dataset_zarr": "F:/DATA/zarr/fy3b_mwri_2017_s27.zarr",
       "variable": "sm",
       "window_hours": 24.0
     },
     {
       "short_name": "fy3c",
-      "dataset_zarr": "F:/DATA/zarr/fy3c_mwri_2017_w01.zarr",
-      "variable": "sm",
-      "window_hours": 24.0
-    },
-    {
-      "short_name": "fy3d",
-      "dataset_zarr": "F:/DATA/zarr/fy3d_mwri_20180101.zarr",
+      "dataset_zarr": "F:/DATA/zarr/fy3c_mwri_2017_s27.zarr",
       "variable": "sm",
       "window_hours": 24.0
     }
@@ -29,6 +23,6 @@
     "scope": "pairwise",
     "pairwise": ["pearson_r", "spearman_r", "rmsd", "bias", "ubrmsd"]
   },
-  "time_range": ["2017-01-01", "2018-01-01"],
+  "time_range": ["2017-07-01", "2017-07-14"],
   "output": "F:/DATA/zarr/results/fy3_all_vs_ismn.zarr"
 }

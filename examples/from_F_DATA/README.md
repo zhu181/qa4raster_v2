@@ -62,7 +62,7 @@ the log says so. See `specs/SPEC-analysis-reader.md`
 | `validate_smap_ismn.json` | Shape 2, pairwise: ISMN vs SMAP |
 | `validate_fy3b_ismn.json` | Shape 2, pairwise: ISMN vs FY-3B |
 | `validate_smap_fy3b_ismn.json` | Shape 2, tcol + bootstrap: ISMN vs SMAP + FY-3B |
-| `validate_fy3_all_ismn.json` | Shape 2, three comparisons: ISMN vs FY-3B + FY-3C + FY-3D |
+| `validate_fy3_all_ismn.json` | Shape 2, two comparisons: ISMN vs FY-3B + FY-3C (FY-3D removed — no 2017 data) |
 
 > The two `convert_fy3b_2010.json` / `convert_fy3c_2017.json` filenames
 > are historical: both configs now target the **2017** window and write
@@ -112,6 +112,14 @@ python -m next_qa4raster_convert convert --config examples/from_F_DATA/convert_f
 python -m next_qa4raster_convert convert --config examples/from_F_DATA/convert_nsmc_2017.json
 python -m next_qa4raster_convert convert --config examples/from_F_DATA/convert_ismn.json
 
+# 1b. The July window the shape-2 FY-3 presets need. These live under
+#     presets/convert/ rather than here, because they serve the re-windowed
+#     examples and the campaign, and the two should not drift apart.
+python -m next_qa4raster_convert convert --config presets/convert/fy3b_2017_s27.json
+python -m next_qa4raster_convert convert --config presets/convert/fy3c_2017_s27.json
+python -m next_qa4raster_convert convert --config presets/convert/fy3b_2017q3.json
+python -m next_qa4raster_convert convert --config presets/convert/smap_2017q3.json
+
 # 2. Shape 1 — raster vs raster.
 python -m next_qa4raster validate examples/from_F_DATA/validate_sat_pairwise_2017w01.json \
   --output F:/DATA/zarr/results/sat_pairwise_2017w01.zarr \
@@ -120,6 +128,20 @@ python -m next_qa4raster validate examples/from_F_DATA/validate_sat_pairwise_201
 # 3. Shape 2 — ISMN as reference, one result row per station.
 python -m next_qa4raster validate examples/from_F_DATA/validate_smap_ismn.json \
   --output F:/DATA/zarr/results/smap_vs_ismn.zarr \
+  --dataset-cache F:/DATA/zarr --overwrite
+
+# 3b. The re-windowed FY-3 shape-2 presets. Delete each output (and its
+#     _aligned sibling) first: --overwrite does not clear a result store.
+python -m next_qa4raster validate examples/from_F_DATA/validate_fy3b_ismn.json \
+  --output F:/DATA/zarr/results/fy3b_vs_ismn.zarr \
+  --dataset-cache F:/DATA/zarr --overwrite
+python -m next_qa4raster validate examples/from_F_DATA/validate_fy3_all_ismn.json \
+  --output F:/DATA/zarr/results/fy3_all_vs_ismn.zarr \
+  --dataset-cache F:/DATA/zarr --overwrite
+# tcol values in this one are defective — see the caveat above. Run it to
+# exercise the tcol code path, not to get numbers.
+python -m next_qa4raster validate examples/from_F_DATA/validate_smap_fy3b_ismn.json \
+  --output F:/DATA/zarr/results/smap_fy3b_vs_ismn.zarr \
   --dataset-cache F:/DATA/zarr --overwrite
 ```
 
@@ -138,14 +160,15 @@ defaults to `<output.parent>/datasets`, so pass
 > rm -rf F:/DATA/zarr/results/smap_vs_ismn.zarr F:/DATA/zarr/results/smap_vs_ismn_aligned
 > ```
 
-## Two windows, and why
+## Three windows, and why
 
-The presets use **two different windows on purpose**:
+The presets use **three different windows on purpose**:
 
 | window | used by | why |
 |---|---|---|
-| `2017-01-01 … 2017-01-07` | shape ① (sat × sat) | a fixed 7-day slice; the coverage table below is measured on it |
-| `2017-07-01 … 2017-07-14` | shape ② (`validate_smap_ismn.json`) | COSMOS's growing season, and long enough to clear ADR-0039's floor |
+| `2017-01-01 … 2017-01-07` | shape ① (`validate_sat_pairwise_2017w01`, `validate_sat_tcol_2017w01`) | a fixed 7-day slice; the coverage table below is measured on it |
+| `2017-07-01 … 2017-07-14` | shape ② pairwise (`validate_smap_ismn`, `validate_fy3b_ismn`, `validate_fy3_all_ismn`) | COSMOS's growing season, and long enough to clear ADR-0039's floor |
+| `2017-07-01 … 2017-09-30` | shape ② tcol (`validate_smap_fy3b_ismn`) | 92 days; see the tcol caveat below |
 
 Shape ② originally used the January week and scored **0 of 56 stations**,
 which looks like a pipeline failure and is not. The arithmetic over the
@@ -181,6 +204,55 @@ SMAP is itself calibrated and validated against.
 `sat × sat` presets keep the January week so the coverage table below
 stays reproducible.
 
+> ⚠️ **The FY-3 presets also moved to July, for the same reason.**
+> `validate_fy3b_ismn.json`, `validate_fy3_all_ismn.json` and
+> `validate_smap_fy3b_ismn.json` were still pointing at the January week
+> and scored **0 of 56** for the reason above. They now score 26, 26 and
+> 27. The ISMN reference needed no change: `ismn_cosmos.zarr` already
+> spans 2010-01-01…2018-12-31, so only the *comparison* stores were
+> winter-cropped.
+>
+> | preset | window | scorable |
+> |---|---|---|
+> | `validate_fy3b_ismn` | 2017-07-01 … 07-14 | 26 / 56 |
+> | `validate_fy3_all_ismn` | 2017-07-01 … 07-14 | 26 / 56 |
+> | `validate_smap_fy3b_ismn` | 2017-07-01 … 09-30 | 27 / 56 |
+>
+> Median metrics on the fortnight: FY-3B ubRMSD **0.0229**, r **+0.5140**,
+> bias **+0.0241**; FY-3C ubRMSD **0.0200**, r **+0.4803**, bias **+0.0141**.
+> The low ubRMSD next to the ~0.05 the yearly campaign reports is
+> expected, not a red flag — ubRMSD scales with the window's temporal
+> variability and a quiet July fortnight has much less of it than a year.
+
+### FY-3D is no longer in `validate_fy3_all_ismn.json`
+
+It was the third comparison there. FY-3D has **no 2017 data at all** —
+the archive starts 2018 (`F:/DATA/验证数据/卫星数据/FY3D/2018`, 365
+files) — so it cannot appear in a 2017 window, and a single
+`time_range` cannot straddle both years. It is removed from that preset
+and covered separately by its own config. `convert_fy3d_2018.json` and
+`fy3d_mwri_20180101.zarr` are still valid for the shape-① work.
+
+### ⚠️ `validate_smap_fy3b_ismn.json` runs, but its tcol metrics are not trustworthy
+
+This is the one preset here whose numbers you should **not** quote. It
+scores 27 of 56 stations and produces finite values, but
+`tcol_err_std` goes **negative** (column 1 down to −0.166, with 9 of 27
+pixels exactly 0) and so does `tcol_snr` (down to −33). An error
+standard deviation cannot be below zero.
+
+The obvious explanation — a 14-day window being too short to estimate
+three error variances — was tested rather than assumed: the window was
+widened to the 92-day quarter, 6.6× the samples, and the degeneracy
+survived essentially unchanged (−0.166, still 9 of 27). It is a kernel
+defect, not a windowing one, and it is filed as **Task 108**. The
+quarter is kept because it scores more stations, not because it fixes
+the tcol values.
+
+The FY-3B `beta` column being exactly 1.00000 for every pixel is
+consistent with a convention that pins the reference's scale; Task 108
+also asks for that to be confirmed rather than assumed.
+
 ## Expected output zarr paths
 
 | Config | Output zarr |
@@ -198,6 +270,10 @@ stays reproducible.
 | `validate_fy3b_ismn.json` | `F:/DATA/zarr/results/fy3b_vs_ismn.zarr` |
 | `validate_smap_fy3b_ismn.json` | `F:/DATA/zarr/results/smap_fy3b_vs_ismn.zarr` |
 | `validate_fy3_all_ismn.json` | `F:/DATA/zarr/results/fy3_all_vs_ismn.zarr` |
+| `presets/convert/fy3b_2017_s27.json` | `F:/DATA/zarr/fy3b_mwri_2017_s27.zarr` |
+| `presets/convert/fy3c_2017_s27.json` | `F:/DATA/zarr/fy3c_mwri_2017_s27.zarr` |
+| `presets/convert/fy3b_2017q3.json` | `F:/DATA/zarr/fy3b_mwri_2017q3.zarr` |
+| `presets/convert/smap_2017q3.json` | `F:/DATA/zarr/smap_spl3smpe_2017q3.zarr` |
 
 ## Notes
 
@@ -406,6 +482,13 @@ present before changing a satellite or a day.
 | `convert_fy3b_2010.json` | FY-3B | A | 2017-01-01..07 | `F:/DATA/zarr/fy3b_mwri_2017_w01.zarr` |
 | `convert_fy3c_2017.json` | FY-3C | D | 2017-01-01..07 | `F:/DATA/zarr/fy3c_mwri_2017_w01.zarr` |
 | `convert_fy3d_2018.json` | FY-3D | A | 2018-01-01 | `F:/DATA/zarr/fy3d_mwri_20180101.zarr` |
+| `presets/convert/fy3b_2017_s27.json` | FY-3B | A | 2017-07-01..14 | `F:/DATA/zarr/fy3b_mwri_2017_s27.zarr` |
+| `presets/convert/fy3c_2017_s27.json` | FY-3C | D | 2017-07-01..14 | `F:/DATA/zarr/fy3c_mwri_2017_s27.zarr` |
+| `presets/convert/fy3b_2017q3.json` | FY-3B | A | 2017-07-01..09-30 | `F:/DATA/zarr/fy3b_mwri_2017q3.zarr` |
+
+The July FY-3 configs live in `presets/convert/` rather than beside
+their example presets, because the same windows serve the campaign and
+the examples; keeping one copy stops the two drifting.
 
 ### FY-3 has a latitude ceiling (C and B)
 
@@ -424,9 +507,11 @@ it. Do not target NSMC × FY-3C above ~57.9°N and expect overlap.
 ### Multi-comparison validate config
 
 `validate_fy3_all_ismn.json` exercises the multi-comparison JSON shape:
-ISMN as the reference with three comparisons (FY-3B, FY-3C, FY-3D). It
+ISMN as the reference with two comparisons (FY-3B, FY-3C). It
 verifies the config schema, the validate CLI's handling of an
 arbitrary-length `comparisons` array, and that each comparison matches
-against its own time coverage. It has no top-level note field because
+against its own time coverage. (It previously had three comparisons;
+FY-3D left when the preset was re-windowed to July 2017, because the
+mission has no 2017 data.) It has no top-level note field because
 the config schema uses pydantic `extra="forbid"` — an unknown key such
 as `_note` is a hard `ConfigError`, so the caveats live here instead.

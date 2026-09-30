@@ -8,7 +8,7 @@
   "comparisons": [
     {
       "short_name": "fy3b",
-      "dataset_zarr": "F:/DATA/zarr/fy3b_mwri_2017_w01.zarr",
+      "dataset_zarr": "F:/DATA/zarr/fy3b_mwri_2017_s27.zarr",
       "variable": "sm",
       "window_hours": 24.0
     }
@@ -17,6 +17,6 @@
     "scope": "pairwise",
     "pairwise": ["pearson_r", "spearman_r", "rmsd", "bias", "ubrmsd"]
   },
-  "time_range": ["2017-01-01", "2017-01-07"],
+  "time_range": ["2017-07-01", "2017-07-14"],
   "output": "F:/DATA/zarr/results/fy3b_vs_ismn.zarr"
 }
