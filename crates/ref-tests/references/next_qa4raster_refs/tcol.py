@@ -30,7 +30,20 @@ Implements the algorithm described in
   ``err_std_scaled = err_std * beta`` per
   ``crates/rust-core/src/metrics/tcol.rs::TcolResult.err_std_scaled``
   and the historical ``neo_qa4raster`` schema (preserved here for
-  downstream compatibility).
+  downstream compatibility). A **negative** ``beta`` yields NaN rather
+  than a negative standard deviation (Task 108).
+
+- **Not-well-posed triples yield NaN (Task 108).** Where the estimated
+  error is at least as large as the whole signal — the noise-to-signal
+  fraction ``|ratio - 1| > 1`` — ``snr`` is NaN rather than a negative dB
+  value, and where ``beta < 0`` the scaled ``err_std`` is NaN. pytesmo
+  returns the arithmetic result in both cases; on the real
+  ISMN × SMAP × FY-3B 2017 Q3 run that produced ``snr`` down to -33.0 and
+  ``err_std`` down to -0.166, neither of which is publishable. This is a
+  deliberate, recorded divergence from pytesmo. The ``+inf`` SNR branch
+  for a genuinely *answered* degenerate input (constant series) is
+  **unchanged** — that is pytesmo's documented 0/0 contract, a
+  categorically different thing from a violated well-posedness condition.
 
 All-NaN result on degenerate inputs (fewer than ``_MIN_SAMPLES`` usable
 triples, mismatched lengths, empty arrays), matching the Rust kernel's
@@ -73,10 +86,8 @@ streaming fixture.
 from __future__ import annotations
 
 import math
-from typing import Tuple
 
 import numpy as np
-
 
 # Position of the reference series in the input tuple. The per-metric
 # ref signature pins ``(reference, cmp1, cmp2)`` and ``reference`` is
@@ -107,7 +118,7 @@ def compute(
     reference: np.ndarray,
     cmp1: np.ndarray,
     cmp2: np.ndarray,
-) -> Tuple[float, float, float]:
+) -> tuple[float, float, float]:
     """Per-metric simpler-Python reference for tcol.
 
     Parameters
@@ -185,9 +196,18 @@ def compute(
             continue
         ratio = numer / denom
         absdiff = abs(abs(ratio) - 1.0)
-        snr_out[i] = (
-            float("inf") if absdiff <= 1.0e-300 else 10.0 * math.log10(1.0 / absdiff)
-        )
+        if absdiff <= 1.0e-300:
+            snr_out[i] = float("inf")
+            continue
+        v = 10.0 * math.log10(1.0 / absdiff)
+        # Task 108: a negative SNR means the estimated error is at least
+        # as large as the whole signal -- i.e. no valid three-way
+        # decomposition exists for this triple. pytesmo returns the
+        # arithmetic result (measured -33.0 dB on ISMN x SMAP x FY-3B,
+        # 2017 Q3); we return NaN, matching the Rust kernel and
+        # SPEC-rust-core Task 108. The ``+inf`` branch above is
+        # pytesmo's documented 0/0 contract and is unchanged.
+        snr_out[i] = float("nan") if v < 0.0 else v
 
     # err_var / err_std: variance of the regression residual when
     # regressing dataset i against the geometric mean of the other
@@ -221,15 +241,24 @@ def compute(
         else:
             partner = other_a if i == other_b else other_b
             denom = cov[i][partner]
-            beta_out[i] = (
-                float("nan") if abs(denom) < 1.0e-300 else cov[_REF_IND][partner] / denom
-            )
+            beta_out[i] = float("nan") if abs(denom) < 1.0e-300 else cov[_REF_IND][partner] / denom
 
     # Scaled error std per ADR-0030: emit ``err_std * beta`` to the
     # ``err_std`` column. NaN beta * finite err_std → NaN; that is
     # the documented behaviour for the degenerate 0/0 branch.
+    #
+    # Task 108 adds a second condition: ``err_std`` itself is clamped to
+    # ``>= 0`` above, but ``beta`` is not, and a negative beta (an
+    # anti-correlated pair of products) would turn a finite err_std into
+    # a *negative* standard deviation -- measured -0.166 on the 2017 Q3
+    # run, from ``beta = -24.68``. So a negative beta also yields NaN.
+    # This matches the Rust kernel exactly (ADR-0029).
     err_scaled = [
-        (err_std[i] * beta_out[i]) if beta_out[i] == beta_out[i] else float("nan")
+        (
+            float("nan")
+            if (beta_out[i] != beta_out[i] or beta_out[i] < 0.0)
+            else err_std[i] * beta_out[i]
+        )
         for i in range(3)
     ]
 

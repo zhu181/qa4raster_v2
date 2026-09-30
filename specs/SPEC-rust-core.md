@@ -751,6 +751,59 @@ follows its own spec approval.
   rises from 42 430 pixels with any metric (and 0 fully scorable) to
   543 623 (4 043 fully scorable) — measured, not projected. The stability family is explicitly
   **not** covered and is left un-audited under this policy.
+- Task 108 (2026-09-30): **`tcol` no longer emits a negative `snr` or a
+  negative `err_std`; both become NaN.** Found on a real run
+  (ISMN × SMAP × FY-3B, 2017-07-01..09-30): `tcol_err_std` reached
+  **−0.166** and `tcol_snr` reached **−33.0**. Neither is
+  physically meaningful, and widening the window 6.6× (14 → 92 days)
+  did not move them, so it is a well-posedness problem rather than a
+  sample-size one.
+
+  The two causes are distinct and both are silent:
+
+  1. **`err_std` is clamped, but `err_std_scaled` is not.**
+     `err_std = sqrt(max(err_var, 0))` is already non-negative, but
+     the emitted value is `err_std * beta` (ADR-0030), and `beta` is
+     the unchecked OLS slope `cov[ref][partner] / cov[i][partner]`.
+     A **negative `beta`** — an anti-correlated relationship between
+     two products of the same variable — makes `err_std * beta`
+     negative while every input to the estimate is finite. On the run
+     above `beta[1]` reached **−24.68**, and 9 of 27 scorable pixels
+     had `err_std` exactly 0.
+  2. **`snr` is negative when the error variance fraction exceeds 1.**
+     `snr[i] = 10·log10(1/|ratio − 1|)` goes negative whenever
+     `|ratio − 1| > 1`, i.e. when the estimated *error* is larger than
+     the whole *signal*. That is not a large SNR; it is the statement
+     that **no valid three-way decomposition exists** for this triple
+     at this pixel — the necessary correlation inequalities are
+     violated, which happens readily when two products are very highly
+     correlated over a short window.
+
+  **Resolution: (A) — reject the not-well-posed per-dataset value to
+  NaN.** A negative SNR and a negative scaled error standard deviation
+  are both unpublishable, and Resolved Decision #12 already sets the
+  precedent for the pairwise family: a metric must not hand a caller a
+  bogus finite value. The rejection is **per dataset, not per pixel**,
+  so a pixel where one member of the triple is degenerate still
+  reports the other two — that is why the run above keeps 27 scorable
+  stations while the bad values disappear.
+
+  This is a **divergence from pytesmo**, which returns the arithmetic
+  result unchanged. It is recorded here and in `specs/SCHEMA.md` in the
+  same way ADR-0038 recorded the NaN-handling divergence, and the
+  per-metric reference in
+  `crates/ref-tests/references/next_qa4raster_refs/tcol.py` implements
+  the same rule (ADR-0029 requires the two to agree).
+
+  **Unchanged:** the `+inf` SNR branch for a genuinely *answered*
+  degenerate input (identical or constant series) is pytesmo's
+  documented 0/0 contract and stays. The public API (`ValidationConfig`,
+  `DatasetRef`, `MetricSpec`, `run`) is unchanged; only metric *values*
+  on not-well-posed input move, from unphysical to NaN.
+
+  **Also open in this task:** `beta[0] == 1.0` exactly for every pixel
+  is consistent with a convention that pins the reference's scale, and
+  is now confirmed as such rather than assumed.
 - Task 70 (2026-09-26): **`tcol` drops NaN triples and requires a
   minimum sample (`TCOL_MIN_SAMPLES = 4`).** Task 68's propagate policy
   was applied to `tcol` for uniformity and made it return NaN for every

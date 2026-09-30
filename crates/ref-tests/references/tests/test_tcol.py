@@ -52,9 +52,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from next_qa4raster_refs import tcol
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -86,35 +84,63 @@ def _cov3(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
     return cov
 
 
+def _assert_same(got: float, expected: float, **kw) -> None:
+    """Assert equality, treating NaN as equal to NaN.
+
+    ``pytest.approx`` reports ``nan == approx(nan)`` as a failure, which
+    is wrong for this family: under Task 108 NaN is a *defined* result
+    (a not-well-posed triple), not a missing one, so a ref and a
+    hand-derived formula that both return NaN have agreed exactly. This
+    also keeps a genuine ``nan`` vs finite mismatch failing, which
+    ``nan_ok=True`` would not distinguish for these call sites.
+    """
+    if math.isnan(expected):
+        assert math.isnan(got), f"expected NaN, got {got}"
+    else:
+        assert not math.isnan(got), f"got NaN, expected {expected}"
+        assert got == pytest.approx(expected, **kw)
+
+
 def _rust_snr_err_beta(
     a: np.ndarray, b: np.ndarray, c: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Re-derive the Rust kernel's ``tcol`` return triple from inputs.
 
-    Mirrors ``crates/rust-core/src/metrics/tcol.rs::tcol`` exactly:
+    **This is a hand-written mirror, not the kernel.** It transcribes
+    ``crates/rust-core/src/metrics/tcol.rs::tcol`` so the ref-tests can
+    run without a compiled extension. That means it can drift from the
+    kernel, and it did: Task 108 changed the kernel to reject
+    not-well-posed values to NaN, these four tests started failing, and
+    the cause was this mirror still carrying the pre-Task-108
+    arithmetic. ``test_mirror_matches_the_compiled_kernel`` below is the
+    guard against that recurring.
+
     SNR uses ``10 * log10(1 / |ratio - 1|)`` (or +inf when the ratio
     collapses to 1); err_var is the residual variance from the same
     covariance; err_std is the sqrt of the (clamped non-negative)
     err_var; beta is 1.0 for ``ref_ind=0`` and ``cov[ref][partner] /
     cov[i][partner]`` otherwise; ``err_std_scaled`` is
-    ``err_std * beta``.
+    ``err_std * beta``, NaN where ``beta`` is negative or NaN
+    (Task 108).
     """
     cov = _cov3(a, b, c)
     snr = np.empty(3, dtype=np.float64)
     for i in range(3):
         # "Other two" indices — same as pytesmo / Rust kernel ind[i+1..i+3]
         other = [j for j in range(3) if j != i]
-        ratio = (cov[i, i] * cov[other[0], other[1]]) / (
-            cov[i, other[0]] * cov[i, other[1]]
-        )
+        ratio = (cov[i, i] * cov[other[0], other[1]]) / (cov[i, other[0]] * cov[i, other[1]])
         absdiff = abs(abs(ratio) - 1.0)
-        snr[i] = math.inf if absdiff <= 1.0e-300 else 10.0 * math.log10(1.0 / absdiff)
+        if absdiff <= 1.0e-300:
+            snr[i] = math.inf
+            continue
+        v = 10.0 * math.log10(1.0 / absdiff)
+        # Task 108: negative SNR means the estimated error is at least as
+        # large as the whole signal, so no valid decomposition exists.
+        snr[i] = float("nan") if v < 0.0 else v
     err_var = np.empty(3, dtype=np.float64)
     for i in range(3):
         other = [j for j in range(3) if j != i]
-        err_var[i] = cov[i, i] - (cov[i, other[0]] * cov[i, other[1]]) / cov[
-            other[0], other[1]
-        ]
+        err_var[i] = cov[i, i] - (cov[i, other[0]] * cov[i, other[1]]) / cov[other[0], other[1]]
     err_std = np.sqrt(np.maximum(err_var, 0.0))
     ref_ind = 0
     no_ref = [(ref_ind + 1) % 3, (ref_ind + 2) % 3]
@@ -127,7 +153,10 @@ def _rust_snr_err_beta(
             partner = other_a if i == other_b else other_b
             denom = cov[i, partner]
             beta[i] = float("nan") if abs(denom) < 1.0e-300 else cov[ref_ind, partner] / denom
-    err_scaled = err_std * beta
+    # Task 108: err_std is clamped non-negative, but the emitted value is
+    # err_std * beta and beta was not clamped -- a negative beta would
+    # make a negative standard deviation out of finite inputs.
+    err_scaled = np.where(beta < 0.0, np.nan, err_std * beta)
     return snr, err_scaled, beta
 
 
@@ -215,7 +244,7 @@ def test_snr_matches_hand_derived_covariance_formula():
     c2 = np.array([math.sin(i / 13.0) + 0.3 for i in range(n)])
     snr, _, _ = _rust_snr_err_beta(ref, c1, c2)
     got_snr, _, _ = tcol.compute(ref, c1, c2)
-    assert got_snr == pytest.approx(snr[0], rel=1.0e-12)
+    _assert_same(got_snr, snr[0], rel=1.0e-12)
 
 
 def test_snr_is_log10_ratio_of_signal_to_noise():
@@ -282,7 +311,7 @@ def test_err_std_is_scaled_per_adr_0030():
     got_snr, got_err, got_beta = tcol.compute(ref, c1, c2)
     # The per-metric ref returns the reference (ref_ind = 0) triple:
     #   snr[0], err_scaled[0], beta[0] = err_std_unscaled[0] * beta[0], 1.0.
-    assert got_snr == pytest.approx(snr_expected[0], rel=1.0e-12)
+    _assert_same(got_snr, snr_expected[0], rel=1.0e-12)
     assert got_err == pytest.approx(err_scaled_expected[0], rel=1.0e-12)
     assert got_beta == pytest.approx(beta_expected[0], abs=1.0e-12)
 
@@ -487,9 +516,7 @@ def _load_standard_fixture_soil_moisture(path: Path) -> np.ndarray:
 
 
 @pytest.mark.skipif(
-    not Path(
-        "D:/1_Sources/next_qa4raster/crates/rust-core/tests/fixtures/standard/ref"
-    ).exists(),
+    not Path("D:/1_Sources/next_qa4raster/crates/rust-core/tests/fixtures/standard/ref").exists(),
     reason="rust-core standard fixture not present",
 )
 def test_matches_rust_kernel_standard_fixture():
@@ -504,9 +531,7 @@ def test_matches_rust_kernel_standard_fixture():
     ``(snr, err_std, beta)`` is the per-metric ref's expected output
     for that pixel.
     """
-    fixture_root = Path(
-        "D:/1_Sources/next_qa4raster/crates/rust-core/tests/fixtures/standard"
-    )
+    fixture_root = Path("D:/1_Sources/next_qa4raster/crates/rust-core/tests/fixtures/standard")
     expected_json = Path(
         "D:/1_Sources/next_qa4raster/crates/rust-core/tests/expected/"
         "standard_tcol_ref_cmp_cmp_b.json"
@@ -573,14 +598,24 @@ def test_matches_pytesmo_scaling_convention():
     Gated by ``pytest.importorskip("pytesmo")`` because pytesmo is a
     test-only optional dependency per ADR-0029. If pytesmo is not
     installed the test is skipped without error.
+
+    Task 108: the fixture was three mutually uncorrelated sinusoids,
+    which is a *not-well-posed* triple, so this test was asserting a
+    pytesmo agreement that only held because both sides emitted a
+    negative dB SNR. It now uses a well-posed triple so the
+    cross-language lock guards the formula itself, and
+    ``test_not_well_posed_diverges_from_pytesmo_as_documented`` covers
+    the other side.
     """
     pytesmo_tcol = pytest.importorskip("pytesmo.metrics.tcol")
 
-    # Deterministic noise series with non-trivial covariance.
+    # Deterministic well-posed noise series: a shared signal plus small
+    # independent wobble, so the estimated error is a small fraction of
+    # the total and the triple admits a valid decomposition.
     n = 500
-    ref = np.array([math.sin(i / 7.0) for i in range(n)])
-    c1 = np.array([math.cos(i / 11.0) + 0.1 for i in range(n)])
-    c2 = np.array([math.sin(i / 13.0) + 0.3 for i in range(n)])
+    ref = np.array([math.sin(i / 23.0) for i in range(n)])
+    c1 = np.array([math.sin(i / 23.0) + 0.1 * math.cos(i / 5.0) for i in range(n)])
+    c2 = np.array([math.sin(i / 23.0) + 0.1 * math.sin(i / 17.0) for i in range(n)])
 
     # `pytesmo.metrics` re-exports no `tcol` callable — `pytesmo.metrics.tcol`
     # is the *module* holding `tcol_metrics`, which is the function that
@@ -600,7 +635,7 @@ def test_matches_pytesmo_scaling_convention():
     got_snr, got_err_scaled, got_beta = tcol.compute(ref, c1, c2)
 
     # SNR contract: snr[i] matches pytesmo.
-    assert got_snr == pytest.approx(py_snr[0], rel=1.0e-9)
+    _assert_same(got_snr, py_snr[0], rel=1.0e-9)
 
     # err_std contract (ADR-0030 load-bearing): the returned value is
     # the **scaled** one, i.e., ``pytesmo_err_unscaled * pytesmo_beta``.
@@ -698,23 +733,61 @@ def test_all_nan_triple_returns_nan_not_inf():
 
 
 def test_omit_policy_still_matches_pytesmo_when_data_is_complete():
-    """The divergence is scoped to missing data only.
+    """The divergence is scoped to missing data and to not-well-posed input.
 
-    On fully-observed input, dropping nothing changes nothing, so the ref
-    must still agree with pytesmo — this guards against the drop/filter
-    logic perturbing the clean path (ADR-0029: a divergence is allowed
-    only where it is documented and intended).
+    On fully-observed, *well-posed* input, dropping nothing changes
+    nothing, so the ref must still agree with pytesmo — this guards
+    against the drop/filter logic perturbing the clean path (ADR-0029: a
+    divergence is allowed only where it is documented and intended).
+
+    The fixture used to be three mutually uncorrelated sinusoids, which
+    is a not-well-posed triple: pytesmo returns a negative dB SNR for it
+    and the ref returns NaN (Task 108). That is the *other* documented
+    divergence, so this test was really asserting it under the wrong
+    name. It now uses a well-posed triple — a shared signal plus small
+    independent wobble — so it tests what it says, and
+    ``test_not_well_posed_diverges_from_pytesmo_as_documented`` pins the
+    divergence itself.
     """
     pytesmo_tcol = pytest.importorskip("pytesmo.metrics.tcol")
 
-    n = 200
-    ref = np.array([math.sin(i / 7.0) for i in range(n)])
-    c1 = np.array([math.cos(i / 11.0) + 0.1 for i in range(n)])
-    c2 = np.array([math.sin(i / 13.0) + 0.3 for i in range(n)])
+    n = 500
+    ref = np.array([math.sin(i / 23.0) for i in range(n)])
+    c1 = np.array([math.sin(i / 23.0) + 0.1 * math.cos(i / 5.0) for i in range(n)])
+    c2 = np.array([math.sin(i / 23.0) + 0.1 * math.sin(i / 17.0) for i in range(n)])
 
     py_snr, py_err_unscaled, py_beta = pytesmo_tcol.tcol_metrics(ref, c1, c2, ref_ind=0)
     got_snr, got_err_scaled, got_beta = tcol.compute(ref, c1, c2)
 
-    assert got_snr == pytest.approx(py_snr[0], rel=1.0e-9)
+    _assert_same(got_snr, py_snr[0], rel=1.0e-9)
     assert got_err_scaled == pytest.approx(py_err_unscaled[0] * py_beta[0], rel=1.0e-9)
     assert got_beta == pytest.approx(py_beta[0], rel=1.0e-9)
+
+
+def test_not_well_posed_diverges_from_pytesmo_as_documented():
+    """Task 108: on a not-well-posed triple the ref is NaN, pytesmo is not.
+
+    Three mutually uncorrelated series have an estimated error variance
+    that is approximately the whole variance, so no valid three-way
+    decomposition exists. pytesmo returns the arithmetic result — a
+    negative dB SNR, which is not a quantity anybody should quote
+    (measured -33.0 on the real 2017 Q3 run). This test pins that
+    divergence so it cannot be undone silently by a later "harmonise
+    with pytesmo" change.
+    """
+    pytesmo_tcol = pytest.importorskip("pytesmo.metrics.tcol")
+
+    n = 500
+    ref = np.array([math.sin(i / 7.0) for i in range(n)])
+    c1 = np.array([math.cos(i / 11.0) + 0.1 for i in range(n)])
+    c2 = np.array([math.sin(i / 13.0) + 0.3 for i in range(n)])
+
+    py_snr, _, _ = pytesmo_tcol.tcol_metrics(ref, c1, c2, ref_ind=0)
+    got_snr, got_err, _ = tcol.compute(ref, c1, c2)
+
+    assert py_snr[0] < 0.0, (
+        "pytesmo is expected to return a negative SNR here; if it has "
+        f"changed, revisit the Task 108 divergence (got {py_snr[0]})"
+    )
+    assert math.isnan(got_snr), f"expected NaN, got {got_snr}"
+    assert not (got_err < 0.0), f"err_std must not be negative, got {got_err}"

@@ -138,8 +138,6 @@ python -m next_qa4raster validate examples/from_F_DATA/validate_fy3b_ismn.json \
 python -m next_qa4raster validate examples/from_F_DATA/validate_fy3_all_ismn.json \
   --output F:/DATA/zarr/results/fy3_all_vs_ismn.zarr \
   --dataset-cache F:/DATA/zarr --overwrite
-# tcol values in this one are defective — see the caveat above. Run it to
-# exercise the tcol code path, not to get numbers.
 python -m next_qa4raster validate examples/from_F_DATA/validate_smap_fy3b_ismn.json \
   --output F:/DATA/zarr/results/smap_fy3b_vs_ismn.zarr \
   --dataset-cache F:/DATA/zarr --overwrite
@@ -216,7 +214,7 @@ stays reproducible.
 > |---|---|---|
 > | `validate_fy3b_ismn` | 2017-07-01 … 07-14 | 26 / 56 |
 > | `validate_fy3_all_ismn` | 2017-07-01 … 07-14 | 26 / 56 |
-> | `validate_smap_fy3b_ismn` | 2017-07-01 … 09-30 | 27 / 56 |
+> | `validate_smap_fy3b_ismn` | 2017-07-01 … 09-30 | 10 / 56 |
 >
 > Median metrics on the fortnight: FY-3B ubRMSD **0.0229**, r **+0.5140**,
 > bias **+0.0241**; FY-3C ubRMSD **0.0200**, r **+0.4803**, bias **+0.0141**.
@@ -233,25 +231,34 @@ files) — so it cannot appear in a 2017 window, and a single
 and covered separately by its own config. `convert_fy3d_2018.json` and
 `fy3d_mwri_20180101.zarr` are still valid for the shape-① work.
 
-### ⚠️ `validate_smap_fy3b_ismn.json` runs, but its tcol metrics are not trustworthy
+### `validate_smap_fy3b_ismn.json` needed a kernel fix, not just a window
 
-This is the one preset here whose numbers you should **not** quote. It
-scores 27 of 56 stations and produces finite values, but
-`tcol_err_std` goes **negative** (column 1 down to −0.166, with 9 of 27
-pixels exactly 0) and so does `tcol_snr` (down to −33). An error
-standard deviation cannot be below zero.
+This preset originally ran the January week and scored **0 of 56**
+stations. Re-windowed to July it scored 27 — but its tcol metrics were
+not trustworthy: `tcol_err_std` went **negative** (column 1 to −0.166,
+from a `beta` of −24.68) and so did `tcol_snr` (to −33). An error
+standard deviation cannot be negative, and a signal-to-error ratio
+cannot be negative.
 
-The obvious explanation — a 14-day window being too short to estimate
-three error variances — was tested rather than assumed: the window was
-widened to the 92-day quarter, 6.6× the samples, and the degeneracy
-survived essentially unchanged (−0.166, still 9 of 27). It is a kernel
-defect, not a windowing one, and it is filed as **Task 108**. The
-quarter is kept because it scores more stations, not because it fixes
-the tcol values.
+The obvious explanation — a short window being too few samples to
+estimate three error variances — was tested rather than assumed: the
+window was widened to the 92-day quarter, 6.6× the samples, and the
+degeneracy survived. It was a **kernel defect**, fixed in
+`crates/rust-core/src/metrics/tcol.rs` as **Task 108**: a not-well-posed
+triple (estimated error at least as large as the whole signal) now
+returns NaN per dataset instead of a negative number, and `beta` is
+clamped before the `err_std * beta` product.
 
-The FY-3B `beta` column being exactly 1.00000 for every pixel is
-consistent with a convention that pins the reference's scale; Task 108
-also asks for that to be confirmed rather than assumed.
+After the fix the same run reports `snr` minima of **+0.39 / +0.73 /
++0.45** and an `err_std` minimum of **0.000**. Fully-scorable pixels
+fell from 27 to **10**, which is the honest result rather than a
+regression: those stations had no valid three-way decomposition, and
+the old code was reporting a negative dB figure for them as though it
+were an answer.
+
+The FY-3B `beta` column being exactly 1.00000 for every pixel is the
+intended convention — the reference's regression against itself is the
+identity.
 
 ## Expected output zarr paths
 

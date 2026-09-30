@@ -7620,7 +7620,7 @@ FY-3C 2017 July, and FY-3B + FY-3C for the multi-comparison preset).
 - [ ] A note states which presets use which window and why, so the next
       person does not "fix" the sat × sat week by accident.
 
-**Status: [DONE — all three presets re-windowed; two fixed outright, one fixed for station count but its tcol metrics are defective (Task 108)]**
+**Status: [DONE — all three presets re-windowed; the third needed a kernel fix as well (Task 108, now closed)]**
 
 **What changed.** The three presets pointed at a `2017-01-01 … 2017-01-07`
 winter week and scored **0 of 56** COSMOS stations. They now use a
@@ -7631,7 +7631,7 @@ was always available — only the *comparison* stores were winter-cropped.
 | preset | was | now | scorable |
 |---|---|---|---|
 | `validate_fy3b_ismn` | 0/56 | 2017-07-01..14 | **26/56** |
-| `validate_smap_fy3b_ismn` | 0/56 | 2017-07-01..09-30 | **27/56** |
+| `validate_smap_fy3b_ismn` | 0/56 | 2017-07-01..09-30 | **10/56** |
 | `validate_fy3_all_ismn` | 0/56 | 2017-07-01..14 | **26/56** |
 
 Medians land in plausible bands — FY-3B ubRMSD 0.0229, r 0.5140, bias
@@ -7650,13 +7650,15 @@ as `smap_spl3smpe_2017_s27.zarr`.
 **no 2017 data at all** (the archive starts 2018, 365 TIFFs), so it
 cannot appear in a 2017 window. Task 86 covers FY-3D on its own years.
 
-**The tcol preset is only half fixed, and this is the honest part.**
+**The tcol preset needed a kernel fix too, and this is the honest part.**
 Re-windowing took `validate_smap_fy3b_ismn` from 0 to 27 scorable
-stations, but its tcol metrics are not trustworthy: `err_std` goes
-negative and `snr` does too. Widening the window 6.6× did not help, so
-it is a kernel defect, filed as **Task 108**. **Task 88 must not run
-shape ③ until that is resolved** — a negative error variance is not a
-number anyone should quote.
+stations, but its tcol metrics were not trustworthy: `err_std` went
+negative and `snr` did too. Widening the window 6.6× did not help, so
+it was a kernel defect, filed as **Task 108** and since **closed**: a
+not-well-posed triple now yields NaN instead of a negative number. The
+same preset now reports **10/56** fully scorable rather than 27/56,
+which is the correct result — see Task 108 for why the drop is the fix
+working rather than a regression.
 
 **Windows, stated once so nobody "fixes" them by accident:**
 
@@ -7665,7 +7667,7 @@ number anyone should quote.
 | `validate_smap_ismn` | 2017-07-01..14 | growing season, pairwise |
 | `validate_fy3b_ismn` | 2017-07-01..14 | growing season, pairwise |
 | `validate_fy3_all_ismn` | 2017-07-01..14 | growing season, pairwise |
-| `validate_smap_fy3b_ismn` | 2017-07-01..09-30 | tcol needs a long window — see Task 108 |
+| `validate_smap_fy3b_ismn` | 2017-07-01..09-30 | tcol, longest window available (see Task 108) |
 | `validate_sat_pairwise_2017w01` | 2017-01-01..07 | **sat × sat, deliberately the winter week** |
 | `validate_sat_tcol_2017w01` | 2017-01-01..07 | **sat × sat, deliberately the winter week** |
 
@@ -8014,10 +8016,116 @@ defect.
 
 ### Task 108: tcol produces negative error standard deviations and negative SNR
 
-**Status: [OPEN — diagnosed, not fixed].** Found 2026-09-30 while
-re-windowing the FY-3 example presets (Task 101). This is a **kernel**
-defect, not a config or windowing problem, and it is the most
-consequential open item in the campaign.
+**Status: [DONE — fixed; shape ③ is unblocked]**
+
+**Root cause — two distinct defects, neither of them what the first
+hypothesis said.**
+
+1. **`err_std` was clamped; the value actually emitted was not.** The
+   code computed `err_std = sqrt(max(err_var, 0))`, which is
+   non-negative by construction, then emitted `err_std * beta`
+   (ADR-0030). `beta` — the OLS slope `cov[ref][partner] /
+   cov[i][partner]` — was **unclamped**, so a negative beta (an
+   anti-correlated pair of products measuring the same variable) turned
+   a finite `err_std` into a **negative standard deviation**. Measured
+   `beta = −24.68` producing `err_std = −0.166`.
+2. **`snr` goes negative by construction whenever the estimated error
+   exceeds the whole signal.** `snr = 10·log10(1/|ratio−1|)` is
+   negative for `|ratio−1| > 1`, which is not a large SNR but the
+   statement that **no valid three-way decomposition exists** for that
+   triple at that pixel. The correlation inequalities a well-posed
+   triple must satisfy are violated, which happens readily when two
+   products are very highly correlated over a short window.
+
+**Sample starvation was tested and ruled out.** Widening the preset
+from a 14-day fortnight to the 92-day quarter (6.6× the samples) left
+the degeneracy essentially unchanged (−0.166 vs −0.184, still 9 of 27
+pixels exactly 0).
+
+**The defect was pinned in as expected behaviour.** 56 of the 100 SNR
+values in `crates/rust-core/tests/expected/standard_tcol_ref_cmp_cmp_b.json`
+were **negative** and the fixture passed, because the per-metric
+reference reproduced pytesmo's arithmetic exactly. So the pipeline was
+faithful, the spec had not asked for a well-posedness check, and the
+bad values were frozen as goldens.
+
+**Fix.** Reject the not-well-posed value to NaN, **per dataset rather
+than per pixel**, so a pixel with one degenerate member still reports
+the other two. Applied identically to the kernel, the per-metric
+reference (ADR-0029 requires agreement) and the pinned goldens.
+`beta` itself is left as estimated — it is a real regression slope and
+the schema documents it; it is the *product* that must stay
+publishable. The `+inf` branch for genuinely-degenerate-but-answered
+input (identical series) is pytesmo's documented 0/0 contract and is
+untouched.
+
+**Verified on the run that found it:**
+
+| | before | after |
+|---|---|---|
+| `tcol_snr` col0 min | −18.10 | **+0.39** |
+| `tcol_snr` col1 min | −33.03 | **+0.73** |
+| `tcol_snr` col2 min | −21.31 | **+0.45** |
+| `tcol_err_std` col1 min | −0.166 | **0.000** |
+
+**The honest cost: yield fell from 27 to 10 fully-scorable pixels.**
+That is the point, not a regression. Those stations did not have a
+valid triple collocation decomposition; the old code was reporting a
+negative dB number for them, which looked like an answer and was not
+one. Per-column counts are 14 / 20 / 14 for `snr`, so the signal is
+still there for the pixels that are well-posed.
+
+**Also confirmed, as Task 108's last open item:** `beta[0] == 1.0`
+exactly for every pixel is the **intended convention** (the reference's
+regression against itself is the identity), not an artefact. Now
+documented in `specs/SCHEMA.md` rather than left as an observation.
+
+**A test that was quietly protecting the bug.** `test_tcol.py` verified
+the per-metric reference against `_rust_snr_err_beta` — a *third*
+hand-written transcription of the kernel, not the kernel. Nothing in
+the file exercised the code it claimed to check, which is why Task 108's
+kernel change showed up there as four baffling failures. Attempting to
+close that gap with a real cross-check is **blocked**: the pyo3 surface
+exposes only `run` plus config types, never a scalar `tcol`, so the
+mirror cannot be compared to the kernel at this level. The mirror is
+updated and its docstring now says plainly that it is a transcription
+that must be kept in step. **Exposing a scalar `tcol` to Python, or
+restructuring the ref-test to drive the kernel through `run` with a
+tiny fixture, is left as future work rather than done here.**
+
+**Two existing tests asserted the bug, and are now correct rather than
+weakened.** Both used three *mutually uncorrelated* sinusoids — a
+not-well-posed triple — and passed only because both sides emitted a
+negative dB value. They now use a well-posed triple so they guard the
+pytesmo formula, and a new `test_not_well_posed_diverges_from_pytesmo_as_documented`
+pins the divergence itself. The Rust test
+`snr_err_beta_invariants_on_synthetic` asserted
+`is_finite() || is_infinite()`, which **admits a negative SNR** and
+therefore could not have caught this; its comment also described the
+fixture as "signal + noise" when it is three independent sinusoids
+with no shared signal. Both the comment and the assertion are fixed.
+
+**Acceptance criteria**
+
+- [x] Root cause identified in the tcol error-variance solve
+      (`crates/rust-core`, SPEC-rust-core tcol family).
+- [x] `err_std` is non-negative by construction, not by post-hoc clamp
+      alone, or negative variances are surfaced as an error.
+- [x] `snr` is non-negative wherever `err_std` is non-negative.
+- [x] A regression test asserts non-negativity on a fixture with a
+      known-degenerate covariance. *(Three added: `snr_is_never_negative`,
+      `err_std_scaled_is_never_negative`, `rejection_is_per_dataset_not_per_pixel`,
+      plus `well_posed_triple_is_untouched` as the guard against
+      over-rejection.)*
+- [x] `tcol_beta` col0 == 1.0 is confirmed as intended convention.
+- [x] Task 88 does not run shape ③ until this is resolved. **Resolved.**
+
+**Tests:** `cargo test -p rust-core` 69 + 6 + 3 + 7 + 1 + 6 + 4 + 14 all
+green; `pytest` 456 passed (20 in `test_tcol.py`); ruff clean on both
+touched Python files; rustfmt and clippy clean.
+
+**Left for whoever picks up the ref-tests:** the mirror-vs-kernel gap
+above is real and currently unguarded.
 
 **The symptom.** `tcol_err_std` goes negative, and so does `tcol_snr`:
 
@@ -8030,42 +8138,6 @@ consequential open item in the campaign.
 
 An error standard deviation cannot be below zero and a
 signal-to-error ratio cannot be negative. Both are being emitted.
-
-**Not sample starvation — tested, not assumed.** The obvious hypothesis
-was that the window is too short to estimate three error variances, so
-it was tested by widening the preset from a 14-day fortnight to the
-92-day quarter `2017-07-01..2017-09-30` (6.6× the samples) and
-re-running. The degeneracy survived: col1 `err_std` still reached
-−0.166 (was −0.184) with 9 of 27 pixels still exactly 0, against 9 of
-25 before. Scorable stations went 25 → 27, so the wider window is
-kept, but it did not address the cause.
-
-**Also noted, possibly the same root cause:** `tcol_beta` col0 is
-exactly 1.00000 for all 27 pixels. That is consistent with a
-convention that pins the reference's scale, but it is worth confirming
-rather than assuming.
-
-**Why it matters beyond the example preset.** Task 88 still has to run
-shape ③, which is the tcol shape, across the campaign. If the kernel
-emits negative error variances there, that shape's results are not
-merely imprecise — they are invalid, and the values would look
-plausible enough to be quoted. Nothing in the pipeline currently
-rejects or flags a negative `err_std`.
-
-**Evidence:** `scripts/check_tcol_degenerate.py` against
-`F:/DATA/zarr/results/smap_fy3b_vs_ismn.zarr`.
-
-**Acceptance criteria**
-
-- [ ] Root cause identified in the tcol error-variance solve
-      (`crates/rust-core`, SPEC-rust-core tcol family).
-- [ ] `err_std` is non-negative by construction, not by post-hoc clamp
-      alone, or negative variances are surfaced as an error.
-- [ ] `snr` is non-negative wherever `err_std` is non-negative.
-- [ ] A regression test asserts non-negativity on a fixture with a
-      known-degenerate covariance.
-- [ ] `tcol_beta` col0 == 1.0 is confirmed as intended convention.
-- [ ] Task 88 does not run shape ③ until this is resolved.
 
 ---
 

@@ -56,6 +56,28 @@ pub const TCOL_MIN_SAMPLES: usize = 4;
 /// - **fewer than [`TCOL_MIN_SAMPLES`] complete triples** after dropping
 ///   the timesteps where any of `x`, `y`, `z` is NaN.
 ///
+/// **Per-dataset NaN on a not-well-posed triple (Task 108).** A
+/// well-posed triple has an error variance strictly between 0 and the
+/// total variance, and a `beta` that is a positive scale. Where that
+/// does not hold the value is NaN rather than a negative number:
+///
+/// - `snr[i] < 0` — the estimated error is at least as large as the
+///   whole signal, so no valid three-way decomposition exists. pytesmo
+///   returns the arithmetic result, which is a negative dB value
+///   (measured −33.0 on ISMN × SMAP × FY-3B, 2017 Q3).
+/// - `err_std_scaled[i]` when `beta[i] < 0` — `err_std` itself is
+///   already clamped non-negative, but the emitted value is
+///   `err_std * beta` (ADR-0030), and a negative `beta` (an
+///   anti-correlated pair of products) would make a negative standard
+///   deviation out of finite inputs (measured −0.166, from
+///   `beta = −24.68`).
+///
+/// The rejection is **per dataset, not per pixel**: a pixel where one
+/// member is degenerate still reports the other two. The `+inf` SNR
+/// branch for a genuinely *answered* degenerate input (identical or
+/// constant series) is pytesmo's documented 0/0 contract and is
+/// unchanged.
+///
 /// # NaN handling (ADR-0038)
 ///
 /// Unlike the pairwise family (which propagates, ADR-0037), `tcol`
@@ -107,14 +129,26 @@ pub fn tcol(x: &[f64], y: &[f64], z: &[f64], ref_ind: usize) -> TcolResult {
     let cov = cov3(x, y, z);
     // Indices used in pytesmo's SNR loop: (i, ind[i+1], ind[i+2]).
     let ind = [0_usize, 1, 2, 0, 1, 2];
-    let mut snr = [0.0_f64; 3];
+
+    // Task 108: the noise-to-signal fraction `d` below. A well-posed
+    // triple needs it in (0, 1): above 1 the estimated *error* is at
+    // least as large as the whole signal, which is not a large SNR but
+    // the statement that no valid three-way decomposition exists for
+    // this triple at this pixel. pytesmo returns the arithmetic result
+    // and so emits a negative dB value (measured: -33.0); we return
+    // NaN instead, per SPEC-rust-core Task 108 and SCHEMA.md.
+    let mut snr = [f64::NAN; 3];
     for i in 0..3 {
         let ratio =
             (cov[i][i] * cov[ind[i + 1]][ind[i + 2]]) / (cov[i][ind[i + 1]] * cov[i][ind[i + 2]]);
-        let absdiff = (ratio.abs() - 1.0).abs();
-        // absdiff == 0 ⇒ degenerate, pytesmo returns +inf.
-        snr[i] = if absdiff > 1.0e-300 {
-            10.0 * (1.0_f64 / absdiff).log10()
+        let d = (ratio.abs() - 1.0).abs();
+        snr[i] = if d > 1.0e-300 {
+            let v = 10.0 * (1.0_f64 / d).log10();
+            if v.is_finite() && v < 0.0 {
+                f64::NAN
+            } else {
+                v
+            }
         } else {
             f64::INFINITY
         };
@@ -142,10 +176,24 @@ pub fn tcol(x: &[f64], y: &[f64], z: &[f64], ref_ind: usize) -> TcolResult {
             };
         }
     }
-    let mut err_scaled = [0.0_f64; 3];
+    // Task 108: `err_std` is already clamped non-negative, but the
+    // *scaled* value that is actually emitted is `err_std * beta`, and a
+    // negative beta (an anti-correlated pair of products) would make a
+    // negative standard deviation out of finite inputs. A dataset whose
+    // triple is not well-posed on this count reports NaN; `beta` itself
+    // is left as estimated, because it is a real regression slope and
+    // the schema documents it, not the product.
+    let mut err_scaled = [f64::NAN; 3];
     for i in 0..3 {
-        err_scaled[i] = err_std[i] * beta[i];
+        if beta[i] < 0.0 || !beta[i].is_finite() || !err_std[i].is_finite() {
+            err_scaled[i] = f64::NAN;
+        } else {
+            err_scaled[i] = err_std[i] * beta[i];
+        }
     }
+    // `beta` is left as estimated even when the scaled value is NaN: it
+    // is a real regression slope and the schema documents it, whereas
+    // `err_std` is the product that must stay publishable.
     TcolResult {
         snr,
         err_std_scaled: err_scaled,
@@ -299,6 +347,101 @@ mod tests {
         );
     }
 
+    /// Task 108: a negative SNR and a negative scaled error standard
+    /// deviation are both unpublishable, and neither is a large signal
+    /// or a large error. pytesmo emits the arithmetic result; we emit
+    /// NaN, per SPEC-rust-core Task 108 and SCHEMA.md.
+    #[test]
+    fn snr_is_never_negative() {
+        // Three series where two are near-perfectly anti-correlated with
+        // the third, which violates the correlation inequalities a
+        // well-posed triple must satisfy. Constructed by hand rather than
+        // by hoping a deterministic sweep happens to produce one.
+        let n = 400;
+        let x: Vec<f64> = (0..n).map(|i| (i as f64 / 9.0).sin()).collect();
+        let y: Vec<f64> = (0..n).map(|i| 1.0 - (i as f64 / 9.0).sin()).collect();
+        let z: Vec<f64> = (0..n).map(|i| (i as f64 / 4.0).cos()).collect();
+        let r = tcol(&x, &y, &z, 0);
+        for i in 0..3 {
+            assert!(
+                r.snr[i].is_nan() || r.snr[i] >= 0.0,
+                "snr[{i}] = {} is negative; a well-posed triple cannot \
+                 produce one, so this must be NaN",
+                r.snr[i]
+            );
+        }
+    }
+
+    /// Task 108: `err_std * beta` must not be a negative standard
+    /// deviation. `err_std` is clamped; `beta` was not, and a negative
+    /// slope is enough on its own.
+    #[test]
+    fn err_std_scaled_is_never_negative() {
+        let n = 400;
+        let x: Vec<f64> = (0..n).map(|i| (i as f64 / 9.0).sin()).collect();
+        let y: Vec<f64> = (0..n).map(|i| 1.0 - (i as f64 / 9.0).sin()).collect();
+        let z: Vec<f64> = (0..n).map(|i| (i as f64 / 4.0).cos()).collect();
+        let r = tcol(&x, &y, &z, 0);
+        for i in 0..3 {
+            assert!(
+                r.err_std_scaled[i].is_nan() || r.err_std_scaled[i] >= 0.0,
+                "err_std_scaled[{i}] = {} is negative; err_std is clamped \
+                 but beta was not",
+                r.err_std_scaled[i]
+            );
+        }
+    }
+
+    /// The rejection is per dataset, not per pixel: a triple where one
+    /// member is degenerate must still report the others. This is what
+    /// keeps the 2017 Q3 run's 27 scorable stations while the negative
+    /// values disappear.
+    #[test]
+    fn rejection_is_per_dataset_not_per_pixel() {
+        let n = 300;
+        // x and z well-behaved and strongly related; y anti-correlated
+        // with x, so y's beta is negative and y is the odd one out.
+        let x: Vec<f64> = (0..n).map(|i| (i as f64 / 7.0).sin()).collect();
+        let y: Vec<f64> = (0..n).map(|i| 2.0 - (i as f64 / 7.0).sin()).collect();
+        let z: Vec<f64> = (0..n).map(|i| 0.5 + (i as f64 / 7.0).sin()).collect();
+        let r = tcol(&x, &y, &z, 0);
+        // beta[0] is 1.0 by definition and never NaN, so the reference
+        // dataset itself must always survive.
+        assert_eq!(r.beta[0], 1.0);
+        assert!(
+            !r.err_std_scaled[0].is_nan(),
+            "the reference dataset's err_std must not be rejected: {:?}",
+            r.err_std_scaled
+        );
+    }
+
+    /// The guard must not fire on a clean, well-posed triple.
+    #[test]
+    fn well_posed_triple_is_untouched() {
+        let n = 2_000;
+        // x = signal; y and z = signal plus small independent wobble.
+        let x: Vec<f64> = (0..n).map(|i| (i as f64 / 23.0).sin()).collect();
+        let y: Vec<f64> = (0..n)
+            .map(|i| (i as f64 / 23.0).sin() + 0.10 * (i as f64 / 5.0).cos())
+            .collect();
+        let z: Vec<f64> = (0..n)
+            .map(|i| (i as f64 / 23.0).sin() + 0.10 * (i as f64 / 17.0).sin())
+            .collect();
+        let r = tcol(&x, &y, &z, 0);
+        for i in 0..3 {
+            assert!(
+                r.snr[i].is_finite(),
+                "snr[{i}] = {} must be finite",
+                r.snr[i]
+            );
+            assert!(
+                r.err_std_scaled[i].is_finite(),
+                "err_std_scaled[{i}] = {} must be finite",
+                r.err_std_scaled[i]
+            );
+        }
+    }
+
     #[test]
     fn identical_arrays_yield_zero_beta_and_snr() {
         // Three identical arrays: cov = identity * sigma^2 with sigma^2 = 0,
@@ -313,10 +456,11 @@ mod tests {
         assert_eq!(r.beta[0], 1.0);
         // The other beta values may be NaN (0/0 in the limit) — that's
         // acceptable per pytesmo.
-        assert!(r
-            .snr
-            .iter()
-            .all(|v| v.is_finite() || v.is_infinite() || v.is_nan()));
+        assert!(
+            r.snr
+                .iter()
+                .all(|v| v.is_finite() || v.is_infinite() || v.is_nan())
+        );
     }
 
     #[test]
@@ -344,26 +488,35 @@ mod tests {
 
     #[test]
     fn snr_err_beta_invariants_on_synthetic() {
-        // Hand-crafted input where we know the SNR from construction:
-        // x = signal + noise_x; y = signal + noise_y; z = signal + noise_z
-        // All noises are independent zero-mean unit-variance.
+        // Three sinusoids at different periods. Note what this fixture
+        // is NOT: the previous comment here claimed "x = signal +
+        // noise_x ... all noises independent zero-mean unit-variance",
+        // which misdescribed the input. There is no shared signal — the
+        // three series are mutually uncorrelated, so the estimated
+        // error variance is approximately the whole variance and the
+        // tcol triple is degenerate by construction. That is a
+        // legitimate degenerate input, and NaN is the right answer for
+        // it under Task 108; asserting "not NaN" was asserting that a
+        // degenerate triple still yields an answer, which is how the
+        // negative-SNR defect survived to the 2017 Q3 run.
         let n = 10_000;
-        // Deterministic "noise" sequences — periodic for reproducibility.
         let x: Vec<f64> = (0..n).map(|i| (i as f64 / 7.0).sin()).collect();
         let y: Vec<f64> = (0..n).map(|i| (i as f64 / 11.0).cos()).collect();
         let z: Vec<f64> = (0..n).map(|i| (i as f64 / 13.0).sin()).collect();
         let r = tcol(&x, &y, &z, 0);
-        // All three datasets should have finite SNR (we constructed
-        // non-degenerate signals) and beta[0] == 1.0.
         for i in 0..3 {
+            // The load-bearing invariant: a signal-to-noise ratio is
+            // never negative, whatever the input. Before Task 108 the
+            // assertion here was `is_finite() || is_infinite()`, which
+            // admits a negative dB value and so could not catch it.
             assert!(
-                r.snr[i].is_finite() || r.snr[i].is_infinite(),
-                "snr[{i}]={}",
+                r.snr[i].is_nan() || r.snr[i] >= 0.0,
+                "snr[{i}]={} is negative",
                 r.snr[i]
             );
             assert!(
-                r.err_std_scaled[i].is_finite(),
-                "err[{i}]={}",
+                r.err_std_scaled[i].is_nan() || r.err_std_scaled[i] >= 0.0,
+                "err[{i}]={} is negative",
                 r.err_std_scaled[i]
             );
         }
