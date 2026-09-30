@@ -1478,6 +1478,56 @@ Decisions resolved by user confirmation during draft review:
   sent the diagnosis after the reader instead of the converter. It now
   reports the converted `N`.
 
+- **rev S (2026-09-30, Task 106):** A `path_template` that resolves to a
+  **file which does not exist** falls back to globbing the resolved
+  path's **parent directory**, filtered to the requested date, and a
+  day directory holding files the template did not match now logs a
+  warning naming the directory and the files it skipped.
+
+  **Why.** `path_template` names an exact file for SMAP —
+  `{year}.{month}.{day}/SMAP_L3_SM_P_E_{year}{month}{day}_R19240_001.h5`
+  — and `_find_files` returned `[]` whenever that exact path was not a
+  file, because the glob fallback only ran when the resolved path was a
+  *directory*. A day whose only file is `_R19240_002.h5` or `_003.h5`
+  therefore produced **no candidate, no warning, and no timesteps**. The
+  reader is not wrong about the files it reads; it never sees them.
+
+  **What it cost, measured.** SMAP 2020 built at T=362. Three of the four
+  absent days were valid data dropped by this bug (`2020.08.29` `_002`,
+  `2020.09.09` and `2020.09.16` both `_003`, each reading cleanly at
+  6 262 144/6 262 144 finite values); the fourth (`2020.01.04`) is
+  genuinely truncated and recorded in `unreadable_files` per rev R. The
+  damage is **3 days, in 2020 only** — every other year is uniformly
+  `_001`, and 2019's 33 absent days are genuinely empty directories, not
+  variants. A filename survey over every `.img` for 2010–2024 found 0
+  unmatched names and 0 duplicate dates, so no completed year is
+  affected.
+
+  **The date filter is load-bearing, not defensive.** A naive parent
+  glob is a serious bug for NSMC, whose template is
+  `{year}/SmC_MERG_Day_{date}_Global.img` with `filename_glob: *.img`:
+  the parent is the **whole year directory** holding 363 files, so the
+  fallback would return every day of the year for every day requested.
+  Candidates are therefore kept only when `_parse_date` on the file
+  name — or, where the date lives in the directory name, on the parent
+  name — equals the requested date. This reuses the exact resolution
+  order the caller already applies, so a file the fallback returns is a
+  file the reader would have accepted anyway.
+
+  **The warning is the other half.** A day directory that holds files
+  the template did not match is logged by name, with the skipped files
+  listed, at the point the day is dropped. This is what makes the
+  remaining "missing day" cases separable: `n_timesteps` cannot
+  distinguish "the archive lacks this day" from "we failed to find it",
+  and a presence-only file-count survey cannot either — it is blind to
+  both corruption and a lookup that returned nothing.
+
+  **Scope.** `path_template` semantics only; no on-disk contract,
+  schema, or output format changes. 2020 was **kept as built** (user
+  decision, 2026-09-30) and is not rebuilt, so the three recoverable
+  days stay out of the campaign; the fix is for future runs, where a
+  processing-level variant would again otherwise vanish without a trace.
+
 - **rev R (2026-09-30, Task 105a):** A file that **could not be read
   is excluded from `source_file_hashes`** and listed instead in a new
   `unreadable_files` field. This amends rev Q's all-or-nothing rule.

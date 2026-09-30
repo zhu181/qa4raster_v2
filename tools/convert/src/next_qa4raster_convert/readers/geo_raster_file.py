@@ -713,15 +713,99 @@ def _expand_template(template: str, ctx: dict[str, str]) -> str:
     return out
 
 
-def _find_files(root: Path, ctx: dict[str, str], template: str, glob_pat: str) -> list[Path]:
-    """Resolve ``template`` and glob ``glob_pat`` underneath the result."""
+def _file_date(path: Path, regex: str, groups: dict[str, int]) -> datetime | None:
+    """Date a file belongs to: its own name, else its directory's name.
+
+    Mirrors the resolution order the caller applies when assigning a
+    timestep, so a file returned by the rev S fallback is one the reader
+    would have accepted anyway. A ``datetime`` is never falsy, so the
+    ``or`` here is a "first non-None", not a truthiness test.
+    """
+    return _parse_date(path.name, regex, groups) or _parse_date(path.parent.name, regex, groups)
+
+
+def _find_files(
+    root: Path,
+    ctx: dict[str, str],
+    template: str,
+    glob_pat: str,
+    target_date: datetime | None = None,
+    date_regex: str | None = None,
+    date_groups: dict[str, int] | None = None,
+) -> list[Path]:
+    """Resolve ``template`` and glob ``glob_pat`` underneath the result.
+
+    **rev S.** When the template resolves to a *file* that does not
+    exist, fall back to the resolved path's parent directory and keep
+    only the files belonging to ``target_date``. Without this a day
+    whose sole file is a processing-level variant of the one the
+    template names — ``_R19240_002.h5`` where the config says
+    ``_R19240_001.h5`` — resolves to nothing at all: no candidate, no
+    warning, no timesteps. SMAP 2020 lost 3 valid days this way.
+
+    The date filter is **load-bearing, not defensive**. NSMC's template
+    is ``{year}/SmC_MERG_Day_{date}_Global.img`` with
+    ``filename_glob: *.img``, so its parent is the whole *year*
+    directory: an unfiltered fallback would return every day of the year
+    for every day requested.
+    """
     resolved = _expand_template(template, ctx)
     candidate = root / resolved
     if candidate.is_file():
         return [candidate] if Path(resolved).match(glob_pat) else []
-    if not candidate.exists():
+    if candidate.is_dir():
+        return sorted(p for p in candidate.glob(glob_pat) if p.is_file())
+
+    # rev S: the template named a file and that file is not there.
+    parent = candidate.parent
+    if not parent.is_dir():
         return []
-    return sorted(p for p in candidate.glob(glob_pat) if p.is_file())
+    pool = sorted(p for p in parent.glob(glob_pat) if p.is_file())
+    if not pool:
+        return []
+
+    if target_date is not None and date_regex and date_groups:
+        hits = [p for p in pool if _file_date(p, date_regex, date_groups) == target_date]
+        if hits:
+            _LOGGER.info(
+                "geo_raster_file: path_template resolved to %s, which does not "
+                "exist; fell back to %d file(s) in %s for this day",
+                resolved,
+                len(hits),
+                parent,
+            )
+            return hits
+
+    # Nothing usable for this day. Name the files only when the parent
+    # *is* the day directory; for a shared parent (a year of NSMC .img
+    # files) listing every file would bury the message.
+    if (
+        date_regex
+        and date_groups
+        and _parse_date(parent.name, date_regex, date_groups) == target_date
+    ):
+        listed = ", ".join(p.name for p in pool[:10])
+        if len(pool) > 10:
+            listed += f", ... (+{len(pool) - 10} more)"
+        _LOGGER.warning(
+            "geo_raster_file: %s: path_template resolved to %s, which does not "
+            "exist; this day directory holds %d file(s) the template did not "
+            "match, none dated for this day: %s. The day is dropped.",
+            parent,
+            resolved,
+            len(pool),
+            listed,
+        )
+    else:
+        _LOGGER.warning(
+            "geo_raster_file: %s: path_template resolved to %s, which does not "
+            "exist; no file in that directory is dated for this day "
+            "(%d file(s) present). The day is dropped.",
+            parent,
+            resolved,
+            len(pool),
+        )
+    return []
 
 
 def _parse_date(name: str, regex: str, groups: dict[str, int]) -> datetime | None:
@@ -1081,7 +1165,15 @@ class GeoRasterFileReader(BaseReader):
                 ctx["month"] = ctx.get("month", cursor.strftime("%m"))
                 ctx["day"] = ctx.get("day", cursor.strftime("%d"))
                 try:
-                    files = _find_files(self._root, ctx, template, self._opts.filename_glob)
+                    files = _find_files(
+                        self._root,
+                        ctx,
+                        template,
+                        self._opts.filename_glob,
+                        target_date=cursor,
+                        date_regex=self._opts.date_regex,
+                        date_groups=self._opts.date_groups,
+                    )
                 except KeyError:
                     files = []
                 for path in files:

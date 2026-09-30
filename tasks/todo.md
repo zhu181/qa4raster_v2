@@ -8127,58 +8127,84 @@ touched Python files; rustfmt and clippy clean.
 **Left for whoever picks up the ref-tests:** the mirror-vs-kernel gap
 above is real and currently unguarded.
 
-**The symptom.** `tcol_err_std` goes negative, and so does `tcol_snr`:
-
-| array | min | median | max | exactly 0 |
-|---|---|---|---|---|
-| `tcol_err_std` col1 (FY-3B) | **−0.16631** | 0.00660 | 0.14176 | **9 of 27** |
-| `tcol_snr` col0 | **−18.10** | 0.39 | 5.57 | 0 |
-| `tcol_snr` col1 | **−33.03** | 3.64 | 8.88 | 0 |
-| `tcol_snr` col2 | **−21.31** | 0.45 | 22.97 | 0 |
-
-An error standard deviation cannot be below zero and a
-signal-to-error ratio cannot be negative. Both are being emitted.
-
 ---
 
 ### Task 107: 2010 NSMC coverage is 363/365
 
-**Status: [OPEN — disclosed, not fixed].** Found 2026-09-30 while
-scoping Task 106. `nsmc_2010.zarr` has `n_timesteps = 363` against 365
-days; the source holds 363 `.img` files and no filename mismatch
-explains the gap, so the two missing days are absent from the archive.
+**Status: [DONE — the two missing dates are identified, and the campaign
+coverage table is now built]**
 
-Small, and the year is otherwise at 99% coverage, so this is recorded
-rather than acted on. It matters only because it is the reason the
-campaign cannot claim "every year is a full year" without a coverage
-table — which is the same lesson 2024 taught, at 1% instead of 26%.
+**The two missing 2010 dates are `2010-02-03` and `2010-02-04`** —
+consecutive days, which is the tell. A random loss would scatter; two
+adjacent days missing says the archive never held them.
+
+The surrounding files confirm it and clear the convert of blame:
+`20100201`, `20100202`, `20100205` … `20100208` are all present, all
+**24.70 MB**, with sequential `LastWriteTime` ~40 s apart. The download
+stepped straight from 02-02 to 02-05. 363 files, **363 distinct dates,
+0 duplicates** — the count and the date set agree, so nothing was
+double-counted to hide a third absence.
+
+**Campaign coverage table (NSMC, 2010–2023).** Built by parsing every
+`.img` filename and set-differencing against the calendar, not by
+counting files:
+
+| year | days in year | present | missing | coverage |
+|---|---|---|---|---|
+| **2010** | 365 | **363** | **2** | **99.5%** |
+| 2011 | 365 | 365 | 0 | 100% |
+| 2012 | 366 | 366 | 0 | 100% |
+| 2013 | 365 | 365 | 0 | 100% |
+| 2014 | 365 | 365 | 0 | 100% |
+| 2015 | 365 | 365 | 0 | 100% |
+| 2016 | 366 | 366 | 0 | 100% |
+| 2017 | 365 | 365 | 0 | 100% |
+| 2018 | 365 | 365 | 0 | 100% |
+| 2019 | 365 | 365 | 0 | 100% |
+| 2020 | 366 | 366 | 0 | 100% |
+| 2021 | 365 | 365 | 0 | 100% |
+| 2022 | 365 | 365 | 0 | 100% |
+| 2023 | 365 | 365 | 0 | 100% |
+
+**2010 is the only year with any gap.** 13 of 14 years are complete.
+(2012, 2016 and 2020 are leap years and correctly carry 366.)
+
+**For contrast, the SMAP side of the same campaign** has real gaps and
+they are *not* of this kind: 2017 365, 2018 365, **2019 332**,
+**2020 362**, 2021 365. 2020's three absent days are the Task 106
+template bug, and 2019's 33 are genuinely empty day directories.
+
+**Why this is more than a footnote.** It is the reason the campaign
+cannot claim "every year is a full year" without saying *which* years
+and *how* — the same lesson 2024 taught, at 0.5% instead of 26%. The
+table above is the artifact that makes the claim checkable, and it is
+what Task 89 should quote.
 
 **Acceptance criteria**
 
-- [ ] The two missing dates are identified in `tasks/todo.md` or a
-      campaign coverage table.
-- [ ] Task 89 reports 2010 as 363/365.
+- [x] The two missing dates are identified: **2010-02-03, 2010-02-04**,
+      in the coverage table above.
+- [x] Task 89 reports 2010 as 363/365. **Recorded here for Task 89 to
+      quote; Task 89 is still `[OPEN]`.**
 
 ---
 
 ### Task 106: an `path_template` naming an exact filename silently drops processing-level variants
 
-**Status: [OPEN — diagnosed, scoped, not fixed; 2020 kept as built by user decision 2026-09-30]**
+**Status: [DONE — fixed per SPEC-convert rev S; 2020 kept as built by user
+decision, so its three recoverable days stay out of the campaign]**
 
-**The bug.** `path_template` in the SMAP config names an exact file:
+**The bug, restated now that it is fixed.** `_find_files` resolved
+`path_template` and returned `[]` whenever the result was not a file,
+because the glob fallback only ran when the resolved path was a
+*directory*. A day whose only file is a processing-level variant of the
+one the config names — `_R19240_002.h5` where the config says
+`_R19240_001.h5` — therefore produced no candidate, no warning, and no
+timesteps. The reader was never wrong about the files it read; it never
+saw them.
 
-```
-{year}.{month}.{day}/SMAP_L3_SM_P_E_{year}{month}{day}_R19240_001.h5
-```
-
-`_find_files` resolves it and, when that exact path is not a file,
-returns `[]` — the glob fallback only runs when the resolved path is a
-*directory*. So a day whose only file is `_R19240_002.h5` or `_003.h5`
-produces **no candidate, no warning, and no timesteps**. The reader is
-not wrong about the files; it never sees them.
-
-**What it cost.** 2020 built at T=362. Three of the four missing days
-are valid data:
+**What it cost, measured.** 2020 built at T=362. Three of the four
+absent days were valid data:
 
 | day | file | status |
 |---|---|---|
@@ -8192,41 +8218,71 @@ finite values, ranges matching neighbouring days.
 
 **Scope of the damage: 3 days, in 2020 only.** Every other year is
 uniform `_001`; 2019's `{'001': 332}` is 33 genuinely empty day
-directories, not variants.
+directories, not variants. All 29 configs in `presets/` use an
+exact-filename `path_template`, so the *mechanism* was general, but
+surveying every `.img` under `F:/DATA/数据集` for 2010–2024 found **0
+unmatched filenames and 0 duplicate dates** — shape ①'s 14 completed
+years are unaffected and nothing already delivered needs rebuilding.
 
-**Blast radius checked and it does not reach NSMC.** All 29 configs in
-`presets/` use an exact-filename `path_template`, so the *mechanism* is
-general, but surveying every `.img` under `F:/DATA/数据集` for
-2010–2024 found **0 unmatched filenames and 0 duplicate dates** — so
-shape ①'s 14 completed years are unaffected and nothing already
-delivered needs rebuilding. SMAP 2020 is the only realised loss.
+**The fix.** `_find_files` now falls back to the resolved path's
+**parent directory** when the template names a file that does not
+exist, keeping only the files belonging to the requested date, and
+logs a warning naming the directory and the files it skipped when a day
+is dropped.
 
-**Kept as built (user decision, 2026-09-30).** 2020 stays at T=362 and
-is not rebuilt, so the three recoverable days stay out of the campaign.
-The fix below is still worth making for future runs, where a level
-variant would again vanish without a trace.
+**The date filter is load-bearing, not defensive — this is the part
+that could have made things worse.** NSMC's template is
+`{year}/SmC_MERG_Day_{date}_Global.img` with `filename_glob: *.img`, so
+its parent is the **whole year directory** holding 363 files. A naive
+parent glob would have returned every day of the year for every day
+requested, which is a far worse bug than the one being fixed. Candidates
+are filtered by `_parse_date` on the file name, else on the parent name —
+the same precedence the caller already applies when assigning a
+timestep, so a fallback hit is a file the reader would have accepted
+anyway. Pinned by `test_nsmc_fallback_does_not_return_the_whole_year`.
 
-**Why it is worse than a wrong count.** A missing day and an absent day
-look identical in `n_timesteps`. Only the filename survey separates
-"the archive lacks it" from "we failed to find it", and nothing in the
-normal run log distinguishes them.
+**Verified against the real archive, not just fixtures.** All five
+probed 2020 days now resolve: the three previously-dropped ones via the
+fallback, `2020.01.01` and the truncated `2020.01.04` still by exact
+match. Exact matches log nothing, so the fallback is invisible in the
+normal case.
 
-**Proposed fix, not yet built.** When the resolved template path is not
-a file, glob the resolved path's *parent* directory and warn if the
-directory holds files the template did not match — so the fallback
-actually fires where it was written to, and a mismatch is never silent.
-That changes `path_template` semantics, so it is a SPEC-convert rev,
-and it re-opens 2020's build (~11 min).
+**A test fixture I got wrong, and the code was right.** The first draft
+of the warning test put `SMAP_L3_SM_P_E_20200107_R19240_001.h5` inside
+`2020.01.05/` and expected it to be skipped. It is not skipped, and it
+should not be: for SMAP the *directory* is the authoritative date, so a
+file under `2020.01.05/` **is** that day's file. The fixture was
+unrealistic, not the resolver. Rewritten to give the file a name that
+actually parses to a different day, which is what `_file_date`'s
+name-over-directory precedence is for.
+
+**2020 was deliberately not rebuilt** (user decision, 2026-09-30), so
+the three recoverable days stay out of the campaign. The original
+acceptance criterion to rebuild 2020 at T=365 is **superseded**: the fix
+is for future runs, where a processing-level variant would again
+otherwise vanish without a trace.
 
 **Acceptance criteria**
 
-- [ ] `_find_files` falls back to the template's parent directory.
-- [ ] A day directory containing files the template did not match logs a
+- [x] `_find_files` falls back to the template's parent directory.
+- [x] A day directory containing files the template did not match logs a
       warning naming the directory and the files it skipped.
-- [ ] Regression test: a day holding only `_R19240_002.h5` is discovered,
-      and the warning fires.
-- [ ] 2020 rebuilt at T=365 with `unreadable_files` holding only
-      `2020.01.04`.
+- [x] Regression test: a day holding only `_R19240_002.h5` is discovered,
+      and the warning fires. *(`tools/convert/tests/test_find_files.py`,
+      8 tests.)*
+- [x] ~~2020 rebuilt at T=365~~ — **superseded by the user decision to
+      keep 2020 as built.** Superseding a build is a data decision, not
+      a defect; the resolver change is verified against the real archive
+      instead.
+
+**Tests:** `pytest tools/convert/tests` 261 passed (was 253); ruff clean
+on the reader and the new test file.
+
+**One unrun-down loose end:** a single run of the convert suite reported
+`1 failed` with no test name captured, and it did not reproduce in 14
+subsequent runs (6 fixed-order, 8 randomised). The failure is real but
+its identity is unknown and it may predate this change. Worth watching
+if it resurfaces.
 
 ---
 
