@@ -216,16 +216,46 @@ its first progress line. The fix is not "report more often", it is
 guarantee and the one an operator can actually rely on.
 
 The same run also shows the ETA is worth having: at the 64-file mark the
-reported remaining time was 1 h 16 m against an actual ~88 min total,
-so it was within a few minutes on a 95-minute step. An operator asking
+reported remaining time was 1 h 16 m against an actual 92.7 min total,
+so it was within a few minutes on a 93-minute step. An operator asking
 "wait or kill" at minute 35 gets a usable answer.
 
-**Not fixed:** the 240.19 GB re-read is inherent to content-hashing whole
-HDF5 files whose data is read partially. Removing it means changing
-what provenance asserts — hashing only the subdatasets read, or hashing
-at ingest — which is a SPEC-convert design question, not a performance
-note. The 95-minute figure is therefore a standing cost, not a
-regression.
+**Not fixed, and the reason is sharper than "it re-reads".** Measured
+on one 2018 source file:
+
+| | |
+|---|---|
+| `Soil_Moisture_Retrieval_Data_AM/soil_moisture` (1624, 3856) | 25.0 MB |
+| `Soil_Moisture_Retrieval_Data_AM/retrieval_qual_flag` (1624, 3856) | 12.5 MB |
+| **subdatasets the convert actually reads** | **37.6 MB (5.6% of the file)** |
+| whole-file SHA-256 needs | 674.2 MB (100%) |
+
+So the 240.19 GB is **not** a double-read inefficiency. The convert
+needs 5.6% of each file; the hash needs 100%. A perfect single-pass
+read-and-hash — mmap the file, hash it once, let h5py read from the
+same mapping — would save **6% of the bytes**, not 94%. No I/O
+restructuring fixes this, because the bytes are not read twice; they
+are read once *on purpose*, to prove something about the 94% that was
+never used.
+
+The only ways to spend less are to **prove less**, and each weakens
+`source_file_hashes` differently:
+
+| option | cost | what it still proves |
+|---|---|---|
+| whole-file SHA-256 (today) | 93 min/yr | every byte of all 365 files |
+| hash the subdatasets read, raw | ~5 min/yr | exactly the bytes that could have influenced the output — the rest provably did not |
+| head+tail 1 MB fingerprint | ~0.4 s/yr | the right file, not truncated or reordered; misses corruption in the middle 99.7% |
+| path + mtime + size only | free | which file, not what is in it |
+
+The second row is the most defensible: the whole-file hash proves more
+than provenance needs, because the unread 94% cannot have affected the
+store. Its cost is that per-subdataset hashes are a **schema change** —
+`source_file_hashes` maps a path to one digest — so this is a
+SPEC-convert decision, not a performance fix, and is deliberately not
+made here. If the mode ever becomes selectable, the choice must be
+recorded in `source.json` so a consumer can tell which guarantee a given
+store's provenance satisfies.
 
 ### Concurrency does not help
 

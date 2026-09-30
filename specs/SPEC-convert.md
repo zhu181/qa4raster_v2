@@ -1556,7 +1556,19 @@ Decisions resolved by user confirmation during draft review:
   hashing only the subdatasets actually read, or hashing at ingest —
   which changes the `source_file_hashes` contract and is deliberately
   **not** done here. A full-year SMAP convert still takes ~93 minutes;
-  it now tells you so, every 64 files, with a finish time.
+  it now tells you so, every 64 files or 120 s, with a finish time.
+
+  **What "not fixed here" means, precisely.** Measured on one 2018
+  source file, the two subdatasets the convert reads total **37.6 MB of
+  a 674.2 MB file — 5.6%**; the whole-file hash needs 100%. So this is
+  *not* a double-read inefficiency that a single-pass read-and-hash
+  would recover — that would save 6% of the bytes, not 94%. The bytes
+  are read once, deliberately, to assert something about the 94% that
+  was never used. The only way to spend less is to assert less, and
+  every route to that (hash the subdatasets read, fingerprint head+tail,
+  or record path/mtime/size only) changes what `source_file_hashes`
+  means. `docs/performance-envelope.md` has the cost and the residue of
+  each.
 
 - **rev O (2026-09-30):** fixes a filter that silently accepted every
   file (Task 96). **This one contaminated the ISMN reference store.**
