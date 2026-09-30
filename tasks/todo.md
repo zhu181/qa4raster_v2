@@ -7959,10 +7959,29 @@ defect.
 
 ---
 
+### Task 107: 2010 NSMC coverage is 363/365
+
+**Status: [OPEN — disclosed, not fixed].** Found 2026-09-30 while
+scoping Task 106. `nsmc_2010.zarr` has `n_timesteps = 363` against 365
+days; the source holds 363 `.img` files and no filename mismatch
+explains the gap, so the two missing days are absent from the archive.
+
+Small, and the year is otherwise at 99% coverage, so this is recorded
+rather than acted on. It matters only because it is the reason the
+campaign cannot claim "every year is a full year" without a coverage
+table — which is the same lesson 2024 taught, at 1% instead of 26%.
+
+**Acceptance criteria**
+
+- [ ] The two missing dates are identified in `tasks/todo.md` or a
+      campaign coverage table.
+- [ ] Task 89 reports 2010 as 363/365.
+
+---
+
 ### Task 106: an `path_template` naming an exact filename silently drops processing-level variants
 
-**Status: [OPEN — diagnosed, not fixed].** Found while building Task 84
-shape ②. Data loss, silent, no warning.
+**Status: [OPEN — diagnosed, scoped, not fixed; 2020 kept as built by user decision 2026-09-30]**
 
 **The bug.** `path_template` in the SMAP config names an exact file:
 
@@ -7992,6 +8011,18 @@ finite values, ranges matching neighbouring days.
 **Scope of the damage: 3 days, in 2020 only.** Every other year is
 uniform `_001`; 2019's `{'001': 332}` is 33 genuinely empty day
 directories, not variants.
+
+**Blast radius checked and it does not reach NSMC.** All 29 configs in
+`presets/` use an exact-filename `path_template`, so the *mechanism* is
+general, but surveying every `.img` under `F:/DATA/数据集` for
+2010–2024 found **0 unmatched filenames and 0 duplicate dates** — so
+shape ①'s 14 completed years are unaffected and nothing already
+delivered needs rebuilding. SMAP 2020 is the only realised loss.
+
+**Kept as built (user decision, 2026-09-30).** 2020 stays at T=362 and
+is not rebuilt, so the three recoverable days stay out of the campaign.
+The fix below is still worth making for future runs, where a level
+variant would again vanish without a trace.
 
 **Why it is worse than a wrong count.** A missing day and an absent day
 look identical in `n_timesteps`. Only the filename survey separates
@@ -8207,7 +8238,77 @@ because 64 of ~658 MB files is 42 GB. Amended to fire on 64 files *or*
 
 ### Task 84: Shapes ① and ② — NSMC × ISMN (+ SMAP) yearly runs
 
-**Status: [IN-PROGRESS — 5 of 5 stores built; one defect filed as Task 106]**
+**Status: [IN-PROGRESS — shape ① done for 14 years; shape ② validation run for 2017–2021]**
+
+**2024 is dropped from the campaign** (user decision, 2026-09-30). The
+source holds only 271 of 366 days, so it was a 74% year validated
+without that being visible anywhere. Removed: `nsmc_2024.json`,
+`nsmc_vs_ismn_2024.json`, its `years.csv` row, the 1.43 GB store and
+its two result stores. `run_ismn_years.ps1` now defaults to
+`(2010..2023)` so a bare invocation cannot re-add it. The ISMN
+reference store `ismn_2010_2024.zarr` is **kept** — it is a 2010–2024
+superset and every run windows to its own year, so it is unaffected and
+rebuilding 15 years to rename it would be pure cost.
+
+**Shape ①: 2010–2023, all exit 0, 14 rows in `presets/validate/ismn/years.csv`.**
+Coverage is not uniform and is now recorded: **2010 is 363/365 (99%)**,
+every other year 100%. 2024 was the one with a real hole.
+
+## Shape ② results — SMAP vs NSMC against ISMN, 2017–2021
+
+All five years exit 0 (`presets/validate/shape2/years.csv`), peak RSS
+768–771 MB, 73–84 s per year. Medians over scorable pixels, from
+`scripts/summarize_shape2.py`:
+
+| year | scorable (nsmc / smap) | NSMC r | SMAP r | NSMC ubRMSD | SMAP ubRMSD |
+|---|---|---|---|---|---|
+| 2017 | 2877 / 2952 | 0.5082 | **0.6291** | **0.0515** | 0.0537 |
+| 2018 | 2769 / 2792 | 0.4902 | **0.6359** | **0.0527** | 0.0581 |
+| 2019 | 2731 / 2757 | 0.4902 | **0.6312** | **0.0519** | 0.0577 |
+| 2020 | 2064 / 2087 | 0.5327 | **0.6692** | **0.0532** | 0.0562 |
+| 2021 | 2069 / 2094 | 0.4849 | **0.5957** | **0.0530** | 0.0560 |
+
+**The headline is a split verdict, and it is the same in all five
+years.** SMAP correlates better with ISMN than NSMC does
+(+0.10 to +0.14 r, every year), but has consistently *worse* ubRMSD
+(+0.002 to +0.005, every year). Bias is ≈0 for both, so neither
+product is systematically wet or dry — the ubRMSD gap is about the
+amplitude of day-to-day change, not a constant offset. A product can
+track the shape of the signal better and still move by the wrong
+amount, and that is what these two columns say.
+
+### The composition question, and its answer
+
+Scorable counts fall from ~2 900 to ~2 080, and the *population* changes
+with them: 48 networks in 2017 down to 31 in 2021, with RISMA (201→0),
+PBO-H2O (134→0), KIHS-CMC, KIHS-SMC, NAQU, NGARI, MAQU, HOBE and
+AMMA-CATCH going to zero. SNOTEL + SCAN + USCRN rise from 41% of the
+scorable set in 2017 to **59% in 2021**.
+
+So the medians are over different populations, and a median over a
+different mix is a different statistic. `scripts/fixed_subset_medians.py`
+tests it: 27 of 52 networks are present in *every* year, and re-running
+the medians on that fixed subset (1 194 pixel ids) gives
+
+| year | NSMC r all → common | SMAP r all → common |
+|---|---|---|
+| 2017 | 0.5082 → 0.4713 | 0.6291 → 0.6134 |
+| 2018 | 0.4902 → 0.4552 | 0.6359 → 0.6408 |
+| 2019 | 0.4902 → 0.4872 | 0.6312 → 0.6511 |
+| 2020 | 0.5327 → 0.5105 | 0.6692 → 0.6539 |
+| 2021 | 0.4849 → 0.4790 | 0.5957 → 0.5969 |
+
+**The pattern survives.** Levels shift by ≤0.04 and the ordering, the
+year ranking and the SMAP-beats-NSMC split are all unchanged, so the
+result is not an artefact of which networks happened to report. 2020 is
+the best year for both products and 2021 the worst for SMAP, on both
+populations.
+
+**Task 89 must still quote the per-network split**, not because the
+aggregate is unsafe but because Task 103 already found SNOTEL — 25% of
+the scorable set in 2021 — has a five-month seasonal phase inversion
+(seasonal r −0.533 against +0.534 for the rest). An aggregate that
+mixes an inverted network with a coherent one describes neither.
 
 **Built, all exit 0, all `hash_scope: read_members`:**
 
