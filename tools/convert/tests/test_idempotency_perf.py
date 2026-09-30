@@ -184,7 +184,7 @@ def test_source_file_hashes_scope_to_provided_files(tmp_path):
     out_of_scope.write_bytes(b"b" * 32)
     out = tmp_path / "hashed.zarr"
 
-    hashes = sidecars.source_file_hashes(
+    hashes, _ = sidecars.source_file_hashes(
         str(srcdir),
         root=out,
         idempotency="mtime",
@@ -206,7 +206,7 @@ def test_source_file_hashes_full_walk_when_no_scope(tmp_path):
     b.write_bytes(b"b" * 32)
     out = tmp_path / "hashed.zarr"
 
-    hashes = sidecars.source_file_hashes(str(srcdir), root=out, idempotency="mtime")
+    hashes, _ = sidecars.source_file_hashes(str(srcdir), root=out, idempotency="mtime")
 
     assert len(hashes) == 2
     assert {a.as_posix(), b.as_posix()} == set(hashes.keys())
@@ -224,7 +224,9 @@ def test_source_file_hashes_scope_then_rescope_caches(tmp_path):
 
     sidecars.source_file_hashes(str(srcdir), root=out, idempotency="mtime", files=[a])
     # Now include both — b should hash (cache miss), a should reuse (cache hit).
-    hashes = sidecars.source_file_hashes(str(srcdir), root=out, idempotency="mtime", files=[a, b])
+    hashes, _ = sidecars.source_file_hashes(
+        str(srcdir), root=out, idempotency="mtime", files=[a, b]
+    )
     assert len(hashes) == 2
     assert {a.as_posix(), b.as_posix()} == set(hashes.keys())
 

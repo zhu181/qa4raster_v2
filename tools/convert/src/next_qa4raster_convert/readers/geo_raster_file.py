@@ -996,6 +996,33 @@ class GeoRasterFileReader(BaseReader):
             out[name] = arr
         return out
 
+    def _members_by_file(
+        self, loaded: Sequence[tuple[datetime, Path, dict[str, np.ndarray]]]
+    ) -> dict[str, list[str]] | None:
+        """Map each opened file to the HDF5 members actually read from it.
+
+        Returns ``None`` for any format whose structure the reader does
+        not surface as members (ENVI, GeoTIFF). That is the honest
+        answer: the whole file is then hashed, which is a stronger
+        guarantee, and returning a partial member list instead would
+        make the record claim to cover less than it is hashed over.
+
+        Derived from the *successfully loaded* variables, not from the
+        config, so a member whose read failed is not recorded as read.
+        """
+        if self._opts.format != "hdf5_smap":
+            return None
+        out: dict[str, list[str]] = {}
+        for _date, path, arrs in loaded:
+            members = [
+                spec.path
+                for name in arrs
+                if (spec := self._opts.extras.get(name)) is not None and spec.path
+            ]
+            if members:
+                out[path.resolve().as_posix()] = members
+        return out or None
+
     def _extract_band(self, raster: np.ndarray, band: int) -> np.ndarray:
         if raster.ndim == 2:
             return raster
@@ -1162,8 +1189,11 @@ class GeoRasterFileReader(BaseReader):
         unique_cols = sorted({g % n_cols for g in gpi_list if 0 <= g < n_pixels_total})
 
         # Pre-fetch files in parallel — each worker only loads the
-        # columns we asked for.
-        loaded: list[tuple[datetime, dict[str, np.ndarray]]] = []
+        # columns we asked for. The path rides along so provenance can
+        # record which members each file actually yielded (rev Q): a
+        # variable whose read failed was not read, and saying otherwise
+        # would overstate what the digest covers.
+        loaded: list[tuple[datetime, Path, dict[str, np.ndarray]]] = []
         executor = self._get_executor()
         if executor is not None and len(files) > 1:
             futures = {
@@ -1178,15 +1208,15 @@ class GeoRasterFileReader(BaseReader):
                     _LOGGER.warning("geo_raster_file: %s load failed: %s", path, exc)
                     continue
                 if arrs:
-                    loaded.append((date, arrs))
+                    loaded.append((date, path, arrs))
         else:
             for date, path in files:
                 arrs = self._load_file(path, unique_cols)
                 if arrs:
-                    loaded.append((date, arrs))
+                    loaded.append((date, path, arrs))
 
         loaded.sort(key=lambda x: x[0])
-        times = pd.DatetimeIndex([d for d, _ in loaded])
+        times = pd.DatetimeIndex([d for d, _, _ in loaded])
         if times.size == 0:
             return ReadResult(times=times, data={}, files=[path for _, path in files])
 
@@ -1215,7 +1245,7 @@ class GeoRasterFileReader(BaseReader):
         var_names = (self._primary_name, *self._extra_names)
         for var_name in var_names:
             matrix = np.full((times.size, n_gpis), np.nan, dtype=np.float32)
-            for t_idx, (_, arrs) in enumerate(loaded):
+            for t_idx, (_, _, arrs) in enumerate(loaded):
                 arr = arrs.get(var_name)
                 if arr is None:
                     continue
@@ -1270,6 +1300,7 @@ class GeoRasterFileReader(BaseReader):
             data=out_data,
             meta=meta,
             files=[path for _, path in files],
+            members=self._members_by_file(loaded),
         )
 
     # -- regrid read path --------------------------------------------------

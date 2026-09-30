@@ -332,6 +332,9 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
             chunk_hint_pixels=config.chunk_hint_pixels,
             config=config,
             files=result.files,
+            # rev Q: which members each file yielded, so provenance
+            # hashes only the bytes that could have shaped the store.
+            members=result.members,
         )
     else:
         # Sparse land-pixel form (rev D, per ADR-0031 #7). The sparse
@@ -356,6 +359,7 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
             chunk_hint_pixels=config.chunk_hint_pixels,
             config=config,
             files=result.files,
+            members=result.members,
             # ISMN-only sidecar (rev D, per ADR-0031 #8); None for
             # non-ISMN datasets so no sidecar is written.
             ismn_stations=data.ismn_stations,

@@ -67,4 +67,15 @@ desktop.ini
 # Local run configs; not tracked.
 # presets/ holds per-machine validation run configs that aren't
 # intended to be shared and contain absolute paths + dataset ids.
-presets/
+#
+# The pattern is `presets/*`, not `presets/`, and that distinction is
+# load-bearing: git never descends into an excluded *directory*, so a
+# `!presets/README.md` negation under `presets/` silently does nothing.
+presets/*
+
+# ...but the README is shared documentation, not a machine-local config.
+# It carried a stale peak-RSS figure for a whole SMAP year because
+# nothing tracked would have caught the drift. presets/README.md is also
+# the file that points readers at docs/performance-envelope.md, so it is
+# the one thing in this tree that must not be able to rot unnoticed.
+!presets/README.md

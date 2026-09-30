@@ -56,8 +56,10 @@ def test_hash_cache_populated_for_real_files(tmp_path):
     out = tmp_path / "hashsrc.zarr"
     from next_qa4raster_convert import sidecars
 
-    hashes = sidecars.source_file_hashes(str(srcdir), root=out, idempotency="mtime")
+    hashes, scope = sidecars.source_file_hashes(str(srcdir), root=out, idempotency="mtime")
     assert hashes
+    assert scope == "whole_file"  # csv has no internal members to hash
     key = next(iter(hashes))
-    assert hashes[key].startswith("sha256:")
+    (digest,) = hashes[key].values()  # the whole file is keyed ""
+    assert digest.startswith("sha256:")
     assert (out / ".q4r" / ".hash_cache.json").exists()

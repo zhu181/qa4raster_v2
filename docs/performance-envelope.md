@@ -243,19 +243,41 @@ The only ways to spend less are to **prove less**, and each weakens
 
 | option | cost | what it still proves |
 |---|---|---|
-| whole-file SHA-256 (today) | 93 min/yr | every byte of all 365 files |
-| hash the subdatasets read, raw | ~5 min/yr | exactly the bytes that could have influenced the output — the rest provably did not |
+| whole-file SHA-256 (pre-rev Q) | 93 min/yr | every byte of all 365 files |
+| hash the subdatasets read (rev Q) | ~43 s/yr | exactly the bytes that could have influenced the output — the rest provably did not |
 | head+tail 1 MB fingerprint | ~0.4 s/yr | the right file, not truncated or reordered; misses corruption in the middle 99.7% |
 | path + mtime + size only | free | which file, not what is in it |
 
-The second row is the most defensible: the whole-file hash proves more
-than provenance needs, because the unread 94% cannot have affected the
-store. Its cost is that per-subdataset hashes are a **schema change** —
-`source_file_hashes` maps a path to one digest — so this is a
-SPEC-convert decision, not a performance fix, and is deliberately not
-made here. If the mode ever becomes selectable, the choice must be
-recorded in `source.json` so a consumer can tell which guarantee a given
-store's provenance satisfies.
+**The second row shipped — SPEC-convert.md rev Q, Task 105.** Measured
+on the real archive, 5 SMAP files totalling 1 886.4 MB:
+
+| | 5 files | 365-file year, projected |
+|---|---|---|
+| whole-file hash | ~44 s | **5 562 s** |
+| member hash | **0.59 s** | **~43 s** |
+| | **74×** | ~130× |
+
+The digest covers a canonical pre-image — shape, dtype, then the
+dataset's bytes — not the raw byte stream, because the SMAP subdatasets
+are gzip-compressed and chunked, so the on-disk bytes are not a stable
+unit. Two archives compressed differently but holding identical science
+hash identically, which is the more useful property for a provenance
+record.
+
+The cost is real and is stated in the spec rather than implied: a
+`read_members` record does not detect a change confined to the 94% of
+each file that was never read. `hash_scope` in `source.json` says which
+guarantee a store satisfies, and the scope is **all-or-nothing** — if
+any file cannot report its members the whole record falls back to
+`whole_file` rather than quietly mixing strengths. Formats with no
+member structure (ENVI, GeoTIFF, CSV) keep whole-file hashing, which is
+stronger, and their record says so.
+
+**Provenance is no longer the long pole.** At ~43 s it sits alongside
+the read phase (485 s) and above the write (117 s), so a full-year SMAP
+convert should fall from **6 168 s to roughly 10 minutes**. Peak RSS and
+store size are unaffected; the 23.8 GB and 0.89 GB figures in this
+section still stand.
 
 ### Concurrency does not help
 

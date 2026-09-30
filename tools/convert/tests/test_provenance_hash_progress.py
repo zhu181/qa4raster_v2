@@ -39,7 +39,7 @@ from pathlib import Path
 
 import pytest
 
-from next_qa4raster_convert import sidecars
+from next_qa4raster_convert import provenance, sidecars
 
 
 def _make_files(root: Path, n: int, *, size: int = 4096) -> list[Path]:
@@ -141,7 +141,10 @@ class TestProgressIsReported:
         src.mkdir()
         out = tmp_path / "hashed.zarr"
         with caplog.at_level("INFO", logger="next_qa4raster_convert.sidecars"):
-            assert sidecars.source_file_hashes(str(src), root=out, idempotency="mtime") == {}
+            assert sidecars.source_file_hashes(str(src), root=out, idempotency="mtime") == (
+                {},
+                provenance.SCOPE_WHOLE_FILE,
+            )
         assert "source_file_hashes" not in caplog.text
 
 
@@ -166,28 +169,43 @@ class TestTheWalkIsNotOversold:
 
 
 class TestProvenanceRecordUnchanged:
-    """rev P is internal. The sidecar contract must not move."""
+    """The *encoding* must not move, even though rev Q moved the shape.
+
+    rev P was internal-only and left the sidecar contract alone. rev Q
+    does change the contract — the value is now a member → digest map —
+    but that was decided in the spec, not discovered here. What these
+    tests hold is the part no revision is allowed to touch: a digest is
+    still ``sha256:`` plus 64 hex characters, and it is still the digest
+    of the bytes it claims to cover.
+    """
 
     def test_schema_is_byte_identical_in_shape(self, tmp_path) -> None:
         src = tmp_path / "src"
         files = _make_files(src, 3)
         out = tmp_path / "hashed.zarr"
-        hashes = sidecars.source_file_hashes(str(src), root=out, idempotency="mtime", files=files)
+        hashes, scope = sidecars.source_file_hashes(
+            str(src), root=out, idempotency="mtime", files=files
+        )
+        assert scope == provenance.SCOPE_WHOLE_FILE
         assert set(hashes) == {p.as_posix() for p in files}
         for v in hashes.values():
-            assert v.startswith("sha256:")
-            assert len(v) == len("sha256:") + 64
+            (whole_file,) = v.values()
+            assert list(v) == [provenance.WHOLE_FILE_MEMBER]
+            assert whole_file.startswith("sha256:")
+            assert len(whole_file) == len("sha256:") + 64
 
     def test_cache_round_trips_and_stays_valid(self, tmp_path) -> None:
         src = tmp_path / "src"
         files = _make_files(src, 4)
         out = tmp_path / "hashed.zarr"
-        first = sidecars.source_file_hashes(str(src), root=out, idempotency="mtime", files=files)
+        first, _ = sidecars.source_file_hashes(str(src), root=out, idempotency="mtime", files=files)
         cache = out / ".q4r" / sidecars.HASH_CACHE_NAME
         assert cache.exists()
         assert json.loads(cache.read_text(encoding="utf-8"))
 
-        second = sidecars.source_file_hashes(str(src), root=out, idempotency="mtime", files=files)
+        second, _ = sidecars.source_file_hashes(
+            str(src), root=out, idempotency="mtime", files=files
+        )
         assert first == second
 
     def test_changed_file_is_rehashed_not_trusted(self, tmp_path) -> None:
@@ -195,20 +213,22 @@ class TestProvenanceRecordUnchanged:
         src = tmp_path / "src"
         files = _make_files(src, 2)
         out = tmp_path / "hashed.zarr"
-        before = sidecars.source_file_hashes(str(src), root=out, idempotency="mtime", files=files)
+        before, _ = sidecars.source_file_hashes(
+            str(src), root=out, idempotency="mtime", files=files
+        )
         target = files[0]
         target.write_bytes(b"different content entirely")
-        after = sidecars.source_file_hashes(str(src), root=out, idempotency="mtime", files=files)
+        after, _ = sidecars.source_file_hashes(str(src), root=out, idempotency="mtime", files=files)
         assert after[target.as_posix()] != before[target.as_posix()]
 
     def test_visit_order_does_not_change_the_result(self, tmp_path) -> None:
         """The map is a pure function of the file set, not the order."""
         src = tmp_path / "src"
         files = _make_files(src, 12)
-        a = sidecars.source_file_hashes(
+        a, _ = sidecars.source_file_hashes(
             str(src), root=tmp_path / "a.zarr", idempotency="off", files=files
         )
-        b = sidecars.source_file_hashes(
+        b, _ = sidecars.source_file_hashes(
             str(src),
             root=tmp_path / "b.zarr",
             idempotency="off",
@@ -229,16 +249,16 @@ class TestFailedHashDoesNotCorruptTheCache:
         files = _make_files(src, 6)
         out = tmp_path / "fresh.zarr"
 
-        real = sidecars._sha256
+        real = provenance.hash_file
         calls = {"n": 0}
 
-        def flaky(path: Path) -> str:
+        def flaky(path: Path, **kw) -> dict[str, str]:
             calls["n"] += 1
             if calls["n"] == 3:
                 raise OSError("simulated read failure mid-walk")
-            return real(path)
+            return real(path, **kw)
 
-        monkeypatch.setattr(sidecars, "_sha256", flaky)
+        monkeypatch.setattr(provenance, "hash_file", flaky)
         with pytest.raises(OSError):
             sidecars.source_file_hashes(str(src), root=out, idempotency="mtime", files=files)
 
@@ -250,30 +270,30 @@ class TestFailedHashDoesNotCorruptTheCache:
         src = tmp_path / "src"
         files = _make_files(src, 4)
         out = tmp_path / "hashed.zarr"
-        first = sidecars.source_file_hashes(str(src), root=out, idempotency="mtime", files=files)
+        first, _ = sidecars.source_file_hashes(str(src), root=out, idempotency="mtime", files=files)
         cache_path = out / ".q4r" / sidecars.HASH_CACHE_NAME
         good_cache = cache_path.read_text(encoding="utf-8")
         assert len(json.loads(good_cache)) == 4
 
-        real = sidecars._sha256
+        real = provenance.hash_file
         calls = {"n": 0}
 
-        def flaky(path: Path) -> str:
+        def flaky(path: Path, **kw) -> dict[str, str]:
             calls["n"] += 1
             if calls["n"] == 2:
                 raise OSError("simulated read failure")
-            return real(path)
+            return real(path, **kw)
 
         files[0].write_bytes(b"changed")
         extra = src / "extra.bin"
         extra.write_bytes(b"new file")
-        monkeypatch.setattr(sidecars, "_sha256", flaky)
+        monkeypatch.setattr(provenance, "hash_file", flaky)
         with pytest.raises(OSError):
             sidecars.source_file_hashes(
                 str(src), root=out, idempotency="mtime", files=[*files, extra]
             )
         assert cache_path.read_text(encoding="utf-8") == good_cache
-        assert first[files[1].as_posix()] == sidecars._sha256(files[1])
+        assert first[files[1].as_posix()] == {"": sidecars._sha256(files[1])}
 
 
 class TestTheCadenceIsNotCountOnly:

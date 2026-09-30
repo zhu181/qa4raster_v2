@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from next_qa4raster_convert import chunk_hint as chunk_hint_mod
+from next_qa4raster_convert import provenance
 from next_qa4raster_convert.config import ConvertConfig
 
 _LOGGER = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ class _ProgressReporter:
     count-only cadence is not enough over large files.
     """
 
-    def __init__(self, total: int, total_bytes: int) -> None:
+    def __init__(self, total: int, total_bytes: int | None) -> None:
         self._total = total
         self._total_bytes = total_bytes
         self._done_bytes = 0
@@ -62,7 +63,6 @@ class _ProgressReporter:
         self._last = self._started
 
     def tick(self, done: int, file_bytes: int) -> None:
-        self._done_bytes += file_bytes
         now = time.monotonic()
         final = done >= self._total
         due = (
@@ -74,6 +74,17 @@ class _ProgressReporter:
             return
         self._last = now
         elapsed = now - self._started
+        if self._total_bytes is None:
+            # read_members: file size is not what is being read, so
+            # reporting bytes would be a lie. Counts and elapsed only.
+            _LOGGER.info(
+                "source_file_hashes: %d/%d files, %.0fs elapsed",
+                done,
+                self._total,
+                elapsed,
+            )
+            return
+        self._done_bytes += file_bytes
         rate = self._done_bytes / elapsed if elapsed > 0 else 0.0
         remaining = self._total_bytes - self._done_bytes
         eta = remaining / rate if rate > 0 else float("inf")
@@ -123,8 +134,17 @@ def source_file_hashes(
     root: Path,
     idempotency: str,
     files: Sequence[Path] | None = None,
-) -> dict[str, str]:
+    members: dict[str, list[str]] | None = None,
+    fmt: str | None = None,
+) -> tuple[dict[str, dict[str, str]], str]:
     """Compute mtime-gated SHA-256 hashes for every file under ``source_path``.
+
+    Returns ``(hashes, scope)``. ``hashes`` maps each file's posix path
+    to a member-key → digest map; the value is always a dict, so the
+    shape is uniform across both scopes (the ``""`` key is the whole-file
+    case). ``scope`` is ``provenance.SCOPE_READ_MEMBERS`` or
+    ``provenance.SCOPE_WHOLE_FILE`` -- see
+    :func:`provenance.resolve_scope` for why it is all-or-nothing.
 
     Hashes are cached in ``<root>/.q4r/.hash_cache.json``. On re-runs,
     files whose (path, mtime, size) are unchanged are taken from the
@@ -146,7 +166,7 @@ def source_file_hashes(
     """
     src = Path(source_path)
     if not src.exists():
-        return {}
+        return {}, provenance.SCOPE_WHOLE_FILE
     if files is not None:
         # Caller-supplied file list; sort for stable cache writes.
         resolved = sorted({Path(f).resolve() for f in files}, key=lambda p: p.as_posix())
@@ -156,7 +176,10 @@ def source_file_hashes(
         resolved = [src] if src.is_file() else sorted(p for p in src.rglob("*") if p.is_file())
     files = resolved
     if not files:
-        return {}
+        return {}, provenance.SCOPE_WHOLE_FILE
+
+    # Decided once, over the whole walk, before any file is touched.
+    scope = provenance.resolve_scope(files, fmt=fmt, members=members)
 
     if idempotency != "off":
         cache_path = root / ".q4r" / HASH_CACHE_NAME
@@ -168,7 +191,7 @@ def source_file_hashes(
             st = p.stat()
             return f"{st.st_mtime_ns}:{st.st_size}"
 
-        result: dict[str, str] = {}
+        result: dict[str, dict[str, str]] = {}
         changed = False
         total_bytes = sum(p.stat().st_size for p in files)
 
@@ -181,7 +204,8 @@ def source_file_hashes(
             key = f"f:{rel}"
             fp = fingerprint(p)
             if idempotency == "mtime" and key in cache and cache[key].startswith(fp + " "):
-                result[rel] = cache[key].split(" ", 1)[1]
+                payload = cache[key].split(" ", 1)[1]
+                result[rel] = json.loads(payload)
                 continue
             to_hash.append(p)
 
@@ -191,45 +215,54 @@ def source_file_hashes(
                 len(files),
                 total_bytes / 1e9,
             )
-            return result
+            return result, scope
 
         todo_bytes = sum(p.stat().st_size for p in to_hash)
         _LOGGER.info(
-            "source_file_hashes: hashing %d of %d file(s), %.2f GB to read "
-            "(this step re-reads whole files; sha256 itself is not the cost)",
+            "source_file_hashes: %s, hashing %d of %d file(s)%s",
+            scope,
             len(to_hash),
             len(files),
-            todo_bytes / 1e9,
+            (
+                ""
+                if scope == provenance.SCOPE_READ_MEMBERS
+                else f", {todo_bytes / 1e9:.2f} GB to read"
+            ),
         )
 
-        reporter = _ProgressReporter(len(to_hash), todo_bytes)
+        reporter = _ProgressReporter(
+            len(to_hash),
+            None if scope == provenance.SCOPE_READ_MEMBERS else todo_bytes,
+        )
         for done, p in enumerate(to_hash, start=1):
-            digest = _sha256(p)
-            result[p.as_posix()] = digest
-            cache[f"f:{p.as_posix()}"] = f"{fingerprint(p)} {digest}"
+            digests = provenance.hash_file(p, scope=scope, members=members)
+            result[p.as_posix()] = digests
+            cache[f"f:{p.as_posix()}"] = f"{fingerprint(p)} {json.dumps(digests)}"
             changed = True
             reporter.tick(done, p.stat().st_size)
 
         if changed:
             _save_hash_cache(cache_path, cache)
-        return result
+        return result, scope
 
     # idempotency == "off": re-hash everything, no cache read/write.
     # Reported for the same reason as the cached path -- this one is
     # always a full re-read, so silence here is at least as misleading.
     _LOGGER.info(
-        "source_file_hashes: idempotency=off, re-hashing %d file(s), %.2f GB "
-        "(no cache will be written)",
+        "source_file_hashes: %s, idempotency=off, re-hashing %d file(s) (no cache will be written)",
+        scope,
         len(files),
-        sum(p.stat().st_size for p in files) / 1e9,
     )
     todo_bytes = sum(p.stat().st_size for p in files)
-    out: dict[str, str] = {}
-    reporter = _ProgressReporter(len(files), todo_bytes)
+    out: dict[str, dict[str, str]] = {}
+    reporter = _ProgressReporter(
+        len(files),
+        None if scope == provenance.SCOPE_READ_MEMBERS else todo_bytes,
+    )
     for done, p in enumerate(files, start=1):
-        out[p.as_posix()] = _sha256(p)
+        out[p.as_posix()] = provenance.hash_file(p, scope=scope, members=members)
         reporter.tick(done, p.stat().st_size)
-    return out
+    return out, scope
 
 
 def write_sidecars(
@@ -240,12 +273,19 @@ def write_sidecars(
     n_timesteps: int,
     converter_version: str,
     files: Sequence[Path] | None = None,
+    members: dict[str, list[str]] | None = None,
 ) -> None:
     """Write ``chunk_hint.json`` and ``source.json`` under ``output/.q4r``.
 
     ``files`` (when supplied) scopes the ``source_file_hashes`` walk to
     the exact set the reader opened for this convert call — see
     :func:`source_file_hashes` for the cache contract.
+
+    ``members`` maps each opened file's posix path to the members the
+    reader consumed from it. The reader's format is taken from
+    ``config``, and either the format or ``members`` being absent keeps
+    the whole-file guarantee. The resolved ``hash_scope`` is written
+    into ``source.json`` so the record never overstates itself.
     """
     q4r = output / ".q4r"
     q4r.mkdir(parents=True, exist_ok=True)
@@ -257,15 +297,17 @@ def write_sidecars(
     )
     (q4r / "chunk_hint.json").write_text(json.dumps(hint, indent=2), encoding="utf-8")
 
-    hashes = source_file_hashes(
+    hashes, scope = source_file_hashes(
         config.dataset.storage_path,
         root=output,
         idempotency=config.idempotency,
         files=files,
+        members=members,
+        fmt=provenance.reader_format(config),
     )
 
     south, west, north, east = config.dataset.bbox
-    provenance = {
+    record = {
         "version": 1,
         "short_name": config.dataset.short_name,
         "reader": config.dataset.reader,
@@ -277,11 +319,10 @@ def write_sidecars(
         "n_timesteps": n_timesteps,
         "converted_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "converter_version": converter_version,
+        "hash_scope": scope,
         "source_file_hashes": hashes,
     }
-    (q4r / "source.json").write_text(
-        json.dumps(provenance, indent=2, sort_keys=True), encoding="utf-8"
-    )
+    (q4r / "source.json").write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8")
 
 
 def read_sidecar_json(output: Path, name: str) -> dict[str, Any]:

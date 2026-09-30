@@ -95,6 +95,7 @@ def write_dataset_zarr(
     chunk_hint_pixels: int = 256,
     config: ConvertConfig | None = None,
     files: Sequence[Path] | None = None,
+    members: dict[str, list[str]] | None = None,
 ) -> Path:
     """Atomically write a per-dataset zarr v3 group.
 
@@ -159,6 +160,7 @@ def write_dataset_zarr(
                 n_timesteps=n_t,
                 converter_version="next_qa4raster_convert " + _version(),
                 files=files,
+                members=members,
             )
         else:
             _write_minimal_sidecars(tmp, n_t, n_p, chunk_hint_pixels)
@@ -192,6 +194,7 @@ def write_sparse_dataset_zarr(
     files: Sequence[Path] | None = None,
     land_mask_payload: dict[str, Any] | None = None,
     ismn_stations: list[list] | None = None,
+    members: dict[str, list[str]] | None = None,
 ) -> Path:
     """Atomically write the sparse land-pixel form of a per-dataset zarr.
 
@@ -327,6 +330,7 @@ def write_sparse_dataset_zarr(
                 n_timesteps=n_t,
                 converter_version="next_qa4raster_convert " + _version(),
                 files=files,
+                members=members,
             )
         else:
             _write_minimal_sidecars(tmp, n_t, n_p, chunk_hint_pixels)

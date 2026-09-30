@@ -7959,6 +7959,42 @@ defect.
 
 ---
 
+### Task 105: hash the members the reader read, not whole source files
+
+**Status: [DONE]** — implements SPEC-convert.md rev Q. The 240.19 GB
+re-read measured in Task 104 is the cost of the guarantee, not a
+double-read bug: the convert reads only **5.6%** of each SMAP file, and a
+single-pass read-and-hash would recover 6%, not 94%. The only lever is
+to **assert less**.
+
+- [x] `provenance.py` — per-member digests over a canonical pre-image
+      (shape, dtype, bytes), byte order pinned so a digest is a property
+      of the values and not of how the producer wrote them.
+- [x] `source_file_hashes` returns `(hashes, scope)`; the value is now a
+      member → digest map, uniformly, with `""` for whole-file.
+- [x] `hash_scope` in `source.json` (`read_members` / `whole_file`), so a
+      consumer can tell which guarantee a store's provenance satisfies.
+- [x] Scope is **all-or-nothing**: any file unable to report its members
+      forces `whole_file` for the whole record. A mixed record labelled
+      `read_members` would be wrong in the direction that looks strong.
+- [x] `ReadResult.members` populated by `geo_raster_file` from the
+      *successfully loaded* variables, so a member whose read failed is
+      not recorded as read.
+- [x] Verified on the real archive: 5 files / 1 886.4 MB hashed in
+      **0.59 s** against ~44 s whole-file (**74×**); a 5-day SMAP convert
+      emitted `hash_scope: read_members` and an independent recompute
+      matched. Projected **5 562 s → ~43 s** for a full year.
+- [x] convert 248 passed, root 455 passed, ruff clean.
+
+**Accepted weakening, stated.** A `read_members` record does not detect
+a change confined to the 94% of each file that was never read. That is
+correct here only because unread bytes cannot have changed the output.
+It is *not* appropriate for a format whose directory structure carries
+meaning the reader does not surface as a member, which is why ENVI,
+GeoTIFF and CSV keep whole-file hashing.
+
+---
+
 ### Task 104: SMAP convert writes every data chunk and then hangs before publishing
 
 **Status: [DONE — verified end-to-end]** — root-caused and confirmed

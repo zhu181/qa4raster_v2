@@ -1478,7 +1478,67 @@ Decisions resolved by user confirmation during draft review:
   sent the diagnosis after the reader instead of the converter. It now
   reports the converted `N`.
 
-- **rev P (2026-09-30, Task 104):** The `.q4r/source.json`
+- **rev Q (2026-09-30, Task 105):** Provenance hashes the **members the
+  reader actually read** instead of whole files. `source_file_hashes`
+  becomes per-member and gains a `hash_scope` discriminator.
+
+  **Why.** Measured on one 2018 SMAP source file: the convert reads
+  **37.6 MB of a 674.2 MB file — 5.6%** (two subdatasets, 25.0 MB and
+  12.5 MB). The whole-file hash needs 100%. A full year is therefore
+  240.19 GB of hashing to prove something about 94% of each file that
+  was never opened — measured at **5 562 s (92.7 min)**, 86% of a full
+  year's wall time. Restructuring the I/O cannot help (a single-pass
+  read-and-hash would save 6%, not 94%); the bytes are read once,
+  deliberately. The only lever is to **assert less**, and the readable
+  5.6% is the part that can have influenced the store.
+
+  **What a digest now covers.** For each source file, one digest per
+  **member**, where a member is a unit the reader consumed:
+
+  - HDF5 (`hdf5_smap`): one member per configured `variable.path`.
+  - Formats with no internal structure (ENVI, GeoTIFF, CSV): the whole
+    file, under the member key `""`. Identical to today's behaviour.
+
+  The digest is SHA-256 over a **canonical pre-image**, not the raw
+  byte stream: the shape, the dtype's byte order and width as text, and
+  then the dataset's bytes. Two reasons. First, the SMAP subdatasets are
+  **gzip-compressed and chunked** (`layout=2`, `chunks=(1, 3856)`), so
+  the on-disk compressed bytes are not a stable unit — `get_raw_data()`
+  does not apply, and this h5py does not expose it. Second, the
+  decoded array is the better provenance subject: two archives
+  compressed differently but holding identical science hash identically.
+  Shape and dtype go into the pre-image so a reinterpretation of the
+  same bytes cannot collide, and the byte order is pinned explicitly so
+  the digest does not depend on the host's endianness.
+
+  **Schema.** `source_file_hashes` maps path → **member key → digest**
+  (uniform for both scopes; the `""` key is the whole-file case). The
+  value type changes from `str` to `dict[str, str]`. `.q4r/source.json`
+  gains **`hash_scope`**, `read_members` or `whole_file`, so a consumer
+  can tell which guarantee a store's provenance satisfies.
+
+  **`hash_scope` is all-or-nothing, deliberately.** If *any* file in the
+  walk cannot report its members, the whole record falls back to
+  `whole_file` — a per-file mixture is not representable, and a record
+  that quietly hashed some files weakly while labelling itself
+  `read_members` would be worse than either. Falling back loudly is the
+  point.
+
+  **Cost.** Measured: decoding and hashing both SMAP subdatasets is
+  **0.215 s/file ≈ 78 s for a full year, against 5 562 s** — a **71×**
+  reduction, and the provenance share of a full-year convert drops from
+  86% of wall time to under 4%.
+
+  **What is given up, stated rather than implied.** A `read_members`
+  record no longer detects a change confined to the 94% of each file
+  that was never read. That is a real reduction in strength, and it is
+  the correct trade only because unread bytes cannot change the output.
+  It is not appropriate for a format whose *directory structure* carries
+  meaning the reader does not surface as a member, which is why
+  `whole_file` remains the default for anything that cannot enumerate
+  its members.
+
+  - **rev P (2026-09-30, Task 104):** The `.q4r/source.json`
   `source_file_hashes` step now **reports progress**. The provenance
   record itself is unchanged.
 
