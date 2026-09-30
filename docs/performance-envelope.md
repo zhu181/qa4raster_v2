@@ -61,19 +61,34 @@ sampling mid-run because the run had not finished.
 Measured at `N = 1 608 531` land pixels (ADR-0035's frozen M09 grid),
 `peak ≈ intercept + slope · T` MB:
 
-| product | model | at `T = 365` |
-|---|---|---|
-| NSMC (`envi_bsq`) | `936 + 74.2·T` | 28.0 GB |
-| FY-3 (`geotiff_strip`) | `397 + 62.7·T` | 23.3 GB |
-| SMAP (`hdf5_smap`) | `539 + 132.6·T` | 48.9 GB |
+| product | model | at `T = 365` | measured at `T = 365` |
+|---|---|---|---|
+| NSMC (`envi_bsq`) | `936 + 74.2·T` | 28.0 GB | 24.3 GB (over-predicts ~15%) |
+| FY-3 (`geotiff_strip`) | `397 + 62.7·T` | 23.3 GB | **15.7 GB (over-predicts 33%)** |
+| SMAP (`hdf5_smap`) | `539 + 132.6·T` | 48.9 GB | 24.5–28.1 GB across 5 years (**under**-predicts) |
 
 **The SMAP row is wrong, and it is wrong in the useful direction.** See
 [SMAP full-year](#smap-full-year-the-model-that-predicted-oom-is-wrong).
-The NSMC and FY-3 rows have not been re-measured since and are believed
-accurate; NSMC's 14-year campaign converted at peaks up to
-**24 304.9 MB** with `T = 365`, which is 24.3 GB against the model's
-28.0 GB — the model over-predicts by ~15% at the top end, i.e. it is
-conservative in the right direction.
+
+**The FY-3 row is now measured, and the model over-predicts by a third.**
+Two points, both self-reported `PEAK_RSS_MB` (Task 85):
+
+| slice | `T` | model | measured | error |
+|---|---|---|---|---|
+| `fy3b_mwri_2011q1` | 90 | 6 040 MB | **6 074 MB** | +0.6% |
+| `fy3b_mwri_2011` (whole year) | 365 | 22 280 MB | **15 696 MB** | **−30%** |
+
+The quarter matched the model almost exactly, so the fit was trusted, and
+the whole year then came in 30% under. The reason the two points cannot
+both follow `intercept + slope·T` is that the intercept is not a constant:
+at `T = 90` the 6 GB is dominated by the read buffer, while at `T = 365`
+the writer's fully-realised arrays dominate. **Do not extrapolate a
+single point to `T = 365` and treat it as a budget** — the FY-3 number
+that mattered was measured at the size actually being run.
+
+This is the same lesson as the SMAP row, in the opposite direction: the
+model is not wrong so much as *not transferable between slice sizes*,
+and both failures were only visible by measuring at the size in use.
 
 ### Why peak RSS is linear in `T`
 
@@ -402,6 +417,7 @@ Recorded so a future reader does not re-learn them.
 | a full SMAP year peaks at ~23.8 GB (from one 2018 sample) | **wrong, upward** — building all five years gave 24 503 / 27 519 / **28 083** / 26 577 / 27 833 MB. Every year exceeds the model, and the highest is 2019, which has the *fewest* timesteps. Peak is not a clean function of `T`; work to **~28 GB** | Task 84 |
 | a full SMAP year costs ~93 min of provenance hashing | **fixed** — rev Q hashes only the members read: **105–130 s** per year, a 43× cut, verified across all five | Task 105 |
 | only 2019's SMAP year has missing days | **wrong, and the check was too weak** — a presence-only survey missed that 2020 loses 3 *valid* days to a `path_template` bug (Task 106). One 2020 file is also genuinely truncated. Read-level integrity, not file count, is the check that matters | Task 106 |
+| FY-3 whole-year at `T = 365` needs 22.3 GB, so quarter slices and merging are required | **wrong, upward** — measured 15 696 MB, a 30% over-prediction. Whole-year converts work fine, take ~2.04 h each, and avoid the ~6 thin days per year that quarter-merging costs. The quarter's `T = 90` peak had matched the model to 0.6%, which is exactly why the extrapolation was trusted | Task 85 |
 
 ### Four ways this page has already been wrong
 

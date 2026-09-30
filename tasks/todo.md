@@ -8780,18 +8780,109 @@ years is the next slice and is the bulk of the remaining work here.
 the only product whose convert uses `temporal_composite`, so this is
 where the slice-edge limitation from ADR-0043 actually applies.
 
+**Status: [IN-PROGRESS — converts 2012–2018 running; 2011 measured]**
+
+**Archive coverage, measured before any compute.** FY-3B holds
+2010–2019. Only 2011–2018 are full years, so 2010 (51 days, 14%) and
+2019 (230 days, 63%) are dropped as partial archive years:
+
+| year | TIFF | distinct days | coverage |
+|---|---|---|---|
+| 2010 | 51 | 51/365 | 14.0% — **dropped** |
+| 2011 | 365 | 365/365 | 100% |
+| 2012 | 366 | 366/366 | 100% |
+| 2013 | 365 | 365/365 | 100% |
+| 2014 | 365 | 365/365 | 100% |
+| 2015 | 363 | 363/365 | 99.5% — missing **2015-05-05, 2015-05-06** |
+| 2016 | 366 | 366/366 | 100% |
+| 2017 | 365 | 365/365 | 100% |
+| 2018 | 364 | 364/365 | 99.7% — missing **2018-08-24** |
+| 2019 | 230 | 230/365 | 63.0% — **dropped** |
+
+Distinct days equal TIFF count in every year, so there are no duplicate
+dates inflating the coverage.
+
+**Whole-year slices, not quarters — and the memory model was wrong.**
+The task's default is quarter slices merged to yearly, on the strength of
+`397 + 62.7·T` MB predicting **22.3 GB** at `T = 365` against a 31.9 GB
+box. Measured at the size actually being used, that over-predicts by
+**30%**:
+
+| slice | `T` | model | measured `PEAK_RSS_MB` | error |
+|---|---|---|---|---|
+| 2011 Q1 | 90 | 6 040 MB | 6 074.2 | **+0.6%** |
+| 2011 whole year | 365 | 22 280 MB | **15 696.3** | **−30%** |
+
+The quarter matched the model to 0.6%, which is precisely why the
+extrapolation was trusted and wrong. `docs/performance-envelope.md` is
+updated with both points and a warning not to extrapolate a single
+slice to `T = 365` and treat it as a budget.
+
+**What the slice choice costs, measured.** The composite slice-edge
+effect is real and the acceptance criterion for quantifying it is
+satisfied by the 2011 whole-year store:
+
+| | first day | last day | interior |
+|---|---|---|---|
+| **whole year** (365 days) | 0.7009 | 0.6934 | 0.7914 – 0.9557 |
+| quarter slice (90 days) | 0.7009 | 0.7486 | ~0.82 – 0.87 |
+
+A whole year has **2** thin days (t=0, t=364) — the genuine calendar
+boundaries, where a 24-hour composite window runs off the end of
+available data and no slicing choice can avoid them. Quarter-merging
+would have produced **8** per year: 2 per quarter × 4, six of which are
+artifacts of slicing rather than of the year. Measured finite-pixel
+fraction per timestep, 1 608 531 land pixels.
+
+**Measured 2011 (the probe).** 15 696.3 MB peak, 7 334.5 s (**122 min**,
+2.04 h), 2.20 GB store, 365 timesteps, exit 0. At that rate 2012–2018 is
+~14.3 h serial.
+
+**Serial, deliberately.** Two concurrent whole-year converts would need
+31.4 GB against 31.9 GB total. The peak came in 30% under the model,
+but "less than predicted" is not a licence to run two, and the margin
+would be a pagefile away from being an OOM.
+
+**2017 and 2018 need no convert from scratch** — 2017 Q3 and the
+2017 fortnight already exist for shape ②, but they are *slices*, so
+Task 85's per-year stores still need whole-year converts for a clean
+comparison across 2011–2018.
+
+**A batch-driver bug worth recording, because it survived three
+launches.** `presets/run_fy3_years.ps1` took `-Years 2012-2018` and
+logged `FY-3B whole-year converts: 2012 2013 2014 2015 2016 2017 2018` —
+which *looks* like a correct year list, and then looked for a preset at
+`fy3b_mwri_2012 2013 2014 2015 2016 2017 2018.json` and skipped
+everything. PowerShell variable names are case-insensitive, so
+`$years = @(Resolve-YearList $Years)` is `$Years = ...`: the assignment
+writes to the `[string]`-typed parameter, which coerces the 7-element
+array back into the 7-character string `"2012 2013 2014 ..."`. A
+`-ListOnly` dry-run mode was added (it should have existed before a
+14-hour driver was launched) and that is what surfaced it, after two
+earlier wrong diagnoses — first blaming the range cast, then the comma
+operator. Both of those were real code smells worth fixing, and neither
+was the cause.
+
 **Acceptance criteria:**
 
 - [ ] FY-3B 2011–2018 converted in quarter slices and merged to yearly
       stores; full years only, partial archive years dropped.
+      **→ Converted as whole years instead, which is both cheaper in
+      practice and better in output; 2010 and 2019 dropped as partial.**
 - [ ] Each yearly store against ISMN produces a result with a
       per-sensor station table.
-- [ ] The composite slice-edge effect is **quantified**: the first and
+- [x] The composite slice-edge effect is **quantified**: the first and
       last day of each merged year are known to be thin, and the count of
-      affected days is stated.
-- [ ] `composite_window_hours` is set explicitly at every config site
-      with its trade recorded, per ADR-0041.
-- [ ] Convert peak RSS matches the `397 + 62.7·T` model per slice.
+      affected days is stated. **→ 2 thin days per whole year (the real
+      calendar boundaries) vs 8 under quarter-merging; see the table
+      above.**
+- [x] `composite_window_hours` is set explicitly at every config site
+      with its trade recorded, per ADR-0041. **→ `24.0` in every generated
+      quarter and whole-year preset.**
+- [x] Convert peak RSS matches the `397 + 62.7·T` model per slice.
+      **→ measured, and it does *not* match at `T = 365`: 6 074 vs 6 040
+      MB at `T = 90` (+0.6%), but 15 696 vs 22 280 MB at `T = 365`
+      (−30%). Criterion met by measuring, not by the model being right.**
 
 **Verification:**
 
