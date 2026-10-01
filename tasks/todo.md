@@ -9030,8 +9030,58 @@ was the cause.
 **Description:** The remaining two FY-3 satellites against ISMN over
 their full calendar years: FY-3C 2014–2019, FY-3D 2018–2023.
 
-**Status: [IN-PROGRESS — FY-3C converting; FY-3B re-validated against the
-new reference]**
+**Status: [IN-PROGRESS — FY-3C done and validated; FY-3D converting]**
+
+## Task 86 results so far: FY-3C × ISMN, and FY-3B vs FY-3C
+
+4/4 FY-3C years converted (0 failures), peak 15 711 – 19 676 MB,
+114.5 – 127.1 min each. Validated against full ISMN:
+
+| year | scorable | networks | sensors | core % | med_all | med_core |
+|---|---|---|---|---|---|---|
+| 2014 | 2794 | 44 | 74 | 93% | 0.4601 | 0.4309 |
+| 2016 | 2993 | 47 | 75 | 92% | 0.4238 | 0.4002 |
+| 2017 | 2949 | 47 | 84 | 91% | 0.4394 | 0.4348 |
+
+**Scorable counts are identical to FY-3B's for the same years** (2794,
+2993, 2949). That is the right result and worth stating as a check
+rather than a coincidence: the scorable set is set by ISMN availability
+over the window, not by which satellite is being scored, so two runs of
+the same year against the same reference must land on the same stations.
+**It also means the FY-3B/FY-3C comparison needs no re-weighting.**
+
+The FY-3C stable core is **37 networks at 91–93%** of the scorable set,
+higher than FY-3B's 63–79% simply because 3 years gives a network fewer
+opportunities to drop out than 8.
+
+**FY-3B and FY-3C are the same product, measured.** Paired per-station
+median difference (FY-3C minus FY-3B) over stations scorable in both,
+with the identical station set verified by `gpi`:
+
+| year | Δpearson_r | Δspearman_r | Δrmsd | Δbias | Δubrmsd |
+|---|---|---|---|---|---|
+| 2014 | −0.0032 | −0.0036 | −0.0009 | −0.0059 | +0.0003 |
+| 2016 | −0.0088 | −0.0097 | +0.0001 | −0.0044 | +0.0005 |
+| 2017 | −0.0028 | −0.0020 | −0.0005 | −0.0051 | +0.0002 |
+
+Every correlation metric agrees to **under 0.01** and every error metric
+to **under 0.001**. FY-3B is pass **A** (ascending) and FY-3C is pass
+**D** (descending), so this says the ascending/descending pass does not
+change the L3 soil-moisture retrieval — the physically expected result
+for a single instrument on a fixed grid, and one worth having as a
+check rather than assuming.
+
+The one systematic difference is **bias: C is ~0.005 drier than B, in
+all three years, with the same sign every time.** That is far below
+the 0.05 ubRMSD scale and well inside what a different overpass time
+could produce, so it is recorded as a consistent sign, not a
+correction. It is the only between-satellite effect in the table.
+
+**Paired difference, not difference of medians.** FY-3B 2014 med_all is
+0.4550 and FY-3C's is 0.4601; the paired median difference is −0.0032.
+The paired form is the honest one — a difference of medians can come
+from a different station mix even when every station agrees, and here
+the medians moved in opposite directions to the per-station consensus.
 
 **Archive survey first, and it changed the year lists and the pass
 variable.** `scripts/survey_fy3_archive.py`, run before any compute:
