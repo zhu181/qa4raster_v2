@@ -1,23 +1,27 @@
-"""Generate quarter-slice convert presets for the FY-3 satellites.
+"""Generate convert presets for the FY-3 satellites.
 
-Task 85 / 86 (shape ④). FY-3B/C/D 2011–2018 is 8 years per satellite;
-hand-writing 96 quarter presets is a transcription error waiting to
-happen, so they are generated from one template instead.
+Task 85 / 86 (shape ④). Hand-writing 96 presets is a transcription
+error waiting to happen, so they are generated from one template.
 
-Quarter slices, not whole years, because of the peak-RSS model
-``397 + 62.7·T`` MB (docs/performance-envelope.md): a whole year lands
-at ~22.7 GB against a 31.9 GB box, and every measured SMAP year
-*exceeded* its predicted figure — the highest was 28.1 GB. A quarter is
-~6.2 GB, which leaves the merge room to run alongside. See SPEC-convert
-§ Regrid-to-SMAP-grid for why FY-3 is the only product that composites
-at all, and therefore the only one where the slice-edge effect in the
-Task 85 acceptance criteria can arise.
+**Use ``--slice year``.** The default is quarters, but the original
+justification -- the peak-RSS model ``397 + 62.7·T`` MB putting a whole
+year at ~22.7 GB on a 31.9 GB box -- was measured and found to
+over-predict by 12% at the worst FY-3B year (19 622 MB) and 50% at the
+best (11 041 MB). Whole years fit comfortably, and they are *better*:
+they produce 2 composite-edge-affected days per year instead of 8,
+because quarter-merging adds 2 artificial edge days per quarter. See
+tasks/todo.md Task 85. The quarter path is kept for reproducing that
+measurement, not because it is the better way to run this.
+
+See SPEC-convert § Regrid-to-SMAP-grid for why FY-3 is the only
+product that composites at all, and therefore the only one where the
+slice-edge effect in the Task 85 acceptance criteria can arise.
 
 Usage::
 
-    python scripts/gen_fy3_quarters.py --sat B --years 2011-2018
-    python scripts/gen_fy3_quarters.py --sat C --years 2018-2021
-    python scripts/gen_fy3_quarters.py --sat D --years 2018-2021
+    python scripts/gen_fy3_quarters.py --sat B --years 2011-2018 --slice year
+    python scripts/gen_fy3_quarters.py --sat C --years 2014,2016,2017,2019 --slice year
+    python scripts/gen_fy3_quarters.py --sat D --years 2018,2019,2020,2022,2023 --slice year
 """
 
 from __future__ import annotations
@@ -41,7 +45,17 @@ FY3_GRID = {
     "crs": "EPSG:4326",
 }
 
-PASSES = ("A", "B")
+PASS = {
+    # Measured from the archive filenames by scripts/survey_fy3_archive.py,
+    # not assumed. Each satellite here has exactly **one** pass, which is
+    # why the list is one entry and not a tuple: the earlier
+    # `PASSES = ("A", "B")` with `PASSES[0]` happened to be right for
+    # FY-3B and FY-3D and wrong for FY-3C, which would have generated
+    # 12 presets pointing at files that do not exist.
+    "B": "A",
+    "C": "D",
+    "D": "A",
+}
 
 
 def _quarters(year: int) -> list[tuple[str, date, date]]:
@@ -83,7 +97,7 @@ def build(sat: str, year: int, label: str, start: date, end: date) -> dict:
                 "date_regex": r"(20\d{2})(\d{2})(\d{2})",
                 "date_groups": {"year": 1, "month": 2, "day": 3},
                 "date_format": "%Y%m%d",
-                "template_vars": {"sat": sat, "pass": PASSES[0]},
+                "template_vars": {"sat": sat, "pass": PASS[sat]},
                 "fill_value": None,
                 "parallel_io": {"enabled": True, "max_workers": 4},
             },

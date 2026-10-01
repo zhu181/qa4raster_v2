@@ -4,6 +4,7 @@ Builds a fake source dir with 100 files, then runs:
   - source_file_hashes(src) with no scope -> hashes all 100
   - source_file_hashes(src, files=[one file]) -> hashes only that one
 """
+
 from __future__ import annotations
 
 import os
@@ -32,25 +33,24 @@ def main() -> None:
     t0 = time.perf_counter()
     full = sidecars.source_file_hashes(str(src), root=out, idempotency="off")
     full_t = time.perf_counter() - t0
-    print(f"full walk: {len(full)} hashes in {full_t*1000:.1f}ms", flush=True)
+    print(f"full walk: {len(full)} hashes in {full_t * 1000:.1f}ms", flush=True)
 
     # Scoped to one file
     t0 = time.perf_counter()
-    scoped = sidecars.source_file_hashes(
-        str(src), root=out, idempotency="off", files=[files[0]]
-    )
+    scoped = sidecars.source_file_hashes(str(src), root=out, idempotency="off", files=[files[0]])
     scoped_t = time.perf_counter() - t0
-    print(f"scoped to 1 file: {len(scoped)} hashes in {scoped_t*1000:.1f}ms", flush=True)
-    print(f"hash matches full walk for that file: "
-          f"{scoped[files[0].as_posix()] == full[files[0].as_posix()]}", flush=True)
+    print(f"scoped to 1 file: {len(scoped)} hashes in {scoped_t * 1000:.1f}ms", flush=True)
+    print(
+        f"hash matches full walk for that file: "
+        f"{scoped[files[0].as_posix()] == full[files[0].as_posix()]}",
+        flush=True,
+    )
 
     # Scoped to 5 files
     t0 = time.perf_counter()
-    scoped = sidecars.source_file_hashes(
-        str(src), root=out, idempotency="off", files=files[:5]
-    )
+    scoped = sidecars.source_file_hashes(str(src), root=out, idempotency="off", files=files[:5])
     scoped_t = time.perf_counter() - t0
-    print(f"scoped to 5 files: {len(scoped)} hashes in {scoped_t*1000:.1f}ms", flush=True)
+    print(f"scoped to 5 files: {len(scoped)} hashes in {scoped_t * 1000:.1f}ms", flush=True)
 
 
 if __name__ == "__main__":

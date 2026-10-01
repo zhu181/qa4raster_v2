@@ -9030,6 +9030,95 @@ was the cause.
 **Description:** The remaining two FY-3 satellites against ISMN over
 their full calendar years: FY-3C 2014–2019, FY-3D 2018–2023.
 
+**Status: [IN-PROGRESS — FY-3C converting; FY-3B re-validated against the
+new reference]**
+
+**Archive survey first, and it changed the year lists and the pass
+variable.** `scripts/survey_fy3_archive.py`, run before any compute:
+
+| sat | pass | years | full calendar years |
+|---|---|---|---|
+| FY-3B | A only | 2010–2019 | 2011–2018 (8) |
+| FY-3C | **D only** | 2013–2020 | **2014, 2016, 2017, 2019** (4) |
+| FY-3D | A only | 2018–2024 | **2018, 2019, 2020, 2022, 2023** (5) |
+
+Each satellite has exactly **one** pass, which the generator had wrong.
+`gen_fy3_quarters.py` carried `PASSES = ("A", "B")` and used `PASSES[0]`
+— correct for FY-3B and FY-3D by coincidence, and **wrong for FY-3C**,
+whose files are pass D. That would have generated 12 FY-3C presets
+pointing at `FY3C_MWRI_A_*.TIFF` paths that do not exist. `PASS` is now
+`{"B": "A", "C": "D", "D": "A"}`, measured from the archive rather than
+assumed.
+
+Dropped as partial, matching how FY-3B's partial years were dropped:
+FY-3C 2013 (25.8%) and 2020 (9.6%); FY-3D 2021 (99.5%, missing
+2021-11-17/18) and 2024 (84.4%). The incomplete years have contiguous
+gaps — FY-3C 2015 loses a 41-day block (2015-05-31…2015-07-10) and
+2018 loses 7 days (2018-03-25…2018-03-31) — the same shape as the
+Task 107 NSMC 2010 gap.
+
+**Reference switched to full ISMN (decided 2026-10-01).** COSMOS stops
+at 2018, so it would have covered 1 of FY-3D's 5 full years and 3 of
+FY-3C's 4, and its per-sensor table is degenerate (one sensor type for
+all 56 stations). `ismn_2010_2024.zarr` is 8079 stations, 82 networks,
+180 sensor types, 2010–2024, and covers the whole 2011–2023 campaign.
+Cost: FY-3B's 8 validations were re-run (cheap — ~50 s each).
+
+**The switch changes the headline numbers, so the Task 85 COSMOS
+results must not be compared with these.** FY-3B median `pearson_r`
+against COSMOS was 0.2446–0.4227; against full ISMN it is 0.3388–0.4953.
+SNOTEL alone is 17–20% of the scorable stations every year and tracks
+FY-3B better than COSMOS does. **Different reference, different
+statistic** — the Task 85 table stands as a COSMOS result and this is a
+full-ISMN result, and the two answer different questions.
+
+**Composition gate before any trend claim.** Full ISMN's network mix
+drifts over the span (40 networks reporting in 2011 against 22 in
+2023), which is the Task 84 trap. `scripts/fy3_ismn_composition.py`
+measures it on FY-3B 2011–2018:
+
+| | 2011 | 2012 | 2013 | 2014 | 2015 | 2016 | 2017 | 2018 |
+|---|---|---|---|---|---|---|---|---|
+| scorable | 1982 | 2483 | 2493 | 2794 | 3025 | 2993 | 2949 | 2789 |
+| networks | 40 | 40 | 39 | 44 | 49 | 47 | 47 | 43 |
+| **stable-core %** | 79% | 65% | 66% | 65% | 63% | 63% | 65% | 67% |
+| med_all | 0.4953 | 0.3388 | 0.4619 | 0.4550 | 0.3922 | 0.4365 | 0.4404 | 0.4326 |
+| med_core | 0.4296 | 0.3284 | 0.3786 | 0.3392 | 0.2978 | 0.3601 | 0.3944 | 0.3593 |
+
+**22 networks** are scorable in all 8 years and account for **63–79%**
+of each year's scorable set, so the medians are largely comparable. The
+core median is the better-behaved statistic (range 0.298–0.430) than
+the full median (0.339–0.495), and the two disagree most in 2011
+(0.4953 vs 0.4296) — the year with the highest core share, so the
+full median there is being pulled by the 21% of stations outside the
+core. **Trends should be read off `med_core`**, with `med_all` reported
+alongside. Consecutive-year network Jaccard overlap is 0.80–0.90, so
+the mix turns over moderately but not wildly.
+
+**Cross-check that passed:** scorable counts (1982/2483/2493/2794/3025/
+2993/2949/2789) track the independent network-availability survey
+(1975/2495/2507/2810/3045/3009/2973/2819) to within 1–2%, which is what
+two different measurements of the same thing should look like.
+
+**Two pipeline behaviours worth recording.** Switching reference
+required deleting two things, and both refusals were correct:
+1. The result zarr is **never** overwritten by the kernel —
+   `crates/rust-core/src/output/writer.rs:86` returns
+   `OutputDir { AlreadyExists }` with no overwrite parameter, and
+   `pipeline/run_validation.py:135` documents it. `--overwrite` affects
+   only the align stage. `presets/README.md:72` says "delete it, or
+   pass `--overwrite`", which is **wrong about the second half** and
+   should be corrected.
+2. The align cache is keyed to the reference it was built from and
+   refuses reuse: *"refusing to reuse aligned store … it was aligned
+   from reference 'ismn_cosmos.zarr', but this run was given
+   'ismn_2010_2024.zarr'"*. That is the freshness check working.
+   Deleting `*_aligned/` cleared it — but that sweep also removed the
+   shape ①/② align caches (`ismn_vs_nsmc_smap_*`, `nsmc_vs_ismn_*`).
+   Those are **derived** and rebuild identically on demand, and the
+   shape ①/② *result* zarrs are untouched, so nothing is lost — but the
+   deletion was wider than intended and would have cost a re-align.
+
 **Acceptance criteria:**
 
 - [ ] FY-3C 2014–2019 and FY-3D 2018–2023 converted and merged, full

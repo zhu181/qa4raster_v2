@@ -70,7 +70,14 @@ sources look unchanged, and a *config* change does not invalidate that.
 
 Validate refuses to overwrite an existing result store (exit 3,
 `output path already exists`); delete it, or pass `--overwrite`, which
-re-runs `align` only.
+rewrites the *align* cache but not the output zarr — the kernel never
+overwrites it (`crates/rust-core/src/output/writer.rs`,
+`src/next_qa4raster/pipeline/run_validation.py`). So in practice you
+must `Remove-Item` the output directory first. Switching a run's
+`reference.dataset_zarr` also requires deleting the sibling
+`*_aligned/` cache, which is keyed to the reference it was built from
+and will refuse reuse against a different one.
+`--overwrite` on its own re-runs `align` only.
 
 ## Building a year that does not fit in RAM (Task 78)
 

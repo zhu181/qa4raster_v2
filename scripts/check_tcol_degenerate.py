@@ -24,9 +24,7 @@ from pathlib import Path
 import numpy as np
 import zarr
 
-g = zarr.open_group(
-    Path("F:/DATA/zarr/results/smap_fy3b_vs_ismn.zarr"), mode="r"
-)
+g = zarr.open_group(Path("F:/DATA/zarr/results/smap_fy3b_vs_ismn.zarr"), mode="r")
 
 for name in ("tcol_err_std", "tcol_beta", "tcol_snr"):
     a = g[name][:]
@@ -38,7 +36,7 @@ for name in ("tcol_err_std", "tcol_beta", "tcol_snr"):
             print(f"  col{i}: no finite values")
             continue
         print(
-            f"  col{i}: n={v.size:3d}  min={v.min():>10.5f}  q25={np.percentile(v,25):>9.5f}"
-            f"  med={np.median(v):>9.5f}  q75={np.percentile(v,75):>9.5f}"
+            f"  col{i}: n={v.size:3d}  min={v.min():>10.5f}  q25={np.percentile(v, 25):>9.5f}"
+            f"  med={np.median(v):>9.5f}  q75={np.percentile(v, 75):>9.5f}"
             f"  max={v.max():>10.5f}  ==0: {int((v == 0).sum())}"
         )

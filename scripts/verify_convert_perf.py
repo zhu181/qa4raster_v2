@@ -5,6 +5,7 @@ to avoid the 1.2 TB stat cost) and times the bounded scan vs the legacy
 whole-tree path the previous code took on every convert. The legacy code is shown
 for reference; the test asserts the new bounded scan is faster.
 """
+
 from __future__ import annotations
 
 import os
@@ -42,7 +43,7 @@ def main() -> None:
     print(f"Building fixture: {n_sub} dirs x {n_per} files = {n_sub * n_per} files", flush=True)
     t0 = time.perf_counter()
     make_tree(src, n_sub, n_per)
-    print(f"  build: {time.perf_counter()-t0:.2f}s", flush=True)
+    print(f"  build: {time.perf_counter() - t0:.2f}s", flush=True)
 
     # Bounded (new)
     samples = []
@@ -64,7 +65,7 @@ def main() -> None:
     ms = [f"{s * 1000:.1f}ms" for s in samples]
     print(f"legacy rglob + stat x 5: {ms} -> min {legacy * 1000:.1f}ms", flush=True)
 
-    speedup = legacy / bounded if bounded > 0 else float('inf')
+    speedup = legacy / bounded if bounded > 0 else float("inf")
     print(f"speedup: {speedup:.1f}x", flush=True)
 
 
