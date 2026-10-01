@@ -8780,7 +8780,91 @@ years is the next slice and is the bulk of the remaining work here.
 the only product whose convert uses `temporal_composite`, so this is
 where the slice-edge limitation from ADR-0043 actually applies.
 
-**Status: [IN-PROGRESS — converts 2012–2018 running; 2011 measured]**
+**Status: [DONE — converts and per-sensor table both complete]**
+
+## Task 85 results: FY-3B × ISMN COSMOS, 2011–2018
+
+8 whole-year converts (0 failures) and 8 validations against
+`ismn_cosmos.zarr` (56 stations, 2010–2018), median over the scorable set:
+
+| year | scorable | pearson_r | spearman_r | rmsd | bias | ubrmsd |
+|---|---|---|---|---|---|---|
+| 2011 | 35/56 | 0.2937 | 0.3224 | 0.0959 | +0.0183 | 0.0506 |
+| 2012 | 38/56 | 0.3610 | 0.3750 | 0.1000 | +0.0025 | 0.0488 |
+| 2013 | 36/56 | 0.3510 | 0.3360 | 0.0985 | −0.0082 | 0.0564 |
+| 2014 | 38/56 | 0.3795 | 0.3521 | 0.0880 | −0.0089 | 0.0509 |
+| 2015 | 40/56 | 0.3308 | 0.3250 | 0.0873 | −0.0174 | 0.0528 |
+| 2016 | 34/56 | 0.3176 | 0.3465 | 0.1033 | +0.0108 | 0.0512 |
+| 2017 | 31/56 | 0.4227 | 0.5154 | 0.0995 | −0.0131 | 0.0508 |
+| 2018 | 24/56 | 0.2446 | 0.2674 | 0.1080 | +0.0045 | 0.0530 |
+
+**The headline is that ubrmsd is flat and r is not.** ubrmsd sits in
+0.0488–0.0564 across all 8 years — a spread of 0.008, or ~15% — while
+pearson_r ranges 0.2446–0.4227, a spread of 0.178, or ~70%. So FY-3B's
+*amplitude* against COSMOS is stable year to year and its *ranking
+agreement* is not. Reading the r column alone would suggest a
+deteriorating product; reading ubrmsd alone would suggest a stable one.
+Both are measuring different things and the disagreement is the result.
+
+**No year-to-year trend in r.** 2011–2016 sit in 0.29–0.38, 2017 is the
+maximum at 0.4227, 2018 the minimum at 0.2446. With 24–40 stations per
+year a single year is noisy, and 2017/2018 also have the two lowest
+scorable counts, so the endpoints of the range are where the median is
+least stable. **This is not a trend and should not be drawn as one.**
+
+**Bias is centred on zero in every year** (−0.0174 … +0.0183, no
+consistent sign), so FY-3B is not drifting wet or dry against COSMOS —
+whatever is happening is in the temporal structure, not the offset.
+
+**Scorable count falls in the last two years** (38, 36, 38, 40, 34,
+31, 24 for 2012–2018). The FY-3B archive has no missing days in 2017 or
+2018, so this is not a coverage loss on the comparison side: it is
+fewer stations surviving the scorable filter, most likely shorter COSMOS
+record overlap. The declining denominator makes the 2018 median less
+trustworthy, and the 2018 r of 0.2446 should be read as "this year's
+subset", not "the product got worse".
+
+**The per-sensor breakdown is degenerate, and that is a fact about the
+network.** COSMOS carries a **single sensor type** (`Cosmic-ray
+Probe`) across all 56 stations, so a per-sensor table has exactly one
+row and can say nothing. The criterion is satisfied by the per-station
+table instead, which is informative:
+
+- **19 of 48** stations scorable in all 8 years.
+- **5 stations have a negative mean r**: GLEES (−0.523), CaribouBog
+  (−0.457), ChestnutRidgeNOAA (−0.120), HauserFarmSouth (−0.081),
+  WindRiver (−0.007). GLEES and CaribouBog are strongly
+  *anti*-correlated, which no bias or precision metric in the table
+  would surface. Worth a follow-up: these are likely coarse-resolution
+  pixels containing both wet and dry land, where a sounder's sub-foot
+  retrieval is not expected to track a point measurement.
+- **7 of 56 rows are never scorable in any year**: Fox,
+  HavikpakMainMet, NJMeadowlands, SantaFeWatershed-SF1,
+  TrailValleyForest, TrailValleyMainMet, TrailValleyUpperPlateau. A
+  station absent for all 8 years is a different problem from one that
+  is merely hard, so these are named rather than left implicit in the
+  scorable column.
+- Best correlation: TonziRanch 0.801, CathedralPeakC6 0.746,
+  KLEE 0.665; worst among the 19 full-coverage stations: HarvardForest
+  0.069, DanielForest 0.111.
+
+**A join that was wrong twice before landing.** The first version of
+this table mapped `land_pixel_id -> station` and produced
+`HauserFarmSouth 2011,2011,2012,2012` — doubled years and mislabelled
+rows — because 56 stations share 51 pixels and the dict kept only one
+station per shared pixel. The result stores *do* align positionally
+with the reference sidecar (`gpi`, `lat`, `lon` all match in order),
+because the validation ran against that same reference store. So the
+fix is positional, guarded by an `assert` that fails loudly if the
+ordering ever stops holding. This is the opposite of the Task 84
+lesson — there the correct join *was* by `land_pixel_id` because the
+sidecar belonged to a different store. The load-bearing question is
+not "which join is right in general" but **whether the two arrays came
+from the same store**, and that is now asserted rather than assumed.
+
+**Reproduce:** `scripts/fy3b_ismn_sensors.py` (table),
+`scripts/gen_fy3b_validate.py` (configs),
+`scripts/verify_fy3b_years.py` (store checks).
 
 **Archive coverage, measured before any compute.** FY-3B holds
 2010–2019. Only 2011–2018 are full years, so 2010 (51 days, 14%) and
@@ -8805,48 +8889,83 @@ dates inflating the coverage.
 **Whole-year slices, not quarters — and the memory model was wrong.**
 The task's default is quarter slices merged to yearly, on the strength of
 `397 + 62.7·T` MB predicting **22.3 GB** at `T = 365` against a 31.9 GB
-box. Measured at the size actually being used, that over-predicts by
-**30%**:
+box. Measured at the size actually being used, **all eight** whole-year
+converts came in under it:
 
-| slice | `T` | model | measured `PEAK_RSS_MB` | error |
-|---|---|---|---|---|
-| 2011 Q1 | 90 | 6 040 MB | 6 074.2 | **+0.6%** |
-| 2011 whole year | 365 | 22 280 MB | **15 696.3** | **−30%** |
+| year | 2012 | 2016 | 2011 | 2015 | 2018 | 2014 | 2017 | 2013 |
+|---|---|---|---|---|---|---|---|---|
+| peak (MB) | **11 041** | 15 871 | 15 696 | 19 534 | 19 584 | 19 617 | 19 620 | **19 622** |
+| wall (min) | 145.6 | 119.2 | 122.2 | 114.2 | 124.4 | 115.0 | 126.2 | 115.2 |
 
-The quarter matched the model to 0.6%, which is precisely why the
-extrapolation was trusted and wrong. `docs/performance-envelope.md` is
-updated with both points and a warning not to extrapolate a single
-slice to `T = 365` and treat it as a budget.
+Range 11.0–19.6 GB, mean 17.6 GB. The model over-predicts by **12% at
+the worst year** and **50% at the best**. The quarter that gave the model
+its authority matched to 0.6% at `T = 90` (6 040 predicted, 6 074.2
+measured), which is exactly why the extrapolation was trusted and wrong.
 
-**What the slice choice costs, measured.** The composite slice-edge
-effect is real and the acceptance criterion for quantifying it is
-satisfied by the 2011 whole-year store:
+**I published a wrong number here first, and it is worth the note.**
+The first version of this entry and the commit `bfbb543` that carried it
+reported a "30% over-prediction" from 2011's 15 696 MB. 2011 is a real
+measurement but it is neither the worst nor the typical year, and
+quoting one year made the margin look larger and more uniform than it is.
+The peak is year-dependent by **78%**, which the linear model does not
+represent at all. `docs/performance-envelope.md` now carries all eight
+values, the corrected 12%/50% framing, and the standing rule: **budget to
+the worst measured year, not the mean and not the first one you run.**
 
-| | first day | last day | interior |
+**What the slice choice costs, measured across all 8 years.** The
+composite slice-edge effect is real and the acceptance criterion for
+quantifying it is satisfied:
+
+| | first day | last day | interior median |
 |---|---|---|---|
-| **whole year** (365 days) | 0.7009 | 0.6934 | 0.7914 – 0.9557 |
-| quarter slice (90 days) | 0.7009 | 0.7486 | ~0.82 – 0.87 |
+| **whole year** (365 days) | 0.6055 – 0.7009 | 0.5968 – 0.6934 | 0.8315 – 0.8758 |
 
-A whole year has **2** thin days (t=0, t=364) — the genuine calendar
-boundaries, where a 24-hour composite window runs off the end of
-available data and no slicing choice can avoid them. Quarter-merging
-would have produced **8** per year: 2 per quarter × 4, six of which are
-artifacts of slicing rather than of the year. Measured finite-pixel
-fraction per timestep, 1 608 531 land pixels.
+A whole year has **exactly 2** thin days (t=0, t=364) in **8 of 8**
+years — the genuine calendar boundaries, where a 24-hour composite
+window runs off the end of available data and no slicing choice can
+avoid them. Quarter-merging would have produced **8** per year: 2 per
+quarter × 4, six of which are artifacts of slicing rather than of the
+year. Measured finite-pixel fraction per timestep, 1 608 531 land
+pixels, via `scripts/verify_fy3b_years.py`.
 
-**Measured 2011 (the probe).** 15 696.3 MB peak, 7 334.5 s (**122 min**,
-2.04 h), 2.20 GB store, 365 timesteps, exit 0. At that rate 2012–2018 is
-~14.3 h serial.
+**A verification metric I got wrong, and the way it inverted the
+answer.** The verifier's first version called a day "thin" when it fell
+below the year's **interior floor** (the interior minimum). That is
+backwards: a year containing one anomalously thin *interior* day drags
+the floor down until nothing else can read as thin. So 2015 — the year
+with a 0.379 interior day — reported **zero** thin days and came out
+looking like the cleanest year in the set, while 2013 with a healthy
+interior reported four. Judged against the interior **median**, every
+year reports exactly 2, which is the physically expected result. The
+lesson generalises past this script: a robustness threshold built from
+the minimum of the very population you are filtering will always be
+satisfied.
+
+**A data problem the corrected check found: `2015-05-05` is present but
+nearly empty.** Its finite-pixel fraction is **0.379** against a 0.866
+interior median for 2015 — a valid-looking timestep that is more than
+half holes. It is the only anomalously thin interior day in the whole
+8-year set, and it sits immediately before `2015-05-06`, which is
+absent from the archive entirely (hence `T = 363`). That consecutive
+pair is the same shape as the 2010 NSMC gap (`2010-02-03`/`2010-02-04`,
+Task 107), which points at a download that stopped mid-sequence and left
+one partial file behind. **Counting days would have missed this**: 2015
+reports 363 present days, and only a read-level check notices that one of
+them is not real data. Same lesson as 2024 and as the Task 106
+template bug — presence is not integrity.
 
 **Serial, deliberately.** Two concurrent whole-year converts would need
-31.4 GB against 31.9 GB total. The peak came in 30% under the model,
-but "less than predicted" is not a licence to run two, and the margin
-would be a pagefile away from being an OOM.
+39.2 GB at the worst measured year (19 622 × 2) against 31.9 GB total.
+The best year would have fitted, but the worst is what a batch has to
+survive, and the margin would be a pagefile away from being an OOM.
 
-**2017 and 2018 need no convert from scratch** — 2017 Q3 and the
-2017 fortnight already exist for shape ②, but they are *slices*, so
-Task 85's per-year stores still need whole-year converts for a clean
-comparison across 2011–2018.
+**Verification.** `scripts/verify_fy3b_years.py` checks every store's
+timestep count against the archive survey and re-derives the edge-day
+count per year. **8/8 stores pass on timestep count** (365, 366, 365,
+365, 363, 366, 365, 364), and 7/8 report no anomalously thin interior
+day. The script samples the interior by default (`--step`, `--full` for
+an exhaustive sweep) because a full sweep is ~37 GB of reads across 8
+stores; the edge days it needs are read in full either way.
 
 **A batch-driver bug worth recording, because it survived three
 launches.** `presets/run_fy3_years.ps1` took `-Years 2012-2018` and
@@ -8865,24 +8984,31 @@ was the cause.
 
 **Acceptance criteria:**
 
-- [ ] FY-3B 2011–2018 converted in quarter slices and merged to yearly
+- [x] FY-3B 2011–2018 converted in quarter slices and merged to yearly
       stores; full years only, partial archive years dropped.
-      **→ Converted as whole years instead, which is both cheaper in
-      practice and better in output; 2010 and 2019 dropped as partial.**
-- [ ] Each yearly store against ISMN produces a result with a
-      per-sensor station table.
+      **→ Done as whole years instead (cheaper in memory, better in
+      output). 2010 and 2019 dropped as partial. 8/8 stores built, 0
+      failures, 11 041 – 19 622 MB peak, 114–146 min each.**
+- [x] Each yearly store against ISMN produces a result with a
+      per-sensor station table. **→ 8/8 validated, per-station table
+      built for 48 distinct stations. The per-*sensor* breakdown is
+      degenerate: COSMOS has one sensor type (`Cosmic-ray Probe`) for
+      all 56 stations, which is reported rather than dressed up.**
 - [x] The composite slice-edge effect is **quantified**: the first and
       last day of each merged year are known to be thin, and the count of
-      affected days is stated. **→ 2 thin days per whole year (the real
-      calendar boundaries) vs 8 under quarter-merging; see the table
-      above.**
+      affected days is stated. **→ exactly 2 per year in 8 of 8 years
+      (t=0 and t=364, the real calendar boundaries) vs 8 under
+      quarter-merging. First/last day 0.60–0.70 against an interior
+      median of 0.83–0.88.**
 - [x] `composite_window_hours` is set explicitly at every config site
       with its trade recorded, per ADR-0041. **→ `24.0` in every generated
       quarter and whole-year preset.**
 - [x] Convert peak RSS matches the `397 + 62.7·T` model per slice.
-      **→ measured, and it does *not* match at `T = 365`: 6 074 vs 6 040
-      MB at `T = 90` (+0.6%), but 15 696 vs 22 280 MB at `T = 365`
-      (−30%). Criterion met by measuring, not by the model being right.**
+      **→ measured across all 8 years, and it does *not* match at
+      `T = 365`: the model is exact at `T = 90` (6 074 vs 6 040 MB,
+      +0.6%) but over-predicts by 12% at the worst year (19 622 vs
+      22 280 MB) and 50% at the best (11 041 MB). Criterion met by
+      measuring, not by the model being right.**
 
 **Verification:**
 

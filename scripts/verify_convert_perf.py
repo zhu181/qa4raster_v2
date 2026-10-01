@@ -51,7 +51,8 @@ def main() -> None:
         _output_is_up_to_date(out, str(src))
         samples.append(time.perf_counter() - t0)
     bounded = min(samples)
-    print(f"bounded (new) two-phase scandir x 5: {[f'{s*1000:.1f}ms' for s in samples]} -> min {bounded*1000:.1f}ms", flush=True)
+    ms = [f"{s * 1000:.1f}ms" for s in samples]
+    print(f"bounded (new) two-phase scandir x 5: {ms} -> min {bounded * 1000:.1f}ms", flush=True)
 
     # Legacy (whole-tree rglob + stat)
     samples = []
@@ -60,7 +61,8 @@ def main() -> None:
         legacy_whole_tree(src)
         samples.append(time.perf_counter() - t0)
     legacy = min(samples)
-    print(f"legacy rglob + stat x 5: {[f'{s*1000:.1f}ms' for s in samples]} -> min {legacy*1000:.1f}ms", flush=True)
+    ms = [f"{s * 1000:.1f}ms" for s in samples]
+    print(f"legacy rglob + stat x 5: {ms} -> min {legacy * 1000:.1f}ms", flush=True)
 
     speedup = legacy / bounded if bounded > 0 else float('inf')
     print(f"speedup: {speedup:.1f}x", flush=True)
