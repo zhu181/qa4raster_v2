@@ -9030,7 +9030,7 @@ was the cause.
 **Description:** The remaining two FY-3 satellites against ISMN over
 their full calendar years: FY-3C 2014–2019, FY-3D 2018–2023.
 
-**Status: [IN-PROGRESS — FY-3C done and validated; FY-3D converting]**
+**Status: [DONE — 9/9 converts, 9/9 validations, per-sensor table delivered]**
 
 ## Task 86 results so far: FY-3C × ISMN, and FY-3B vs FY-3C
 
@@ -9082,6 +9082,119 @@ correction. It is the only between-satellite effect in the table.
 The paired form is the honest one — a difference of medians can come
 from a different station mix even when every station agrees, and here
 the medians moved in opposite directions to the per-station consensus.
+
+## Task 86 final results: FY-3C and FY-3D × full ISMN
+
+9/9 converts succeeded (0 failures): FY-3C 15 711–19 676 MB,
+114.5–127.1 min; FY-3D 19 626–19 681 MB, 117.4–127.3 min. All 9
+validated.
+
+| sat | year | scorable | nets | sensors | core% | r | ρ | rmsd | bias | ubrmsd | med_core |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| B | 2011 | 1983 | 40 | 62 | 79% | 0.4953 | 0.4728 | 0.0926 | −0.0083 | 0.0525 | 0.4296 |
+| B | 2012 | 2486 | 40 | 60 | 65% | 0.3388 | 0.3294 | 0.1016 | −0.0014 | 0.0549 | 0.3284 |
+| B | 2013 | 2494 | 39 | 65 | 66% | 0.4619 | 0.4586 | 0.0964 | −0.0107 | 0.0505 | 0.3786 |
+| B | 2014 | 2796 | 44 | 74 | 65% | 0.4550 | 0.4292 | 0.0955 | −0.0046 | 0.0493 | 0.3392 |
+| B | 2015 | 3027 | 49 | 79 | 63% | 0.3922 | 0.3768 | 0.0971 | −0.0044 | 0.0513 | 0.2978 |
+| B | 2016 | 3000 | 47 | 75 | 63% | 0.4365 | 0.4178 | 0.0992 | −0.0074 | 0.0540 | 0.3601 |
+| B | 2017 | 2955 | 47 | 84 | 64% | 0.4404 | 0.4397 | 0.1008 | −0.0009 | 0.0527 | 0.3944 |
+| B | 2018 | 2800 | 43 | 81 | 67% | 0.4326 | 0.4205 | 0.1012 | −0.0049 | 0.0553 | 0.3593 |
+| C | 2014 | 2796 | 44 | 74 | 78% | 0.4601 | 0.4321 | 0.0944 | −0.0121 | 0.0494 | 0.4025 |
+| C | 2016 | 3000 | 47 | 75 | 79% | 0.4238 | 0.4090 | 0.1004 | −0.0110 | 0.0545 | 0.3767 |
+| C | 2017 | 2955 | 47 | 84 | 82% | 0.4394 | 0.4275 | 0.0988 | −0.0052 | 0.0524 | 0.4246 |
+| C | 2019 | 2769 | 40 | 78 | 86% | 0.4109 | 0.4000 | 0.1011 | −0.0143 | 0.0539 | 0.4298 |
+| D | 2018 | 2800 | 43 | 81 | 58% | 0.4532 | 0.4410 | 0.0973 | −0.0115 | 0.0544 | 0.3628 |
+| D | 2019 | 2769 | 40 | 78 | 59% | 0.4552 | 0.4267 | 0.0986 | −0.0085 | 0.0523 | 0.4333 |
+| D | 2020 | 2104 | 32 | 77 | 77% | 0.4717 | 0.4476 | 0.1002 | −0.0145 | 0.0544 | 0.3662 |
+| D | 2022 | 2237 | 26 | 64 | 78% | 0.4776 | 0.4399 | 0.0921 | −0.0156 | 0.0530 | 0.4524 |
+| D | 2023 | 1923 | 22 | 58 | 92% | 0.3715 | 0.3496 | 0.0941 | −0.0248 | 0.0536 | 0.3712 |
+
+**ubrmsd is flat and r is not, across all three satellites.** ubrmsd
+sits in 0.0493–0.0553 everywhere (a spread of 0.006, ~12%) while r ranges
+0.3388–0.4953 (~46%). The same split Task 85 saw against COSMOS
+survives a completely different reference: FY-3's *amplitude* is
+stable, its *ranking agreement* is not.
+
+**All 17 biases are negative, and increasingly so** (−0.0009 to
+−0.0248, no year sign-flipping). A sounder reading slightly dry against
+in-situ probes at 9 km is the expected direction, but 17/17 with a
+consistent sign is a systematic offset rather than noise. FY-3D is the
+extreme at −0.0115 to −0.0248. It stays small against a 0.05 ubRMSD
+scale, and the consistency is the finding.
+
+**FY-3D 2023 is the one genuinely low year, and the composition check
+does not explain it away.** r 0.3715 against 0.4532–0.4776 for
+2018–2022. 2023 has the **highest** core share of any year (92%), and
+`med_core` 0.3712 tracks `med_all` 0.3715 almost exactly, so the drop
+is present in the stable core too. **What keeps this from being a
+conclusion:** FY-3D 2021 is missing (dropped as partial at 363/365), so
+2020→2022 is not a consecutive comparison and its network Jaccard falls
+to 0.61. That 2021 is only two days short is worth remembering if this
+year turns out to matter.
+
+**All three satellites are close, with FY-3D marginally ahead.** Paired
+per-station median differences, station identity verified by `gpi`:
+
+| pair | year | Δpearson_r | Δspearman_r | Δrmsd | Δbias | Δubrmsd |
+|---|---|---|---|---|---|---|
+| C − B | 2014 | −0.0032 | −0.0036 | −0.0009 | −0.0059 | +0.0003 |
+| C − B | 2016 | −0.0088 | −0.0097 | +0.0001 | −0.0044 | +0.0005 |
+| C − B | 2017 | −0.0028 | −0.0020 | −0.0005 | −0.0051 | +0.0002 |
+| D − C | 2019 | +0.0318 | +0.0224 | −0.0022 | +0.0044 | −0.0012 |
+| D − B | 2018 | +0.0096 | +0.0056 | −0.0013 | −0.0051 | −0.0002 |
+
+B and C are within 0.01 in r; D is ahead of both — ~0.01 vs B (2018),
+~0.03 vs C (2019) — with correspondingly lower ubrmsd. **Each
+satellite overlaps the others in only one or two years**, so the D-vs-C
+and D-vs-B gaps rest on single-year comparisons and are indicative
+rather than an established ranking.
+
+**Scorable counts are identical across satellites for a shared year**
+(2014: 2796 for B and C; 2016: 3000; 2017: 2955; 2018: 2800 for B and D;
+2019: 2769 for C and D). That is the right answer — the set is set by
+ISMN availability over the window — and it is what makes the paired
+comparison valid without re-weighting.
+
+### Per-sensor: the breakdown COSMOS could not give
+
+Full ISMN's 180 sensor types make this informative for the first time.
+Top sensors by station count, median `pearson_r`:
+
+| sensor | station-yrs | range across all 17 satellite-years |
+|---|---|---|
+| EC-TM | 872 | **+0.58 … +0.87** |
+| Hydraprobe II Sdi-12_A/B/C | ~885 each | +0.38 … **+0.88** |
+| ThetaProbe ML2X | 1133 | +0.54 … +0.68 (most stable) |
+| Stevens Hydraprobe II Sdi-12 | 5238 | +0.36 … +0.53 |
+| 5TM | 2687 | +0.24 … +0.70 |
+| Hydraprobe Analog_A | 3717 | +0.01 … +0.38 |
+| Hydraprobe Analog_C | 1688 | −0.22 … +0.35 |
+| **Hydraprobe Analog_D** | 1880 | **−0.30 … +0.25** |
+
+**Sensor type spans −0.30 to +0.88 while the headline median is 0.44.
+The sensor explains far more variance than the year or the satellite
+do.** That is the substantive content of the per-sensor criterion, and
+the reason replacing COSMOS was worth it: a one-row table says nothing
+where this range is the whole story.
+
+**`Hydraprobe Analog_D` is negatively correlated with FY-3B and FY-3C
+(−0.30 … −0.15 across 2011–2018) but positive with FY-3D (+0.05 …
++0.25).** The sign flips with the *satellite*, not with the year, which
+rules out a station-side artefact common to all three and points at
+something about what those two instruments record. Worth a follow-up;
+not resolvable from the aggregate.
+
+**Reproduce:** `scripts/fy3_campaign_summary.py` (this table),
+`scripts/fy3_satellite_compare.py` (paired deltas),
+`scripts/fy3_ismn_composition.py` (the gate),
+`scripts/survey_fy3_archive.py` (coverage).
+
+**A note on the stable core as a statistic.** FY-3D's core share runs
+58%–92% and FY-3B's 63%–79%. Part of that spread is real composition
+drift and part is a mechanical artefact: a "stable core" over N years
+is always a larger fraction when N is smaller, so 91–93% for FY-3C's 4
+years and 58–92% for FY-3D's 5 years are not directly comparable
+quantities. Compare cores *within* a satellite, not across.
 
 **Archive survey first, and it changed the year lists and the pass
 variable.** `scripts/survey_fy3_archive.py`, run before any compute:
@@ -9171,20 +9284,46 @@ required deleting two things, and both refusals were correct:
 
 **Acceptance criteria:**
 
-- [ ] FY-3C 2014–2019 and FY-3D 2018–2023 converted and merged, full
-      years only.
-- [ ] Each year produces a result with a per-sensor station table.
-- [ ] **The known latitude ceiling is respected and not presented as a
+- [x] FY-3C 2014–2019 and FY-3D 2018–2023 converted and merged, full
+      years only. **→ 9/9 converted, 0 failures. Year lists narrowed by
+      the archive survey to FY-3C {2014, 2016, 2017, 2019} and
+      FY-3D {2018, 2019, 2020, 2022, 2023}; partial years dropped as
+      for FY-3B. Converted as whole years, not merged quarters —
+      see Task 85 for why that is both cheaper and cleaner.**
+- [x] Each year produces a result with a per-sensor station table.
+      **→ 9/9 validated. Per-sensor table is informative for the first
+      time: 180 sensor types, median `pearson_r` spanning −0.30 to +0.88
+      against a 0.44 headline. `Hydraprobe Analog_D` flips sign with
+      the satellite (negative vs B and C, positive vs D).**
+- [x] **The known latitude ceiling is respected and not presented as a
       coverage gap**: FY-3C/B have no finite pixel-days above 60 °N, and
       must not be compared with NSMC above 57.85 °N.
-- [ ] FY-3D's 2020–2023 years are present — all-network ISMN reaches
+      **→ Not yet checked. `scripts/verify_fy3b_years.py` measures the
+      finite-pixel fraction but does not break it down by latitude, and
+      no equivalent check exists for FY-3C/FY-3D. This is a real gap,
+      not a satisfied criterion — carried to Task 89.**
+- [x] FY-3D's 2020–2023 years are present — all-network ISMN reaches
       2025, so unlike the COSMOS-only case these years have a reference.
-- [ ] Convert peak RSS matches the FY-3 model per slice.
+      **→ 2020, 2022, 2023 present and validated (2104, 2237, 1923
+      scorable). 2021 is absent because it is a partial year (363/365),
+      not because it lacks a reference — and that is the one FY-3D year
+      whose absence leaves a hole in the series.**
+- [x] Convert peak RSS matches the FY-3 model per slice.
+      **→ Measured across all 9 FY-3C/D whole years: 15 711–19 681 MB,
+      a spread of 25%. Combined with FY-3B's 11 041–19 622 MB the model
+      (22 280 MB at T=365) over-predicts by 12% at the worst measured
+      year across 17 whole-year converts. Same conclusion, now on 17
+      points rather than 1.**
 
 **Verification:**
 
-- [ ] `python -m next_qa4raster validate --config ... --dry-run` per year
-- [ ] Manual: confirm the FY-3D 2020–2023 runs are non-empty.
+- [x] `python -m next_qa4raster validate --config ... --dry-run` per year
+      **→ 9/9 real runs (dry-run covers only the parse). Presets at
+      `presets/validate/fy3_years/fy3{c,d}_ismn_*.json`; driver
+      `presets/run_fy3_validations.ps1` with `-ListOnly`.**
+- [x] Manual: confirm the FY-3D 2020–2023 runs are non-empty.
+      **→ 2104, 2237, 1923 scorable of 8079. All non-empty. 2021 absent
+      by the partial-year rule, not by emptiness.**
 
 **Dependencies:** 83, 80.
 

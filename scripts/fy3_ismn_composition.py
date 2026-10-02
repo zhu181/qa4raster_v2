@@ -37,8 +37,24 @@ import zarr
 ISMN = Path("F:/DATA/zarr/ismn_2010_2024.zarr")
 RESULTS = Path("F:/DATA/zarr/results")
 SAT = "fy3b"
-YEARS = list(range(2011, 2019))
 METRIC = "pearson_r"
+
+
+def years_with_results(sat: str) -> list[int]:
+    """Years this satellite actually has result stores for.
+
+    Derived from the filesystem rather than hardcoded: the first version
+    hardcoded 2011-2018, which silently reduced FY-3D's five years to the
+    single overlapping 2018 and then reported a "stable core" across
+    1 year as if it were a composition check.
+    """
+    out = []
+    for p in RESULTS.glob(f"{sat}_vs_ismn_20*.zarr"):
+        try:
+            out.append(int(p.stem.split("_")[-1]))
+        except ValueError:
+            continue
+    return sorted(out)
 
 
 def main() -> int:
@@ -55,7 +71,7 @@ def main() -> int:
     sensor = np.asarray([r[ci["sensor_type"]] for r in rows])
 
     per_year: dict[int, dict] = {}
-    for y in YEARS:
+    for y in years_with_results(args.sat):
         path = RESULTS / f"{args.sat}_vs_ismn_{y}.zarr"
         if not path.exists():
             continue
@@ -82,8 +98,17 @@ def main() -> int:
         common &= set(per_year[y]["net"])
     print(f"reference: {ISMN.name}")
     print(f"metric:    {args.metric}")
+    print(f"years:     {', '.join(str(y) for y in years)}")
+    if len(years) < 3:
+        print(
+            f"\nWARNING: only {len(years)} year(s) of result. A 'stable core' over "
+            f"1-2 years is vacuous -- every network present is trivially in "
+            f"the core -- so this is a per-year report, not a composition check."
+        )
     print(f"stable core: {len(common)} networks present and scorable in all {len(years)} years")
-    print(f"            {', '.join(sorted(common)) if len(common) <= 12 else 'many'}\n")
+    if len(common) <= 12:
+        print(f"            {', '.join(sorted(common))}")
+    print()
 
     hdr = f"{'year':<6}{'scorable':>10}{'nets':>6}{'sensors':>9}{'core%':>8}{'med_all':>10}{'med_core':>10}"
     print(hdr)
