@@ -57,12 +57,29 @@ pwsh -File presets/run_full_archive.ps1 -Mode validate `
     -ValidateConfig presets/validate/nsmc_vs_smap_2017.json -DryRun
 ```
 
-`run_full_archive.ps1` is the campaign entry point and accepts four
-modes (`convert`, `merge`, `full`, `validate`); sizing can come from a
+`run_full_archive.ps1` is the campaign entry point and accepts five
+modes (`convert`, `merge`, `full`, `validate`, `campaign`); sizing can come from a
 memory budget (`-BudgetGB`) derived from the per-product model
 `peak_MB = 400 + T * MB_per_day` (`presets/run_full_archive.ps1:54`).
 `-SliceDays` is the low-level escape hatch when the model isn't right for
 a new product or a new machine.
+
+`-Mode campaign` drives the whole validation campaign for one product:
+every planned year converted at `-SliceDays 365`, merged, then validated
+from `presets/validate/<shape>/`. Whole years, because Task 85 measured
+quarter-merge at 4 stores per year against 1 whole-year store for the
+same result. The planned year lists are **in the script**
+(`$CampaignYears`) and are the same ones `scripts/campaign_manifest.py`
+reports — if you change one, change the other. `-PlanOnly` prints the
+plan and touches nothing, which is the cheap way to check the runner
+covers the campaign before paying 30+ hours for it:
+
+```powershell
+pwsh -File presets/run_full_archive.ps1 -Mode campaign -Product fy3d -PlanOnly
+```
+
+An existing result store is skipped, never deleted, so campaign mode is
+resumable and cannot destroy output.
 
 Convert is idempotent on `mtime`: it **will silently skip** a store whose
 sources look unchanged, and a *config* change does not invalidate that.

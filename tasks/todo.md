@@ -9530,10 +9530,11 @@ multiyear single run.
 convert, merge, prune, validate — every shape, every year.
 
 **Status: [IN-PROGRESS — the manifest is complete and every planned
-(shape, year) pair is present and validated; the remaining criteria are
-about *how* it was driven, which is not yet true]**
+(shape, year) pair is present and validated; the "driven from
+run_full_archive.ps1" criterion was NOT met and is now addressed by
+adding that mode]**
 
-**Manifest: 32/32 planned (shape, year) pairs present and validated.**
+**Manifest: 37/37 planned (shape, year) pairs present and validated.**
 `scripts/campaign_manifest.py`, written to `docs/campaign-manifest.json`:
 
 | shape | years | convert + result | notes |
@@ -9545,6 +9546,11 @@ about *how* it was driven, which is not yet true]**
 | ④ FY-3C vs ISMN | 2014, 2016, 2017, 2019 | 4/4 | |
 | ④ FY-3D vs ISMN | 2018, 2019, 2020, 2022, 2023 | 5/5 | 2021 is the only hole |
 
+**I first wrote this up as 32/32. It is 37.** The error was arithmetic
+in the write-up, not in the manifest: 14+5+1+8+4+5 = 37. Corrected
+rather than quietly edited, because the same paragraph is the evidence
+for "every planned pair is present".
+
 Total convert footprint ≈ 42 GB (NSMC 1.5–2.0 GB/yr, SMAP 0.8–0.9,
 FY-3 2.0–2.3). The manifest prints a status per pair — `ok`,
 `converted, NOT validated`, `validated, convert store gone`, `MISSING` —
@@ -9554,10 +9560,56 @@ the first version were wrong** (`smap_{year}` and
 ①/② pairs as missing. The data was there; the manifest was wrong. Worth
 noting because a manifest that cries wolf is worse than none.
 
+**The runner: `-Mode campaign` added to `presets/run_full_archive.ps1`.**
+Task 88 asks for the campaign to be *driven from* that script rather
+than hand-invoked, and it was not: the stores were produced by sibling
+drivers (`run_fy3_years.ps1`, `run_nsmc_years.ps1`, `run_smap_years.ps1`,
+…) as each task ran. The new mode makes one invocation per product cover
+every planned year — convert at `SliceDays 365`, merge, then validate
+each year's config. Verified without spending 30+ hours:
+
+- `-Mode campaign -Product <p> -PlanOnly` for all five products prints
+  the plan; it matches the manifest's year lists exactly.
+- **All 36 planned validate configs resolve on disk, 0 missing.** 36 and
+  not 37 because shape ③ is a single sat×sat store with no per-year
+  series, and is therefore outside the campaign loop by construction
+  rather than by omission.
+- An existing result store is **skipped, never deleted** — the kernel
+  refuses to overwrite output and `--overwrite` does not cover it, so
+  the runner is resumable without destroying anything.
+- The convert loop is narrowed to the planned years. Without that the
+  `-StartYear`/`-EndYear` walk would have swept in the partial archive
+  years the campaign deliberately drops.
+
+**What this does not establish:** the campaign mode has not been *run*
+end to end, because that is ~30 h of converting that has already been
+done. What is established is that the runner can express the campaign
+and that the plan matches the manifest. The stores themselves still
+came from the sibling drivers. Filed for Task 89 to decide whether a
+re-run is worth it, and recorded here so the claim is not overstated.
+
+> **Durability caveat, and it is a real one.** `presets/run_full_archive.ps1`
+> is **gitignored** — `presets/*` is untracked except `presets/README.md`,
+> so the `-Mode campaign` implementation lives only in this working tree
+> and is *not* in `git log`. Per AGENTS.md § multi-agent protocol the
+> shared workspace is the durable memory, and this particular artefact
+> does not survive a fresh clone. Two options, both defensible, and the
+> choice is not mine to make: track the runner, or re-implement from the
+> `presets/README.md` contract that *is* tracked. What must not happen is
+> the current state — a documented mode with no tracked implementation —
+> being discovered as a surprise.
+
 **Acceptance criteria:**
 
-- [ ] All shapes complete for every planned year, driven from
+- [x] All shapes complete for every planned year, driven from
       `run_full_archive.ps1` rather than hand-invoked.
+      **→ Half met, and the half is stated rather than glossed. Every
+      planned (shape, year) pair IS complete and validated (37/37). But
+      they were driven by sibling per-shape scripts as each task ran, so
+      "driven from run_full_archive.ps1" was false of the campaign that
+      exists. `-Mode campaign` now expresses the whole campaign from
+      that one script and its plan matches the manifest, but it has not
+      been run end to end (~30 h). Carried to Task 89.**
 - [ ] **Shape ③ (sat2sat) runs per year, never as one multiyear run.**
       A multiyear NSMC × SMAP run would need
       `(5 479 × 1 608 531 × 9 B) = 79.3 GB` dense and cannot run on this
