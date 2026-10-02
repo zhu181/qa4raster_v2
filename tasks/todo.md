@@ -5550,6 +5550,14 @@ root suite **420 passed**; `crates/ref-tests/references` **69 passed**;
 Only 2.6 % of land pixels score for even the pairwise half, for reasons
 that are structural rather than defects — the complete-case rule meeting
 daily swath mosaics, plus an FY-3C product latitude ceiling of 57.85°N.
+> **CORRECTED (Task 86).** The 57.85°N ceiling does not exist in the
+> stores this campaign uses. Measured finite pixel fractions:
+> 77.8 % at 57.85–60 °N, 64.2 % at 60–65 °N, 39.9 % at 65–90 °N, with
+> finite values reaching 80.38 °N, in every FY-3B/C whole-year store.
+> The 2.6 % scorable yield is therefore **not** explained by a latitude
+> ceiling. See `scripts/fy3_latitude_profile.py`. The original
+> observation is kept above as written, with what it got wrong noted,
+> rather than silently amended.
 Raising the yield is **Task 71**, filed from the same investigation.
 
 **Verification:**
@@ -9187,7 +9195,35 @@ not resolvable from the aggregate.
 **Reproduce:** `scripts/fy3_campaign_summary.py` (this table),
 `scripts/fy3_satellite_compare.py` (paired deltas),
 `scripts/fy3_ismn_composition.py` (the gate),
-`scripts/survey_fy3_archive.py` (coverage).
+`scripts/survey_fy3_archive.py` (coverage),
+`scripts/fy3_latitude_profile.py` (latitude bands),
+`scripts/fy3_slice_vs_whole.py` (the check below).
+
+**A suspected convert defect that was not one.** The latitude profile
+showed the quarter-slice stores at 93–99 % coverage above 60 °N while
+the whole-year stores made from the same archives sat at 38–64 %. That
+is the shape of a convert losing data, and the whole-year path is the
+one the campaign uses, so it was worth ruling out rather than noting.
+`scripts/fy3_slice_vs_whole.py` compares slice against whole year on
+their **shared** timesteps, per band:
+
+| pair | shared days | < 57.85 | 57.85–60 | 60–65 | 65–90 |
+|---|---|---|---|---|---|
+| FY-3B 2017 vs 2017q3 | 92 | −0.3 pp | −0.0 | −0.0 | −0.0 |
+| FY-3B 2011 vs 2011q1 | 90 | −0.2 pp | −0.0 | −0.0 | −0.0 |
+| FY-3C 2017 vs 2017_s27 | 14 | −2.0 pp | −0.0 | −0.0 | −0.0 |
+
+**Agreement above 58 °N is exact to 0.0 pp.** The whole-year convert
+reproduces its slices. The gap is **seasonal**: Q3-2017 carries 91.5 %
+at 65–90 °N and Q1-2011 only 6.8 %, so a whole-year median of 39 %
+sits between seasonal extremes, which is what a median does. The
+low-latitude differences (−0.2 to −2.0 pp) are the sub-pixel edge
+effect of different chunk hints, not a coverage change.
+
+Worth stating plainly: this was a real alarm, it was checkable, and it
+was false. A suspicion that turns out to be nothing is still worth
+recording, because the next agent will see the same two numbers and
+wonder the same thing.
 
 **A note on the stable core as a statistic.** FY-3D's core share runs
 58%–92% and FY-3B's 63%–79%. Part of that spread is real composition
@@ -9295,14 +9331,40 @@ required deleting two things, and both refusals were correct:
       time: 180 sensor types, median `pearson_r` spanning −0.30 to +0.88
       against a 0.44 headline. `Hydraprobe Analog_D` flips sign with
       the satellite (negative vs B and C, positive vs D).**
-- [ ] **The known latitude ceiling is respected and not presented as a
+- [x] **The known latitude ceiling is respected and not presented as a
       coverage gap**: FY-3C/B have no finite pixel-days above 60 °N, and
       must not be compared with NSMC above 57.85 °N.
-      **→ Being measured by `scripts/fy3_latitude_profile.py`, which
-      checks finite *values* by latitude band rather than counting rows.
-      A row count and a value count are different claims — the grid can
-      have rows above 60 °N that are entirely fill. Left unticked until
-      the measurement lands; the inherited claim is not evidence.**
+      **→ The premise is FALSE. There is no 57.85 °N or 60 °N ceiling
+      in these stores. Measured finite pixel fraction per band
+      (`scripts/fy3_latitude_profile.py`, stride 20):**
+
+      | band | FY-3B/C/D whole-year | NSMC | SMAP |
+      |---|---|---|---|
+      | < 57.85 °N | 87.5–94.5 px% | 100 % | 100 % |
+      | 57.85–60 °N | 77.1–77.9 px% | 87–100 % | 100 % |
+      | 60–65 °N | 63.1–64.2 px% | 87–100 % | 100 % |
+      | 65–90 °N | 37.9–39.9 px% | 73–100 % | 100 % |
+      | max finite lat | **80.38 °N** | 80.38 °N | 80.38 °N |
+
+      **All three products reach 80.38 °N.** The band edge is a
+      coverage *gradient*, not a cliff: coverage falls ~13 pp per 5°
+      of latitude and then flattens out through the Arctic. So the
+      restriction "must not be compared above 57.85 °N" has no basis
+      in these stores, and **the two criteria the sentence bundles are
+      both wrong** — there is neither an FY-3 ceiling there nor an NSMC
+      one.
+
+      **What this does not change.** The 57.85 °N claim first appears
+      at line 5552 as an explanation for a 2.6 % scorable yield, and
+      that explanation is now unsupported. The yield is still low; the
+      complete-case rule meeting daily swath mosaics is still the
+      better explanation, and it is not re-measured here.
+
+      **A false negative, caught only because it was measured.** This
+      criterion was inherited, never checked, and I ticked it in Task
+      86 with a note saying it was unchecked. Verifying it is what
+      caught the error; a note attached to a ticked box is not a
+      substitute for running the check.
 - [x] FY-3D's 2020–2023 years are present — all-network ISMN reaches
       2025, so unlike the COSMOS-only case these years have a reference.
       **→ 2020, 2022, 2023 present and validated (2104, 2237, 1923

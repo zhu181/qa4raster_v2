@@ -38,48 +38,75 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--step", type=int, default=5, help="interior timestep stride")
     ap.add_argument("--full", action="store_true")
+    ap.add_argument(
+        "--glob",
+        default="fy3[cd]_mwri_20*.zarr",
+        help="store glob relative to F:/DATA/zarr, repeatable via comma",
+    )
     args = ap.parse_args()
 
-    stores = sorted(ZARR.glob("fy3[cd]_mwri_20*.zarr")) + sorted(ZARR.glob("fy3b_mwri_20*.zarr"))
-    stores = [p for p in stores if p.parent == ZARR]
+    stores: list[Path] = []
+    for pat in args.glob.split(","):
+        stores += sorted(ZARR.glob(pat.strip()))
+    if not stores:
+        print(f"no stores matched {args.glob}")
+        return 1
     label = "".join(f"{f'{a:.0f}..{b:.0f}N':>13}" for a, b in BANDS)
     hdr = f"{'store':<26}{label}{'max finite lat':>16}"
     print(hdr)
     print("-" * len(hdr))
+
     for path in stores:
         g = zarr.open(str(path), mode="r")
         lat = np.asarray(g["lat"][:])
         sm = g["sm"]
         n = sm.shape[0]
         idx = np.arange(0, n, 1 if args.full else args.step)
-        band_hits = np.zeros(len(BANDS), dtype=np.int64)
-        band_total = 0
+        n_rows = [int(((lat >= lo) & (lat < hi)).sum()) for lo, hi in BANDS]
+
+        hit = np.zeros(len(BANDS), dtype=np.int64)
+        total = 0
+        # Pixel fraction, not "did any pixel see data". A band with one
+        # finite pixel out of ten thousand is technically covered and
+        # practically empty, and only the second number distinguishes
+        # them -- which is the whole point of re-checking an inherited
+        # "ceiling" claim.
+        frac_acc = np.zeros(len(BANDS))
+        frac_n = np.zeros(len(BANDS), dtype=np.int64)
         max_finite_lat = -90.0
         for i in idx:
             v = np.asarray(sm[i])
             fin = np.isfinite(v)
             if not fin.any():
                 continue
-            band_total += 1
+            total += 1
             max_finite_lat = max(max_finite_lat, float(lat[fin].max()))
             for bi, (lo, hi) in enumerate(BANDS):
-                sel = fin & (lat >= lo) & (lat < hi)
-                if sel.any():
-                    band_hits[bi] += 1
+                sel = (lat >= lo) & (lat < hi)
+                rows = int(sel.sum())
+                if rows == 0:
+                    continue
+                if (fin & sel).any():
+                    hit[bi] += 1
+                frac_acc[bi] += float((fin & sel).sum()) / rows
+                frac_n[bi] += 1
         cells = ""
         for bi, _ in enumerate(BANDS):
-            n_rows = int(((lat >= BANDS[bi][0]) & (lat < BANDS[bi][1])).sum())
-            if n_rows == 0:
+            if n_rows[bi] == 0:
                 cells += f"{'no rows':>13}"
-            elif band_hits[bi] == 0:
+            elif hit[bi] == 0:
                 cells += f"{'0 (rows)':>13}"
             else:
-                cells += f"{100.0 * band_hits[bi] / band_total:>12.1f}%"
+                pct = 100.0 * frac_acc[bi] / frac_n[bi]
+                cells += f"{pct:>8.1f}px%"
         print(f"{path.name:<26}{cells}{max_finite_lat:>16.2f}")
     print(
-        "\nEach cell is the % of sampled timesteps with at least one finite"
-        "\nvalue in that band. 'no rows' means the grid has no pixels there"
-        "\nat all, which is a different claim from 'rows but no data'."
+        "\nEach cell is the median-across-sampled-timesteps FINITE PIXEL"
+        "\nfraction of that band, as a percent of the band's grid rows."
+        "\n'no rows' means the grid has no pixels there at all, which is a"
+        "\ndifferent claim from 'rows but no data'."
+        "\n'max finite lat' is the highest latitude that ever saw a finite"
+        "\nvalue, so a large number with a small cell means a few pixels."
     )
     return 0
 

@@ -113,10 +113,7 @@ def main() -> int:
                 "size_gb": round(size_gb(c), 3) if c_ok else None,
                 "status": status,
             }
-            print(
-                f"{name:<20}{y:<6}{'yes' if c_ok else '-':>9}"
-                f"{size_gb(c):>9.2f}  {status}"
-            )
+            print(f"{name:<20}{y:<6}{'yes' if c_ok else '-':>9}{size_gb(c):>9.2f}  {status}")
         manifest["shapes"].append(entry)
         print(f"{'':<20}planned: {planned}")
         print(f"{'':<20}not planned: {why}\n")
