@@ -110,7 +110,10 @@ def main() -> int:
         print(f"            {', '.join(sorted(common))}")
     print()
 
-    hdr = f"{'year':<6}{'scorable':>10}{'nets':>6}{'sensors':>9}{'core%':>8}{'med_all':>10}{'med_core':>10}"
+    hdr = (
+        f"{'year':<6}{'scorable':>10}{'nets':>6}{'sensors':>9}"
+        f"{'core%':>8}{'med_all':>10}{'med_core':>10}"
+    )
     print(hdr)
     print("-" * len(hdr))
     for y in years:
@@ -127,7 +130,7 @@ def main() -> int:
         )
 
     print("\nconsecutive-year network Jaccard overlap (1.0 = identical set):")
-    for a, b in zip(years, years[1:]):
+    for a, b in zip(years, years[1:], strict=False):
         sa, sb = set(per_year[a]["net"]), set(per_year[b]["net"])
         inter = len(sa & sb)
         print(f"  {a} -> {b}  {inter}/{len(sa | sb)} = {inter / len(sa | sb):.2f}")

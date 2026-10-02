@@ -72,9 +72,7 @@ def main() -> int:
         s = s.strip().lower()
         if not s:
             continue
-        ys = sorted(
-            int(p.stem.split("_")[-1]) for p in RESULTS.glob(f"fy3{s}_vs_ismn_20*.zarr")
-        )
+        ys = sorted(int(p.stem.split("_")[-1]) for p in RESULTS.glob(f"fy3{s}_vs_ismn_20*.zarr"))
         per = {y: d for y in ys if (d := load(s, y, side["gpi"])) is not None}
         if per:
             data[s] = per
@@ -134,7 +132,7 @@ def main() -> int:
     print("Full ISMN carries 180 sensor types, so unlike the COSMOS case this")
     print("breakdown has content. Sensor names are as-recorded in ISMN.\n")
     counts: Counter = Counter()
-    for s, per in data.items():
+    for per in data.values():
         for d in per.values():
             counts.update(side["sensor"][d["ok"]])
     top = [k for k, _ in counts.most_common(args.sensors)]
@@ -157,8 +155,8 @@ def main() -> int:
                 cells += f"{np.median(v):>7.3f}" if v.size else f"{'--':>7}"
         print(f"{str(sensor)[:34]:<34}{n:>5}  {cells}")
     print(
-        f"\n  n is the total station-years across the row; a year with no"
-        f" scorable\n  station for that sensor shows '--'."
+        "\n  n is the total station-years across the row; a year with no"
+        " scorable\n  station for that sensor shows '--'."
     )
     return 0
 
