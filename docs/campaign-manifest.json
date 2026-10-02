@@ -1,0 +1,311 @@
+{
+  "shapes": [
+    {
+      "shape": "1 NSMC vs ISMN",
+      "planned": [
+        2010,
+        2011,
+        2012,
+        2013,
+        2014,
+        2015,
+        2016,
+        2017,
+        2018,
+        2019,
+        2020,
+        2021,
+        2022,
+        2023
+      ],
+      "dropped_reason": "2024 dropped: partial archive year, 363/365 (1.47 GB reclaimed)",
+      "years": {
+        "2010": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.478,
+          "status": "ok"
+        },
+        "2011": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.583,
+          "status": "ok"
+        },
+        "2012": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.479,
+          "status": "ok"
+        },
+        "2013": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.75,
+          "status": "ok"
+        },
+        "2014": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.842,
+          "status": "ok"
+        },
+        "2015": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.909,
+          "status": "ok"
+        },
+        "2016": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.941,
+          "status": "ok"
+        },
+        "2017": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.934,
+          "status": "ok"
+        },
+        "2018": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.962,
+          "status": "ok"
+        },
+        "2019": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.945,
+          "status": "ok"
+        },
+        "2020": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.887,
+          "status": "ok"
+        },
+        "2021": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.874,
+          "status": "ok"
+        },
+        "2022": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.847,
+          "status": "ok"
+        },
+        "2023": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.875,
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "shape": "2 SMAP vs ISMN",
+      "planned": [
+        2017,
+        2018,
+        2019,
+        2020,
+        2021
+      ],
+      "dropped_reason": "2017-2021 are the only SMAP years in the archive",
+      "years": {
+        "2017": {
+          "convert": true,
+          "result": true,
+          "size_gb": 0.912,
+          "status": "ok"
+        },
+        "2018": {
+          "convert": true,
+          "result": true,
+          "size_gb": 0.892,
+          "status": "ok"
+        },
+        "2019": {
+          "convert": true,
+          "result": true,
+          "size_gb": 0.814,
+          "status": "ok"
+        },
+        "2020": {
+          "convert": true,
+          "result": true,
+          "size_gb": 0.917,
+          "status": "ok"
+        },
+        "2021": {
+          "convert": true,
+          "result": true,
+          "size_gb": 0.932,
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "shape": "3 SMAP vs FY-3B",
+      "planned": [
+        2017
+      ],
+      "dropped_reason": "single supporting intercomparison, not the load-bearing claim",
+      "years": {
+        "2017": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.146,
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "shape": "4 FY-3B vs ISMN",
+      "planned": [
+        2011,
+        2012,
+        2013,
+        2014,
+        2015,
+        2016,
+        2017,
+        2018
+      ],
+      "dropped_reason": "2010 (51 d) and 2019 (230 d) dropped as partial archive years",
+      "years": {
+        "2011": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.197,
+          "status": "ok"
+        },
+        "2012": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.167,
+          "status": "ok"
+        },
+        "2013": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.196,
+          "status": "ok"
+        },
+        "2014": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.2,
+          "status": "ok"
+        },
+        "2015": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.132,
+          "status": "ok"
+        },
+        "2016": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.153,
+          "status": "ok"
+        },
+        "2017": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.146,
+          "status": "ok"
+        },
+        "2018": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.139,
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "shape": "4 FY-3C vs ISMN",
+      "planned": [
+        2014,
+        2016,
+        2017,
+        2019
+      ],
+      "dropped_reason": "2013 (25.8%) and 2020 (9.6%) dropped as partial; 2015 and 2018 have contiguous multi-day gaps",
+      "years": {
+        "2014": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.176,
+          "status": "ok"
+        },
+        "2016": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.187,
+          "status": "ok"
+        },
+        "2017": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.177,
+          "status": "ok"
+        },
+        "2019": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.125,
+          "status": "ok"
+        }
+      }
+    },
+    {
+      "shape": "4 FY-3D vs ISMN",
+      "planned": [
+        2018,
+        2019,
+        2020,
+        2022,
+        2023
+      ],
+      "dropped_reason": "2021 (363/365) and 2024 (84.4%) dropped as partial; 2021 is only 2 days short, which leaves the only hole in the FY-3D series",
+      "years": {
+        "2018": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.247,
+          "status": "ok"
+        },
+        "2019": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.248,
+          "status": "ok"
+        },
+        "2020": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.256,
+          "status": "ok"
+        },
+        "2022": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.24,
+          "status": "ok"
+        },
+        "2023": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.014,
+          "status": "ok"
+        }
+      }
+    }
+  ]
+}

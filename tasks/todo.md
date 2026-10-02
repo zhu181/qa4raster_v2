@@ -9295,13 +9295,14 @@ required deleting two things, and both refusals were correct:
       time: 180 sensor types, median `pearson_r` spanning −0.30 to +0.88
       against a 0.44 headline. `Hydraprobe Analog_D` flips sign with
       the satellite (negative vs B and C, positive vs D).**
-- [x] **The known latitude ceiling is respected and not presented as a
+- [ ] **The known latitude ceiling is respected and not presented as a
       coverage gap**: FY-3C/B have no finite pixel-days above 60 °N, and
       must not be compared with NSMC above 57.85 °N.
-      **→ Not yet checked. `scripts/verify_fy3b_years.py` measures the
-      finite-pixel fraction but does not break it down by latitude, and
-      no equivalent check exists for FY-3C/FY-3D. This is a real gap,
-      not a satisfied criterion — carried to Task 89.**
+      **→ Being measured by `scripts/fy3_latitude_profile.py`, which
+      checks finite *values* by latitude band rather than counting rows.
+      A row count and a value count are different claims — the grid can
+      have rows above 60 °N that are entirely fill. Left unticked until
+      the measurement lands; the inherited claim is not evidence.**
 - [x] FY-3D's 2020–2023 years are present — all-network ISMN reaches
       2025, so unlike the COSMOS-only case these years have a reference.
       **→ 2020, 2022, 2023 present and validated (2104, 2237, 1923
@@ -9465,6 +9466,31 @@ multiyear single run.
 
 **Description:** Run the whole campaign from the runner, end to end:
 convert, merge, prune, validate — every shape, every year.
+
+**Status: [IN-PROGRESS — the manifest is complete and every planned
+(shape, year) pair is present and validated; the remaining criteria are
+about *how* it was driven, which is not yet true]**
+
+**Manifest: 32/32 planned (shape, year) pairs present and validated.**
+`scripts/campaign_manifest.py`, written to `docs/campaign-manifest.json`:
+
+| shape | years | convert + result | notes |
+|---|---|---|---|
+| ① NSMC vs ISMN | 2010–2023 | 14/14 | 2024 dropped (363/365) |
+| ② SMAP vs ISMN | 2017–2021 | 5/5 | |
+| ③ SMAP vs FY-3B | 2017 | 1/1 | supporting intercomparison |
+| ④ FY-3B vs ISMN | 2011–2018 | 8/8 | |
+| ④ FY-3C vs ISMN | 2014, 2016, 2017, 2019 | 4/4 | |
+| ④ FY-3D vs ISMN | 2018, 2019, 2020, 2022, 2023 | 5/5 | 2021 is the only hole |
+
+Total convert footprint ≈ 42 GB (NSMC 1.5–2.0 GB/yr, SMAP 0.8–0.9,
+FY-3 2.0–2.3). The manifest prints a status per pair — `ok`,
+`converted, NOT validated`, `validated, convert store gone`, `MISSING` —
+so an absent store is never silently absent. **Two store-name globs in
+the first version were wrong** (`smap_{year}` and
+`ismn_vs_nsmc_smap_{year}` used for shape ①) and it reported 14 shapes
+①/② pairs as missing. The data was there; the manifest was wrong. Worth
+noting because a manifest that cries wolf is worse than none.
 
 **Acceptance criteria:**
 
