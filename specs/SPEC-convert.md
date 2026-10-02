@@ -3,7 +3,12 @@
 > Module id: `convert`
 > Build order position: 1 of 7
 > Parent capability map: `specs/SPEC.md` (v2)
-> Status: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback)
+> Status: approved and **exercised end to end** (rev I's two deliverables — the time-axis `merge`
+> subcommand and sensor-level ISMN identity — plus rev D #6 regrid-to-SMAP-grid are the
+> load-bearing parts of the Phase 9 campaign and all three ran across 37 (shape, year) pairs with
+> no failures; see `docs/campaign-inventory.json`. "Exercised" is not "validated against a
+> reference": it means the path ran, not that its output was independently confirmed correct.
+> Full revision history: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback)
 
 ## Objective
 

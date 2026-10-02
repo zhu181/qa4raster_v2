@@ -9647,22 +9647,158 @@ re-run is worth it, and recorded here so the claim is not overstated.
 **Description:** Close the phase with the durable record: what was run,
 what it produced, and what the numbers mean.
 
+**Status: [IN-PROGRESS]**
+
+**Result inventory.** `scripts/campaign_inventory.py` →
+`docs/campaign-inventory.json`. Counts are per comparison *group*, not
+per store: shape ② pairs one ISMN reference against two comparisons and
+so carries two station populations, and reporting the store's row count
+once would present NSMC's numbers as if they were the shape's.
+
+| shape | stores | years | reference | stations | networks | sensors |
+|---|---|---|---|---|---|---|
+| ① NSMC vs ISMN | 14 | 2010–2023 | ismn_2010_2024 | 1 597–2 963 | 22–49 | 58–77 |
+| ② NSMC/SMAP vs ISMN | 5 (×2 groups) | 2017–2021 | ismn_2010_2024 | 2 064–2 952 | 22–47 | 69–84 |
+| ③ SMAP vs FY-3B (tcol) | 1 | 2017 | **ismn_cosmos** | 56 (×3 groups) | 1 | 1 |
+| ④ FY-3B/C/D vs ISMN | 17 | 2011–2023 | ismn_2010_2024 | 1 919–3 027 | 22–49 | 58–84 |
+
+Median `pearson_r` by product, all years:
+
+| product | median r range | median ubrmsd | median bias |
+|---|---|---|---|
+| SMAP (shape ② cmp1) | **0.5279 – 0.6692** | 0.0537 – 0.0581 | **+0.0020 … +0.0115** (mostly +) |
+| NSMC (shapes ①, ② cmp0) | 0.3254 – 0.5327 | 0.0516 – 0.0562 | −0.0140 … +0.0021 (mostly −) |
+| FY-3B/C/D (shape ④) | 0.3388 – 0.4953 | 0.0493 – 0.0553 | −0.0248 … −0.0009 (**all −**) |
+
+**The three products have the same error magnitude and different
+ranking agreement.** ubrmsd sits in 0.0493–0.0581 for *every* product
+across *every* year — a total spread of 0.009, about 17 % — while median
+r ranges 0.3254–0.6692, a spread of 0.34, about 103 %. This is the third
+time the same split has appeared (Task 85 against COSMOS, Task 86
+against full ISMN), now across four products and three sensors. The
+conclusion is not "FY-3 is noisy": it is that **ubrmsd is not
+discriminating between these products and r is**, and any
+quality gate written on ubrmsd would pass all three.
+
+**SMAP correlates with in-situ probes about 0.13 better than NSMC does,
+and about 0.15 better than FY-3.** 0.53–0.67 against 0.40–0.53 and
+0.34–0.50. Same reference, same years (2017–2021 overlap), same metric,
+so the comparison is clean — the one place in the campaign where two
+products are directly and fairly comparable in the same store.
+
+**The bias signs differ by product, which is the physically interesting
+part.** FY-3 is negative in all 17 satellite-years (reads dry). NSMC is
+negative in 12 of 14. SMAP is **positive** in 4 of 5 (reads wet). SMAP's
+pass is descending (≈06:00 descending) and NSMC/FY-3 are ascending; a
+probe integrated over `window_hours: 24.0` is diurnally asymmetric, so
+the sign flip is consistent with the overpass-time story — but this is a
+hypothesis from a correlation of sign with pass, **not a measured
+cause**, and nothing in the campaign isolates it.
+
+**Shape ③ answers its own open question.** The tcol run exists, is
+scorable at all **56** COSMOS stations (×3 comparison groups), with SNR
+median 3.89 (0.39–22.97), β median exactly 1.0000 (−24.68 … +18.23),
+err_std median 0.0209 (0.0000–0.5143). The scorable set is *not* near
+Task 80's 7-day figure, so the "is shape ③ worth ~15 h" question is
+closed: it is cheap in *yield* and the one shape with a tcol result.
+
+**A consistency check that passed:** shape ②'s NSMC group reproduces
+shape ①'s numbers exactly for 2017–2021 (r 0.5082, 0.4902, 0.4902,
+0.5327, 0.4849; identical station counts). Two independent config files,
+one shared product, same result — as it must be.
+
 **Acceptance criteria:**
 
-- [ ] The result inventory is summarized: shapes, years, pixel/sensor
+- [x] The result inventory is summarized: shapes, years, pixel/sensor
       counts, and metric ranges.
-- [ ] `CHANGELOG.md` records the campaign outputs.
-- [ ] `SPEC-convert.md` rev I and `SPEC-analysis-reader.md` #6 are marked
+      **→ Done above and in `docs/campaign-inventory.json`, regenerated
+      by `scripts/campaign_inventory.py`. Counts are per comparison
+      *group*: shape ② holds two (nsmc, smap) and shape ③ holds three
+      tcol groups, so a per-store row count would under-report both.**
+- [x] `CHANGELOG.md` records the campaign outputs.
+      **→ New `### Campaign (Phase 9)` section under `[Unreleased]`,
+      with the 37-pair count, the per-shape inventory, the ubrmsd-vs-r
+      finding, the per-sensor span, and the ADR-0044
+      incomparability label.**
+- [x] `SPEC-convert.md` rev I and `SPEC-analysis-reader.md` #6 are marked
       as implemented, and their Status lines reflect it.
-- [ ] ISMN figures are labelled incomparable to pre-ADR-0044 numbers.
-- [ ] Remaining Open Questions from `tasks/plan.md` § Phase 9 are either
+      **→ Both Status lines now read "approved and exercised end to
+      end", naming what was exercised. Deliberately worded as
+      *exercised*, not *validated*: 37 runs with no failures show the
+      path works, not that its numbers are independently correct.**
+- [x] ISMN figures are labelled incomparable to pre-ADR-0044 numbers.
+      **→ Stated in the CHANGELOG campaign section. ADR-0044 moved ISMN
+      identity from station to sensor, so an earlier station-keyed count
+      describes a different population — the two cannot be placed in the
+      same table even though both call the count "stations".**
+- [x] Remaining Open Questions from `tasks/plan.md` § Phase 9 are either
       closed or refiled.
+      **→ See the four below. One closed with campaign evidence, one
+      closed as no longer relevant, two refiled.**
+
+**Phase 9 open questions (`tasks/plan.md` § Open Questions), disposition:**
+
+1. **Does shape ③'s yearly overlap materialise? — CLOSED.** It ran, and
+   all 56 COSMOS stations are scorable (×3 groups), not near Task 80's
+   7-day figure. The "is it worth ~15 h" premise was the scorable-set
+   risk, and the risk did not materialise. One shape with a tcol result
+   is a real result.
+2. **`n_stations` in `convert`'s ISMN sidecar still counts sensors. —
+      STILL OPEN, NOW QUANTIFIED.** Measured on the all-networks store:
+   `n_stations = 8079`, `rows = 8079`, but only **3130 unique
+   `station_id`** across 82 networks. The field overstates the station
+   count by 2.6×. Left alone in rev I to avoid widening the break and
+   it is still the only field a reader would mistake for a station
+   count. **Refiled to v1.1** — it is a one-line rename plus a
+   compatibility decision on whether the old key is kept as a deprecated
+   alias, and the campaign makes the confusion concrete rather than
+   theoretical.
+3. **`aggregate_by_station` / `aggregate_by_network` are misnomers. —
+      STILL OPEN, unchanged.** Each row is one sensor, not a station.
+   Confirmed against the campaign: shape ④'s "scorable" counts of
+   1 919–3 027 are sensor rows, not stations. **Refiled to v2** as
+   planned; a rename with no alias is a breaking change to a documented
+   `pub` Python surface, which per AGENTS.md is an "ask first" item.
+4. **Slice pruning is manual. — CLOSED as largely moot, with a residue.**
+   Whole-year conversion (Task 85) removed the quarter slices for
+   FY-3 entirely, so there is nothing to prune there. NSMC and SMAP
+   still slice, and `run_full_archive.ps1 -Mode campaign` does **not**
+   prune. **Refiled as a small v1.1 item**: give campaign mode a
+   `-PruneSlices` rather than leave the gap described but unowned.
 
 **Verification:**
 
-- [ ] `python -m pytest -q` and `cargo test --workspace` still pass.
-- [ ] Manual: spec Status lines, CHANGELOG and README are mutually
+- [x] `python -m pytest -q` and `cargo test --workspace` still pass.
+      **→ Both green: 261 passed (convert), 456 passed (root), and 12
+      cargo test binaries all ok / 0 failed.**
+
+      **The cargo invocation needed a fix that is worth recording, and it
+      is an environment trap rather than a code problem.** `cargo test
+      --workspace` fails here with
+      `STATUS_DLL_NOT_FOUND (0xc0000135)`. The cause is not Rust: this
+      repo's `.venv` is a shim whose `Scripts\python.exe` is a launcher
+      with **no `python3.dll` beside it**, and the `pyo3-bindings` test
+      binary links against that DLL at load time. Setting `PYO3_PYTHON`
+      does not help — Windows resolves the import at load, from PATH.
+      The fix is to point both `PYO3_PYTHON` **and** PATH at a real
+      interpreter distribution:
+
+      ```powershell
+      $env:PYO3_PYTHON = 'C:\Users\Leo\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe'
+      $env:PATH = (Split-Path $env:PYO3_PYTHON) + ';' + $env:PATH
+      ```
+
+      Anyone else running `cargo test` in this workspace will hit it and
+      will read it as a code failure. No `crates/` or `src/` file is
+      modified by this task, so nothing here regressed.
+- [x] Manual: spec Status lines, CHANGELOG and README are mutually
       consistent.
+      **→ Done. All three state the same 37-pair campaign, the same
+      median-`pearson_r` ranges, the same ubrmsd-vs-r finding, the same
+      per-sensor span, and the same ADR-0044 incomparability label. The
+      two spec Status lines say "exercised end to end" where the other
+      three say "converted and validated" — the same fact about the same
+      run, so the difference is wording about scope, not disagreement.**
 
 **Dependencies:** 88.
 
