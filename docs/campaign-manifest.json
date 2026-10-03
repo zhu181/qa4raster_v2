@@ -16,9 +16,10 @@
         2020,
         2021,
         2022,
-        2023
+        2023,
+        2024
       ],
-      "dropped_reason": "2024 dropped: partial archive year, 363/365 (1.47 GB reclaimed)",
+      "dropped_reason": "2024 is 363/365, a mid-series gap year: included per Task 121 and coverage-tagged. No archive-edge years in this range.",
       "years": {
         "2010": {
           "convert": true,
@@ -103,6 +104,12 @@
           "result": true,
           "size_gb": 1.875,
           "status": "ok"
+        },
+        "2024": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.435,
+          "status": "ok"
         }
       }
     },
@@ -115,7 +122,7 @@
         2020,
         2021
       ],
-      "dropped_reason": "2017-2021 are the only SMAP years in the archive",
+      "dropped_reason": "2017-2021 are the only SMAP years in the archive; it ends 2021",
       "years": {
         "2017": {
           "convert": true,
@@ -176,7 +183,7 @@
         2017,
         2018
       ],
-      "dropped_reason": "2010 (51 d) and 2019 (230 d) dropped as partial archive years",
+      "dropped_reason": "2010 (51 d) and 2019 (230 d) are archive-EDGE years: the archive starts 2010-11-11 and ends 2019-08-19, so they are boundaries, not gaps",
       "years": {
         "2011": {
           "convert": true,
@@ -232,16 +239,24 @@
       "shape": "4 FY-3C vs ISMN",
       "planned": [
         2014,
+        2015,
         2016,
         2017,
+        2018,
         2019
       ],
-      "dropped_reason": "2013 (25.8%) and 2020 (9.6%) dropped as partial; 2015 and 2018 have contiguous multi-day gaps",
+      "dropped_reason": "2015 (324/365) and 2018 (358/365) are mid-series GAP years, included per Task 121 and coverage-tagged. 2013 (94 d) and 2020 (35 d) are archive-EDGE years and stay out",
       "years": {
         "2014": {
           "convert": true,
           "result": true,
           "size_gb": 2.176,
+          "status": "ok"
+        },
+        "2015": {
+          "convert": true,
+          "result": true,
+          "size_gb": 1.88,
           "status": "ok"
         },
         "2016": {
@@ -254,6 +269,12 @@
           "convert": true,
           "result": true,
           "size_gb": 2.177,
+          "status": "ok"
+        },
+        "2018": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.086,
           "status": "ok"
         },
         "2019": {
@@ -270,10 +291,11 @@
         2018,
         2019,
         2020,
+        2021,
         2022,
         2023
       ],
-      "dropped_reason": "2021 (363/365) and 2024 (84.4%) dropped as partial; 2021 is only 2 days short, which leaves the only hole in the FY-3D series",
+      "dropped_reason": "2021 (363/365) is a mid-series GAP year, included per Task 121 -- it was the single hole in this series. 2024 (309 d) is an archive-EDGE year and stays out",
       "years": {
         "2018": {
           "convert": true,
@@ -291,6 +313,12 @@
           "convert": true,
           "result": true,
           "size_gb": 2.256,
+          "status": "ok"
+        },
+        "2021": {
+          "convert": true,
+          "result": true,
+          "size_gb": 2.222,
           "status": "ok"
         },
         "2022": {
