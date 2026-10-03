@@ -13,10 +13,21 @@ against 22 in 2023 -- so per-year medians are **not** automatically
 comparable and the composition check in
 ``scripts/ismn_network_composition.py`` gates any trend claim.
 
-**Year list.** Only full calendar years. FY-3C 2013 (25.8%) and 2020
-(9.6%) and FY-3D 2021 (99.5%) and 2024 (84.4%) are dropped, matching
-how FY-3B's partial 2010 and 2019 were dropped, so that "one campaign
-year" means the same thing in every table.
+**Year list — CHANGED 2026-10-05.** This was "full calendar years only",
+dropping FY-3C 2013/2015/2018/2020 and FY-3D 2021/2024. The user
+reversed that for the **mid-series gaps**: FY-3C 2015, FY-3C 2018 and
+FY-3D 2021 are now included, so each satellite's series has no hole in
+the middle. They are still labelled by coverage everywhere they are
+reported (`scripts/fy3_coverage.py` is the source of truth), because a
+324-day year and a 365-day year do not produce comparable medians.
+
+**Still dropped: the archive *edge* years**, which can never be full and
+are not gaps but boundaries — FY-3B 2010 (51 days, archive starts
+2010-11-11) and 2019 (230 days, archive ends 2019-08-19), FY-3C 2013
+(94 days) and 2020 (35 days), FY-3D 2024 (309 days). Converting 35 days
+of FY-3C-2020 costs about as much as a full year and yields almost
+nothing; the coverage tag makes the distinction visible rather than
+implicit.
 
 Full-year windows throughout, because the stores are whole-year
 converts (Task 85) and a sliced validation window would understate the
@@ -36,11 +47,13 @@ ISMN = "F:/DATA/zarr/ismn_2010_2024.zarr"
 STORE = "F:/DATA/zarr/fy3{sat}_mwri_{year}.zarr"
 RESULT = "F:/DATA/zarr/results/fy3{sat}_vs_ismn_{year}.zarr"
 
-# Full calendar years only, from scripts/survey_fy3_archive.py.
+# Campaign years, from scripts/survey_fy3_archive.py. Includes the
+# mid-series gap years (c 2015/2018, d 2021) per Task 121; excludes the
+# archive-edge years, which are boundaries rather than gaps.
 YEARS = {
     "b": [2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018],
-    "c": [2014, 2016, 2017, 2019],
-    "d": [2018, 2019, 2020, 2022, 2023],
+    "c": [2014, 2015, 2016, 2017, 2018, 2019],
+    "d": [2018, 2019, 2020, 2021, 2022, 2023],
 }
 
 

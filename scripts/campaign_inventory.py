@@ -115,9 +115,8 @@ def main() -> int:
                 + "".join(f"{'min med max':>26}" for _ in PAIRWISE)
             )
         else:
-            hdr = (
-                f"{'store':<26}{'reference':>20}{'stations':>10}"
-                + "".join(f"{m:>26}" for m in TCOL)
+            hdr = f"{'store':<26}{'reference':>20}{'stations':>10}" + "".join(
+                f"{m:>26}" for m in TCOL
             )
             print(hdr)
             print("-" * len(hdr))

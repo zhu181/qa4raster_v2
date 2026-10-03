@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 import zarr
+from fy3_coverage import tag
 
 ISMN = Path("F:/DATA/zarr/ismn_2010_2024.zarr")
 RESULTS = Path("F:/DATA/zarr/results")
@@ -120,7 +121,16 @@ def main() -> int:
                 f"{100.0 * (ok & common_arr).sum() / max(int(ok.sum()), 1):>6.0f}%"
                 + cells
                 + f"{mc:>10.4f}"
+                + f"  {tag(s, y)}"
             )
+        print(
+            "\n  cov = calendar days with data / days in year"
+            "  (''=full, '~'=gap year, '!'=archive edge)"
+        )
+        print(
+            "  Only '' rows are comparable: a gap year scores from fewer"
+            "\n  days, so its medians are not the same measurement."
+        )
         print(
             "\n  core% is the share of scorable stations from the stable core;"
             "\n  med_core is the pearson_r median over that core. Prefer it for"

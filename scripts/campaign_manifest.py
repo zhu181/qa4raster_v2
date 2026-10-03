@@ -27,21 +27,22 @@ ZARR = Path("F:/DATA/zarr")
 RESULTS = ZARR / "results"
 LOGS = Path("presets/logs")
 
-# (shape, convert-store glob, result-store glob, planned years, why dropped)
+# (shape, convert-store glob, result-store glob, planned years, why others are not)
 SHAPES = [
     (
         "1 NSMC vs ISMN",
         "nsmc_{year}.zarr",
         "nsmc_vs_ismn_{year}.zarr",
-        list(range(2010, 2024)),
-        "2024 dropped: partial archive year, 363/365 (1.47 GB reclaimed)",
+        list(range(2010, 2025)),
+        "2024 is 363/365, a mid-series gap year: included per Task 121 and "
+        "coverage-tagged. No archive-edge years in this range.",
     ),
     (
         "2 SMAP vs ISMN",
         "smap_spl3smpe_{year}.zarr",
         "ismn_vs_nsmc_smap_{year}.zarr",
         [2017, 2018, 2019, 2020, 2021],
-        "2017-2021 are the only SMAP years in the archive",
+        "2017-2021 are the only SMAP years in the archive; it ends 2021",
     ),
     (
         "3 SMAP vs FY-3B",
@@ -55,23 +56,26 @@ SHAPES = [
         "fy3b_mwri_{year}.zarr",
         "fy3b_vs_ismn_{year}.zarr",
         list(range(2011, 2019)),
-        "2010 (51 d) and 2019 (230 d) dropped as partial archive years",
+        "2010 (51 d) and 2019 (230 d) are archive-EDGE years: the archive "
+        "starts 2010-11-11 and ends 2019-08-19, so they are boundaries, not gaps",
     ),
     (
         "4 FY-3C vs ISMN",
         "fy3c_mwri_{year}.zarr",
         "fy3c_vs_ismn_{year}.zarr",
-        [2014, 2016, 2017, 2019],
-        "2013 (25.8%) and 2020 (9.6%) dropped as partial; 2015 and 2018 "
-        "have contiguous multi-day gaps",
+        [2014, 2015, 2016, 2017, 2018, 2019],
+        "2015 (324/365) and 2018 (358/365) are mid-series GAP years, included "
+        "per Task 121 and coverage-tagged. 2013 (94 d) and 2020 (35 d) are "
+        "archive-EDGE years and stay out",
     ),
     (
         "4 FY-3D vs ISMN",
         "fy3d_mwri_{year}.zarr",
         "fy3d_vs_ismn_{year}.zarr",
-        [2018, 2019, 2020, 2022, 2023],
-        "2021 (363/365) and 2024 (84.4%) dropped as partial; 2021 is only "
-        "2 days short, which leaves the only hole in the FY-3D series",
+        [2018, 2019, 2020, 2021, 2022, 2023],
+        "2021 (363/365) is a mid-series GAP year, included per Task 121 -- it "
+        "was the single hole in this series. 2024 (309 d) is an archive-EDGE "
+        "year and stays out",
     ),
 ]
 
