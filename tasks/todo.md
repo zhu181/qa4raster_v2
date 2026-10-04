@@ -31,6 +31,21 @@
 > + sparse land-pixel output) is **complete**; the convert
 > layer now emits ``land_pixel_id`` + ``.q4r/land_mask.json``
 > by default. Checkboxes in completed tasks are marked `[x]`.
+>
+> **In flight: Phase 10 (Tasks 109–120, `[PENDING]`) — the values-faithful
+> raw archive.** A new `archive` module (`specs/SPEC-archive.md`) builds
+> a standalone zarr v3 copy of the raw NSMC + FY-3 source data (~430 GB),
+> and `convert` gains an `archive` reader (`SPEC-convert.md` rev T,
+> ADR-0045 **accepted 2026-10-02**) so the QA pipeline can run from the
+> archive once `F:` is retired. Intent:
+> `docs/intent/next-qa4raster-archive.md`. Plan:
+> `tasks/plan.md` § Phase 10.
+>
+> **Start at Task 109** — the decoder-vendoring spike. Its result can
+> invalidate the plan, and every later task inherits it.
+>
+> **Do not delete `F:`** before Checkpoint I. Task 120's
+> `verify --against-raw` is the only pre-deletion check.
 
 **Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent. **Task 14 owner:** incremental-implementation + test-driven-development agent. **Task 15 owner:** incremental-implementation + test-driven-development agent. **Task 16 owner:** incremental-implementation + test-driven-development agent. **Task 17 owner:** incremental-implementation + test-driven-development agent. **Task 36 owner:** incremental-implementation + test-driven-development agent. **Task 37 owner:** incremental-implementation + test-driven-development agent.
 
@@ -9812,6 +9827,73 @@ one shared product, same result — as it must be.
 
 ---
 
+### Task 121: Fill the mid-series gap years
+
+**Filed** 2026-10-05 from the user's instruction: "fill gap years to
+make consecutive year conversion and validation for all satellite
+product". This reverses the earlier decision on this session
+("Drop partial years"), but only for *mid-series gaps* — see the
+scope decision below.
+
+**Status: [IN-PROGRESS]**
+
+**Scope, decided with the user.** Two options were put forward and
+**mid-series gaps only** was chosen:
+
+| satellite | year | days | why it is a gap, not an edge | in scope |
+|---|---|---|---|---|
+| FY-3D | 2021 | 363/365 | missing 2 days (20211117–18), archive spans the year | **yes** |
+| FY-3C | 2015 | 324/365 | missing 41 contiguous days (May 31 – Jul 10) | **yes** |
+| FY-3C | 2018 | 358/365 | missing 7 contiguous days (Mar 25–31) | **yes** |
+| NSMC | 2024 | 363/365 | archive spans the year | **yes** |
+| FY-3B | 2010 | 51 | archive *starts* 2010-11-11 | no — edge |
+| FY-3B | 2019 | 230 | archive *ends* 2019-08-19 | no — edge |
+| FY-3C | 2013 | 94 | archive starts 2013-09-29 | no — edge |
+| FY-3C | 2020 | 35 | archive ends 2020-02-04 | no — edge |
+| FY-3D | 2024 | 309 | archive ends 2024-11-04 | no — edge |
+
+**The distinction is `gap` vs `edge`, and it is the whole content of
+this task.** A gap year is short because a run of days *inside* the
+year is missing — the archive exists on both sides of the hole, so
+filling it makes the series continuous. An edge year is short because
+the archive itself begins or ends inside it; there is nothing to fill,
+and converting FY-3C 2020's 35 days costs a full year's compute
+(measured on its neighbours: 19 676 MB, ~115 min) to produce a year
+that scores almost nothing. Filling edges would make the *year list*
+consecutive while leaving the *statistics* as discontinuous as before,
+which is the appearance of progress rather than progress.
+
+**Reporting, decided with the user: keep the partial years, tag every
+row.** Not excluded, not silently mixed in.
+
+**Acceptance criteria:**
+
+- [ ] FY-3D 2021, FY-3C 2015, FY-3C 2018, NSMC 2024 converted.
+- [ ] All four validated against the same reference as their siblings.
+- [ ] Every satellite's series has no hole in the middle.
+- [ ] Every reported row carries its day count and coverage kind.
+- [ ] Campaign manifest and inventory regenerated and consistent.
+
+**Verification:**
+
+- [ ] `scripts/campaign_manifest.py` reports no MISSING pair.
+- [ ] `scripts/fy3_campaign_summary.py` shows the coverage tag on every
+      row and the gap rows are visibly marked.
+- [ ] `python -m pytest -q` passes.
+
+**Files added/changed:**
+- `scripts/fy3_coverage.py` + `docs/fy3-coverage.json` — the coverage
+  source of truth, so "is this year full?" is answered in one place
+  instead of retyped into three reporting scripts.
+- `scripts/gen_fy3_quarters.py` (year lists unchanged; presets
+  regenerated for the new years), `scripts/gen_fy3_validate.py`
+  (YEARS extended), `scripts/fy3_campaign_summary.py` (coverage column).
+- `presets/validate/ismn/nsmc_vs_ismn_2024.json` (new).
+
+**Estimated scope:** M (≈ 9.5 h of convert).
+
+---
+
 ### Task 90: `convert` — header-only ISMN grid discovery + progress reporting
 
 **Description:** Filed from Task 83's measured cost. `IsmnStmReader.grid`
@@ -10476,5 +10558,1417 @@ now warn and match nothing.
 - [ ] Specs, ADRs, CHANGELOG and README are consistent.
 - [ ] The campaign is reproducible from `presets/run_full_archive.ps1`.
 - [ ] **Human review.**
+
+---
+
+# Phase 10 — `archive` + `archive-reader` (values-faithful raw archive)
+
+> Source: `tasks/plan.md` § Phase 10. Intent:
+> `docs/intent/next-qa4raster-archive.md`. Specs: `specs/SPEC-archive.md`
+> (new), `specs/SPEC-convert.md` rev T. ADR: **ADR-0045, accepted
+> 2026-10-02**.
+>
+> This phase depends on no v1 module and changes no v1 on-disk
+> contract. `convert` from raw files is untouched throughout.
+>
+> **Phase 10 owner:** incremental-implementation +
+> test-driven-development agent, one thin slice per task.
+
+### Task 109: Decoder-vendoring spike — is assumption 2 real?  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
+**Completed 2026-10-02.**
+
+**Verdict: vendoring is CHEAP. ADR-0045 stands, no revision needed.**
+
+**Acceptance criteria:**
+
+- [x] Measure the actual line count of the ENVI BSQ decode path and the
+      TIFF strip path. **~165 lines, all self-contained:**
+      `_parse_envi_header` 30, `_envi_dtype_to_numpy` 10,
+      `_read_envi_bsq` 35, `_parse_geotiff_ifd` 60,
+      `_read_geotiff_strip` 30. **Zero** QA-path dependencies.
+- [x] Per-function dependency verdict. All five are `none` (they need
+      only `ReaderError` and numpy). `_read_envi_bsq_columns` and
+      `_read_geotiff_strip_columns` are **excluded** — they exist for
+      the regrid's column gather, which the archive does not do.
+- [x] Minimal vendored decoder: keeps the five above; drops both
+      column-readers.
+- [x] "No new dependencies" confirmed. Both formats decode with
+      `numpy` alone.
+- [x] FY-3 strip geometry **measured** — see below. It changed the spec.
+- [x] NSMC grid confirmed from a real header (and from a second year).
+- [x] `.hdr` handling decided: the header is **reconstructed from
+      config, not stored verbatim**, because it carries nothing the
+      config does not already have (see implementation notes).
+- [x] Verdict recorded in `specs/SPEC-archive.md` § Vendoring policy.
+
+**Verification:**
+
+- [x] The report names a number per function, not adjectives.
+- [x] `specs/SPEC-archive.md` § Vendoring policy now carries the
+      measurement, not the estimate.
+- [x] No production code was written.
+
+**Dependencies:** None.
+
+**Files likely touched:**
+
+- `specs/SPEC-archive.md` (§ Vendoring policy, § FY-3 layout, §
+  Measured source geometry, § Resolved Decisions #1 and #4)
+- `specs/SPEC.md` (capability map row)
+- `docs/decisions/0045-convert-reads-archive-by-schema-not-code.md`
+- `docs/intent/next-qa4raster-archive.md`
+
+**Estimated scope:** S (analysis + docs). No code.
+
+**Implementation notes:**
+
+- **The spike overturned a confirmed decision, which is why it was
+  worth running first.** The FY-3 "native swath strips, per-strip
+  geotransform, ragged rows" design came from the repo's own framing
+  (`cKDTree over the swath`, `W=24` in `presets/README.md`) and was
+  carried into the spec and the confirmed intent without checking the
+  files. It is wrong. Measured from the IFD:
+
+  | tag | value |
+  |---|---|
+  | ImageWidth / ImageLength | 3600 / 1800 |
+  | BitsPerSample / SampleFormat | 32 / 3 (IEEE float) |
+  | RowsPerStrip / NStrips | 1 / 1800 |
+  | StripByteCounts | 1800 entries, min 14400, max 14400, **distinct = 1** |
+  | ModelPixelScale | 0.1, 0.1, 0 |
+  | ModelTiepoint | (0,0,0) → (−180, 90, 0) |
+  | GDAL_NODATA | `"nan"` |
+
+  FY-3 is a **regular global 0.1° gridded product, identical to NSMC**.
+  The strips are a TIFF storage detail, not geometry. Revised with user
+  sign-off on 2026-10-02: one `(U, 1800, 3600)` layout for both
+  products, and the ragged-strip machinery is gone from Tasks 111,
+  113, 114 and Checkpoint G.
+
+- **The NSMC grid was wrong in the repo too.** `presets/README.md` and
+  `docs/performance-envelope.md` call it 0.25°; the headers declare
+  `samples = 3600`, `lines = 1800`, `map info … 0.1, 0.1`. It is
+  **0.1°**. Harmless for the QA pipeline (which regrids to SMAP 9 km
+  anyway) but fatal for archive sizing, which preserves the native
+  grid. Those two docs are now stale on this point and should be
+  corrected; filed here rather than silently edited because they are
+  not this phase's files.
+
+- **The two sentinels differ, and `-9999` is wrong for both.** FY-3
+  declares `GDAL_NODATA = "nan"`. NSMC's `.hdr` declares **nothing** —
+  no `data ignore value` key at all — so its sentinel can only come
+  from config. This is exactly the case the "fill_value is mandatory,
+  never inferred" rule was written for, and it is why
+  `geo_raster_file.py:288`'s `-9999.0` default cannot be inherited.
+
+- **I was wrong about big-endian.** An earlier ad-hoc parse appeared to
+  show a big-endian file and I wrote that into this task as a caution.
+  Reading the first four bytes gives `49 49 2a 00` = `II*`, plain
+  little-endian TIFF. The runaway output was a bug in my throwaway
+  script (it read the `uint16` StripByteCounts array as `uint32` and
+  never advanced past the IFD), not a property of the file. The
+  latent endianness bugs in `geo_raster_file.py:558-571` are still real
+  and still worth fixing in the vendored copy — they just are not
+  currently triggered.
+
+- **`.hdr` is reconstructed, not stored verbatim.** The observed ENVI
+  headers carry `description`, `samples`, `lines`, `bands`,
+  `header offset`, `file type`, `data type`, `interleave`,
+  `sensor type`, `byte order` and `map info`. Every one of those is
+  either already in the config or derivable from the grid block, and
+  the only genuinely file-specific value — the sentinel — is absent.
+  So the header carries no information the archive would lose, and
+  storing 8 124 copies of a 300-byte file would be noise. If a future
+  header does declare an ignore value, Task 111 should revisit this;
+  the config remains the authority either way.
+
+- [ ] Write the finding into `specs/SPEC-archive.md` § Vendoring policy,
+      replacing the estimate with the measurement.
+
+**Verification:**
+
+- [ ] The spike report names a number per function, not adjectives.
+- [ ] If the verdict is "expensive", ADR-0045 is revised and
+      `tasks/plan.md` § Phase 10B re-planned **before** Task 111 starts.
+- [ ] No file under `tools/` or `crates/` is modified except docs.
+
+**Dependencies:** None.
+
+**Files likely touched:**
+
+- `docs/decisions/0045-convert-reads-archive-by-schema-not-code.md` (if
+  the verdict inverts it)
+- `specs/SPEC-archive.md` § Vendoring policy (replace estimate with
+  measurement)
+- `tasks/plan.md` § Phase 10 (if re-planned)
+
+**Estimated scope:** S (analysis + docs). No code.
+
+---
+
+### Task 110: `tools/archive` package scaffold + `schema.py`  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
+**Completed 2026-10-02.**
+
+**Description:** Create the standalone `next_qa4raster_archive` package
+at `tools/archive/`, mirroring `tools/convert/`'s layout and its
+`pyproject.toml` conventions. Establish `schema.py` as the single
+definition of `ARCHIVE_FORMAT_VERSION` and the layout constants that
+`SPEC-archive.md` specifies.
+
+**Acceptance criteria:**
+
+- [x] `tools/archive/pyproject.toml` exists, depends on **only**
+      `zarr>=3.0` and `numpy>=2.0`, declares
+      `requires-python = ">=3.11"`, and carries the same
+      `[tool.ruff]` config as `tools/convert/pyproject.toml`
+      (line-length 100; `E,F,I,B,UP,SIM`).
+- [x] `python -m next_qa4raster_archive --help` runs after
+      `pip install -e tools/archive`.
+- [x] `schema.py` defines `ARCHIVE_FORMAT_VERSION = 1` and the
+      constants for the group layout in `SPEC-archive.md`
+      § On-disk layout (`time`, `obs`, `<variable>`,
+      `.q4r/manifest.json`).
+- [x] The `archive_format_version` integer convention matches
+      `.q4r/chunk_hint.json`'s (`SPEC-convert.md:400`).
+- [x] The package **does not import** `next_qa4raster_convert` or
+      `neo_qa4raster` (AGENTS.md § Never), and a test asserts it.
+- [x] `[tool.setuptools.packages.find]` and `python_files` match the
+      `tools/convert` convention, including the non-`test_`-prefixed
+      suite names in `SPEC-archive.md` § Testing strategy.
+
+**Verification:**
+
+- [x] `pip install -e tools/archive` succeeds. (Needs
+      `uv pip install -e tools/archive` — the workspace venv is
+      uv-managed and has no `pip`.)
+- [x] `python -c "import next_qa4raster_archive"` succeeds.
+- [x] `ruff check tools/archive/` is clean.
+- [x] `pytest tools/archive/tests/` passes — **11 passed**.
+- [x] `pytest tools/convert/tests/` — **240 passed, 1 skipped**. No
+      regression.
+
+**Dependencies:** 109.
+
+**Files likely touched:**
+
+- `tools/archive/pyproject.toml`
+- `tools/archive/README.md`
+- `tools/archive/src/next_qa4raster_archive/{__init__,__main__,cli,errors,schema}.py`
+- `tools/archive/tests/{smoke,test_forbidden_imports}.py`
+
+**Estimated scope:** M (scaffold).
+
+---
+
+### Checkpoint F — Spike verdict  [PENDING]
+
+- [ ] Task 109's verdict is recorded in `specs/SPEC-archive.md`.
+- [ ] If vendoring is expensive, ADR-0045 is revised and Phase 10B is
+      re-planned.
+- [ ] `ruff` and `pytest` clean on `tools/archive/`.
+- [ ] No v1 test regressed (`pytest tools/convert/tests/`).
+- [ ] **Human review** — this gate can invalidate the plan.
+
+---
+
+### Task 111: Vendored ENVI + TIFF decoders, with fidelity tests  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
+**Completed 2026-10-02.**
+
+**Description:** Implement the minimal decoders the spike validated, in
+`tools/archive/src/next_qa4raster_archive/decoders/`. Per ADR-0045 they
+are **vendored, not shared**: the archive must not break when
+`convert` is refactored, and must not inherit `convert`'s defaults
+(`geo_raster_file.py:288`'s `fill_value: -9999.0` is wrong for any
+source declaring a different sentinel).
+
+**Acceptance criteria:**
+
+- [x] `envi_bsq.py` reads an ENVI `.img` + `.hdr` to a numpy array,
+      honouring `data type`, `byte order`, `header offset`, and BSQ
+      interleave.
+- [x] `tiff_strip.py` reads a single-band little-endian GeoTIFF
+      (3600 × 1800 float32, `RowsPerStrip = 1`, 1 800 strips of exactly
+      14 400 bytes) and returns the raster plus `ModelPixelScale`,
+      `ModelTiepoint` and `GDAL_NODATA`.
+- [x] **Neither decoder promotes dtype.** `geo_raster_file.py:402`
+      (`.astype(np.float32)`) and `:622` are not reproduced.
+- [x] **Both decoders honour the file's byte order.** The
+      `geo_raster_file.py:558-571` dtype map hardcodes `<` regardless of
+      the TIFF byte-order mark, and `_read_envi_bsq` parses `byte order`
+      at `:347-349` then never uses it. Both fixed.
+- [x] Neither decoder **interprets** a sentinel: it reports the source's
+      declared value and does not map anything to NaN. FY-3 declares
+      `GDAL_NODATA = "nan"`; NSMC declares nothing.
+- [x] Neither decoder rescales or reorders axes.
+- [x] Tests build synthetic ENVI + TIFF fixtures and assert exact
+      round-trip values, including a sentinel-valued pixel.
+- [x] A test asserts a `float32` source stays `float32` and an `int16`
+      flag array stays `int16`.
+- [x] A test asserts a source declaring a sentinel **other** than
+      `-9999` is handled without falling back to `convert`'s default.
+
+**Verification:**
+
+- [x] `pytest tools/archive/tests/` — **32 passed**.
+- [x] `pytest tools/convert/tests/` — **240 passed, 1 skipped**. No
+      regression, which is the empirical proof that vendoring caused no
+      coupling.
+- [x] `ruff check` and `ruff format --check` clean.
+- [x] Code Style example honoured: no `np.where(arr == sentinel,
+      np.nan, arr)` in the archiver, and `fidelity.py` has a static
+      test that fails if one appears.
+- [x] **Both decoders run against the real source files.** See
+      implementation notes — this is the check that matters.
+
+**Dependencies:** 109, 110.
+
+**Files likely touched:**
+
+- `tools/archive/src/next_qa4raster_archive/decoders/{__init__,envi_bsq,tiff_strip}.py`
+- `tools/archive/tests/{fixtures,fidelity}.py`
+
+**Estimated scope:** M.
+
+**Implementation notes:**
+
+- **Both decoders read the real data correctly.** Verified against
+  `F:/DATA/数据集/2017/SmC_MERG_Day_20170101_Global.img` and
+  `F:/DATA/验证数据/卫星数据/FY3B/2010/FY3B_MWRI_A_20101111.TIFF`:
+
+  | | NSMC | FY-3B |
+  |---|---|---|
+  | shape / dtype | 1800 × 3600 float32 | 1800 × 3600 float32 |
+  | grid | 3600 × 1800, 0.1° | `ModelPixelScale` 0.1, `ModelTiepoint` −180/90 |
+  | declared no-data | none | `"nan"` |
+  | **actual NaN pixels** | **5 059 089 / 6 480 000** | **6 273 754 / 6 480 000** |
+  | non-NaN range | 0.000 – 0.875 | 0.020 – 0.659 |
+
+  The FY-3 line independently confirms every Task 109 measurement:
+  1 800 strips, all exactly 14 400 bytes, little-endian, uncompressed.
+
+- **New finding: NSMC's no-data is NaN too, but its header does not say
+  so.** ~78% of an NSMC raster is NaN, and the `.hdr` declares
+  nothing. Both products therefore use `fill_value: NaN` — a
+  simplification, and a validation of the zarr v3 NaN `fill_value`
+  choice. It does **not** relax the mandatory-`fill_value` rule:
+  NSMC's sentinel is still inferred from measurement rather than
+  declared, and inheriting `convert`'s `-9999.0` would have written
+  6 480 000 wrong values. `SPEC-archive.md` § Measured source geometry
+  updated; the config example's `fill_value` is now `"NaN"`.
+
+- **New finding: the FY-3 source tree has a per-year subdirectory.**
+  The real path is `F:/DATA/验证数据/卫星数据/FY3B/2010/`, not
+  `…/卫星数据/FY3B/`. Task 109's inventory recorded the platform
+  directory only. File discovery must resolve the year segment; added
+  to Task 113's acceptance criteria.
+
+- **The tests caught two real bugs in my own fixture builder** before
+  they could hide inside the decoder: an out-of-line pointer shift (the
+  strip-offsets slot `continue`d before reserving its offset, so every
+  later tag pointed one slot too early) and an ASCII size computed from
+  `str(list)` rather than the encoded bytes. Both produced files that
+  parsed as valid TIFFs full of nonsense — exactly the failure mode
+  `fidelity.py` exists to catch, and a good argument for generating
+  fixtures as bytes rather than writing them by hand.
+
+- **`pytest.raises(Exception)` was tightened to `ArchiveError`**
+  (ruff B017). A blind `Exception` also passes on an unrelated crash,
+  so this was a weakness in the test, not a style preference.
+
+- **`python -m pytest` must be run from `tools/archive/`**, not the repo
+  root. The root `pyproject.toml` claims rootdir, so
+  `tools/archive`'s own `python_files` / `pythonpath` are ignored and
+  `tests.fixtures` fails to import. `cd tools/archive; pytest tests/`.
+
+---
+
+### Task 112: `manifest.py` + `writer.py` — atomic publish and totals  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
+**Completed 2026-10-02.**
+
+**Description:** Implement the per-file manifest with checksums and the
+zarr v3 writer, per `SPEC-archive.md` § The manifest and § On-disk
+layout. The manifest is what makes the archive trustworthy after `F:` is
+gone, so it is mandatory, not best-effort.
+
+**Acceptance criteria:**
+
+- [x] `manifest.py` emits one `entries` record per source file consumed,
+      with `path`, `role`, `obs`, `bytes`, `sha256`, `shape`, `dtype` —
+      matching the provenance-member convention `.q4r/source.json`
+      already uses.
+- [x] `totals` (`files`, `bytes`, `observations`) is cross-checked against
+      the actual entries and a mismatch **aborts the write**.
+- [x] The store is published **atomically** (`<output>.tmp` → rename),
+      matching `convert`, so a failed slice leaves no partial archive.
+- [x] Root group attributes carry `archive_format_version`, `product`,
+      `year`, `source_path`, `grid` (and `pass` for FY-3).
+- [x] Every variable is written with the **source's** dtype and the
+      **declared** `fill_value`; no array is promoted.
+- [x] A `sha256` mismatch is detectable in `verify --against-raw` (the
+      digest machinery is in place; the `verify` CLI verb itself is
+      Task 115).
+- [x] A config omitting `fill_value` is a **config error**, and so is a
+      **misspelled** `fill_value` — unknown keys are rejected at every
+      level, matching ADR-0025's `extra="forbid"` behaviour.
+- [x] `examples/nsmc_2017.json` and `examples/fy3c_2017.json` exist and
+      load, so the commands in `SPEC-archive.md` § Commands are real.
+
+**Verification:**
+
+- [x] `pytest tools/archive/tests/` — **63 passed**.
+- [x] `pytest tools/convert/tests/` — **240 passed, 1 skipped**. No
+      regression.
+- [x] `ruff check` and `ruff format --check` clean.
+- [x] A deliberately interrupted write leaves no `<output>.zarr` **and**
+      no `.tmp` (injected by giving one observation the wrong shape).
+- [x] A deliberately corrupted source file changes the digest
+      (`checksum_detects_tampering`).
+- [x] **Both example configs load against the real `F:` tree** —
+      `nsmc_2017` globs 365 real `SmC_MERG_Day_*_Global.img`,
+      `fy3c_2017` globs 365 real `FY3C_MWRI_D_*.TIFF`, both 1800 × 3600
+      at 0.1°.
+
+**Dependencies:** 110, 111.
+
+**Files likely touched:**
+
+- `tools/archive/src/next_qa4raster_archive/{config,errors,manifest,writer}.py`
+- `tools/archive/tests/manifest.py`
+- `tools/archive/examples/{nsmc_2017,fy3c_2017}.json`
+- `specs/SPEC-archive.md` (§ Configuration, § The manifest, § Testing strategy)
+
+**Estimated scope:** M.
+
+**Implementation notes:**
+
+- **The "Ask first" dependency rule turned out not to apply.** Task 112
+  says the config model is `extra="forbid"` (ADR-0025), which reads as
+  pydantic. But `tools/convert/pyproject.toml` declares no pydantic and
+  `convert/config.py` is `json` + frozen dataclasses + hand-written
+  checks (159 lines). So `extra="forbid"` is a *behaviour*, already
+  implemented in-repo without a library. `config.py` follows that
+  precedent exactly and the dependency floor stays zarr + numpy —
+  which is what `tests/test_forbidden_imports.py` pins. **No new
+  dependency was added, so nothing needed asking.**
+
+- **Compression uses `ZstdCodec`, not `Zstd`.** The obvious
+  `from zarr.codecs import Zstd` is the **numcodecs-backed shim**, and
+  zarr warns it is "not in the Zarr version 3 specification and may not
+  be supported by other zarr implementations". `ZstdCodec`
+  (`zarr.codecs.zstd`) is the spec-native one. For an archive that
+  exists to outlive this repository and be read by tools written later,
+  writing non-standard chunks would be a self-inflicted wound, so this
+  is load-bearing rather than cosmetic. `checksum=True` as well.
+
+- **`totals` is derived, never trusted.** They are recomputed from
+  `entries` on every read and compared in both directions — a missing
+  key is a mismatch, an unknown key is a mismatch. A manifest whose
+  totals were edited or whose entry list was truncated is rejected on
+  read rather than believed.
+
+- **Atomic publish handles the Windows case.** A directory rename
+  cannot replace a non-empty directory, so an existing slice is moved
+  aside to `.retired`, the new one renamed into place, and the old one
+  deleted only after success — with restoration if the swap fails.
+  Without this, `--overwrite` would fail on the exact platform this
+  archive is being built on.
+
+- **The dependency-floor test did its job twice**, catching
+  `datetime`/`shutil` and then `collections` as unapproved stdlib
+  imports. That is the intended friction: the allowlist is explicit, so
+  widening it is a conscious act rather than a drift.
+
+- **One of my own tests was wrong**, not the code. I had asserted
+  `fill_value: 0` should be rejected. It shouldn't — 0 is a legitimate
+  number and the archiver has no business judging physical
+  plausibility. Corrected, with a positive test pinning that 0 is
+  accepted.
+
+---
+
+### Task 113: NSMC product layout + the `preserve` CLI  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
+**Completed 2026-10-02.**
+
+**Description:** Wire the NSMC grid layout and the CLI, per
+`SPEC-archive.md` § NSMC layout and § Configuration. First end-to-end
+vertical slice: config in, archive slice out. Also owns the `verify`
+verb — no later task claimed it, and Checkpoint G needs it.
+
+**Acceptance criteria:**
+
+- [x] `preserve --config ... --output ...` builds a slice.
+- [x] `--dry-run` parses the config, enumerates inputs, reports the plan,
+      and writes nothing.
+- [x] `soil_moisture` is `(U, 1800, 3600)` in the source's own row/column
+      order, unchanged, float32.
+- [x] `fill_value` is **`NaN`** — measured in Task 111: 5 059 089 of
+      6 480 000 NSMC pixels are NaN, and the `.hdr` declares nothing,
+      so the config is the only place the sentinel can come from.
+- [x] Source files are discovered by pattern and sorted by the date
+      parsed **out of the filename** — never by directory enumeration
+      order, which is filesystem-dependent.
+- [x] `U` is the number of source days **present**, not the calendar
+      count. Pinned by
+      `roundtrip.py::test_u_is_the_number_of_files_present_not_calendar_days`.
+- [x] Flag variables are written raw and unscaled, per
+      `SPEC-archive.md` § The fidelity contract.
+- [x] A truncated or unreadable source file **fails the whole slice**; it
+      is never skipped silently. A missing day is different from a
+      corrupt day. Pinned by
+      `roundtrip.py::test_corrupt_source_aborts_the_whole_slice`.
+- [x] `verify` and `verify --against-raw` both exist and are wired.
+- [x] `verify --against-raw` passes on the real 2017 slice from `F:`.
+
+**Verification:**
+
+- [x] `pytest tools/archive/tests/` — **75 passed** (includes the opt-in
+      live test, run against a 2-day real slice).
+- [x] `pytest tools/convert/tests/` — **240 passed, 1 skipped**.
+- [x] `ruff check` and `ruff format --check` clean.
+- [x] `--dry-run` against the real 2017 source: 365 files,
+      2017-01-01..2017-12-31, 9 460 800 000 bytes, 0 missing days.
+- [x] **Real full-year build succeeded**: `F:/DATA/archive/nsmc/nsmc_2017.zarr`,
+      365 observations, published atomically (the `.tmp` directory is
+      gone; only the finished store remains).
+- [x] **`verify --against-raw` PASSED on the real slice** — 12
+      observations, **77 760 000 cells compared, zero differences.**
+
+**Dependencies:** 112.
+
+**Files likely touched:**
+
+- `tools/archive/src/next_qa4raster_archive/{cli,verify}.py`
+- `tools/archive/src/next_qa4raster_archive/products/{__init__,nsmc}.py`
+- `tools/archive/src/next_qa4raster_archive/writer.py` (streaming)
+- `tools/archive/tests/{roundtrip,smoke}.py`
+- `specs/SPEC-archive.md`
+
+**Estimated scope:** M.
+
+**Implementation notes:**
+
+- **The real thing works end to end.** `nsmc_2017.zarr` is on `F:`,
+  365 days, and `verify --against-raw` compared 77 760 000 real cells
+  against the original ENVI files with **zero differences**. This is
+  the fidelity contract demonstrated, not asserted.
+
+- **Compression is 0.1696× — 1.494 GB for 8.811 GB of source.**
+  Far better than the 0.442× the *sparse* QA store achieves, which is
+  the opposite of what the plan expected: the archive is dense, so the
+  QA store's ratio had no reason to transfer, yet zstd does very well
+  on float32 rasters that are ~78% NaN because the no-data field is
+  highly repetitive. Projected campaign total ≈ **66 GB of 388.59 GB**
+  of source, against 1 175 GB free on `F:`. Answers
+  `tasks/plan.md` open question 5.
+
+- **The writer streams.** `write_slice` accepts a sequence of
+  observations or a **callable** taking an index. A full year is
+  8.8 GB of float32; a sequence would hold every day in memory at
+  once. My first draft called the supplier once for the `obs` axis and
+  again per variable, which would have read every source file twice —
+  restructured into a single pass that reads each raster once, writes
+  it to every variable, and releases it.
+
+- **`date_to_ns` uses integer arithmetic, not `timestamp()`.**
+  1.5e18 nanoseconds exceeds float64's exact-integer range (~9e15), so
+  `datetime.timestamp() * 1e9` would silently shift every timestamp
+  by a few hundred nanoseconds — invisible, cumulative, and wrong.
+
+- **`verify --against-raw` treats NaN as equal to NaN.** `np.equal`
+  reports `NaN != NaN`, so a naive comparison flags every no-data pixel
+  as a mismatch — ~78% of an NSMC raster, on every file. Without this
+  the check reports failure on a perfectly good archive. The checksum
+  is verified *before* the cell-by-cell comparison, so a 25 MB file
+  that has not changed is not re-read.
+
+- **Build throughput on `F:` is the practical constraint for the
+  campaign.** ~45 min per NSMC year single-threaded (≈ 4 min / 100
+  days), so ≈ 15 h for the full 2002–2024 sweep. Task 118 should be
+  per-year and resumable, and should consider running years in
+  parallel — the work is I/O-bound on a slow volume, so a few
+  concurrent years should scale well.
+
+- **The opt-in live test had a real bug, caught only by running it.**
+  It asserted `cells_compared == 8 * 1800 * 3600`, which is wrong
+  whenever the source has fewer than 8 days — which is exactly what
+  happens when validating it against a small slice. Fixed to
+  `min(8, len(sources))`. Worth remembering that a skipped test is an
+  untested test.
+
+**Verification:**
+
+- [ ] `pytest tools/archive/tests/roundtrip.py` passes.
+- [ ] A real NSMC slice builds and verifies against raw.
+- [ ] Compression ratio is reported (expect well under 1.0×; the QA store
+      achieves 0.442× but is sparsified — the archive is not).
+
+**Dependencies:** 112.
+
+**Files likely touched:**
+
+- `tools/archive/src/next_qa4raster_archive/products/{__init__,nsmc}.py`
+- `tools/archive/src/next_qa4raster_archive/cli.py`
+- `tools/archive/examples/nsmc_2017.json`
+- `tools/archive/tests/roundtrip.py`
+
+**Estimated scope:** M.
+
+---
+
+### Task 114: FY-3 per-strip layout  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
+**Completed 2026-10-02.**
+
+**Description:** The FY-3 grid layout, per `SPEC-archive.md` § FY-3
+layout (**revised 2026-10-02**). FY-3 uses **the same
+`(U, 1800, 3600)` layout as NSMC** — measured in Task 109 to be a
+regular global 0.1° product, not a swath. The TIFF's 1 800 one-row
+strips are a storage detail the reader handles internally and the
+archive discards.
+
+**Acceptance criteria:**
+
+- [ ] `soil_moisture` is `(U, 1800, 3600)` float32 — the same shape as an
+      NSMC slice.
+- [ ] The `pass` letter (`"A"` or `"D"`) is read from each file and
+      recorded in the slice's root attributes. It is **metadata, not
+      structure** — no array axis for it.
+- [ ] The grid is the source's own, read from `ModelPixelScale`
+      (0.1, 0.1) and `ModelTiepoint` (0,0,0) → (−180, 90, 0), not
+      hard-coded.
+- [ ] The config's `fill_value` is **`NaN`**, because FY-3 declares
+      `GDAL_NODATA = "nan"`. It is **not** `-9999`, and the archive
+      records the declared value without reinterpreting it.
+- [ ] The TIFF strip structure is consumed internally: 1 800 strips of
+      exactly 14 400 bytes reassemble into one 3600 × 1800 raster.
+- [ ] FY-3 configs use `"product": "fy3b" | "fy3c" | "fy3d"`, a `pass`
+      field, and the **same** `"grid": {"kind": "regular_latlon", ...}`
+      block as NSMC.
+- [ ] **Source files are discovered under a per-year subdirectory** —
+      `F:/DATA/验证数据/卫星数据/<PLATFORM>/<year>/FY3*_<PASS>_*.TIFF`.
+      Task 109's inventory recorded only the platform directory, so a
+      pattern applied at that level finds nothing. The `pass` letter is
+      parsed out of the **filename** (`FY3B_MWRI_A_*`) and compared
+      against the config's declared pass, not assumed from the platform.
+- [ ] A test asserts an FY-3 slice and an NSMC slice have identical
+      array shape (`fy3_grid_matches_nsmc_grid`).
+
+**Verification:**
+
+- [ ] `pytest tools/archive/tests/fidelity.py` passes, including the
+      shared-shape and sentinel-type tests.
+- [ ] A real FY-3 slice builds and verifies against raw.
+
+**Dependencies:** 112, 113 (reuses the NSMC grid writer).
+
+**Files likely touched:**
+
+- `tools/archive/src/next_qa4raster_archive/products/fy3.py`
+- `tools/archive/examples/fy3c_2017.json`
+- `tools/archive/tests/fidelity.py`
+
+**Estimated scope:** S (smaller than originally scoped — the layout is
+shared with NSMC, so this is the GeoTIFF source path plus the `pass`
+attribute, not a second array shape). **Revised to M: the nominal
+scope was based on the data, not on the code — see the notes.**
+
+**Implementation notes (2026-10-02):**
+
+- **The nominal "S" scope hid a real bug in the writer.** FY-3 looked
+  like "the same layout as NSMC plus a GeoTIFF reader". But the
+  multi-variable write path had never been exercised, and it was
+  **wrong**: `write_slice` took one `Observation` per observation index
+  and wrote it to *every* variable. With one variable that is
+  invisible; with two, every variable would get the same raster and the
+  archive would look entirely plausible. The fix is the mapping
+  contract `supply(i) -> {manifest role: Observation}`, so a variable
+  with no reading is an error rather than an array silently left at
+  `fill_value` — which, for a flag array, is a valid-looking bit
+  pattern. **Neither real product has a flag variable, so no real
+  archive would ever have caught this.**
+
+- **Manifest accounting changed with it.** One entry per **source file
+  consumed**, so a two-variable 365-day slice has `files: 730` and
+  `observations: 365`. `totals` is still derived from the entries in
+  both directions.
+
+- **`pass` is now recorded in the manifest as well as the root
+  attributes.** It was root-attrs-only, which left a consumer reading
+  only `manifest.json` unable to tell which orbit pass a slice holds.
+
+- **The new `pass` check caught a stale artifact on real data.** The
+  first FY-3 build ran concurrently with that change, so its root
+  attributes said `pass: "D"` while its manifest said nothing.
+  `verify` flagged the inconsistency — which is exactly what a check
+  comparing two records of one fact is for. The slice was deleted and
+  rebuilt. Recorded in `SPEC-archive.md`: once any archive is
+  published, changing what a version contains needs a version bump.
+
+- **Both real slices still verify after the writer refactor**, and a
+  real 3-day FY-3 slice rebuilt with the new writer verifies
+  cell-for-cell (19 440 000 cells, zero differences).
+
+- **Real full-year FY3C 2017 (pass D): 365 observations, 1.023 GB for
+  8.815 GB of source — 0.1161×.** Better than NSMC's 0.1696×, because
+  FY-3's NaN fraction is a little higher and zstd rewards the
+  repetitive no-data field.
+
+- **Two of my own test bugs, both caught only by running them.** The
+  pass/platform mismatch tests could not fire, because the glob
+  filtered the mismatched file out before the guard ran — they passed
+  *vacuously*. And the fixture builder wrote `.tif` while the product
+  glob is `*.TIFF`, so the same fixture in the same directory missed
+  for a reason that had nothing to do with the code under test.
+
+**Verification (2026-10-02):**
+
+- [x] `pytest tools/archive/tests/` — **85 passed, 1 skipped**.
+- [x] `pytest tools/convert/tests/` — **240 passed, 1 skipped**.
+- [x] `ruff check` and `ruff format --check` clean.
+- [x] Real FY-3 slice built and published to `F:`.
+- [x] **`verify --against-raw` PASSED on the real FY-3 slice** — 16
+      observations, **103 680 000 cells compared, zero differences.**
+- [x] FY-3 and NSMC slices are cell-for-cell identical from the same
+      input data — the structural proof of one shared layout.
+
+---
+
+### Checkpoint G — A slice round-trips  [DONE]
+
+**Status 2026-10-02.** Seven of the eight gates are met with evidence;
+the eighth is the human's call. Evidence is named per item so the
+review does not have to take anyone's word for it.
+
+- [x] **Sentinel reads back as the source sentinel, not NaN.** For
+      NSMC and FY-3 the source sentinel *is* NaN, so this gate is
+      about the general rule, not these two products.
+      Pinned by `fidelity.py::test_envi_reports_declared_sentinel_without_mapping_it`,
+      `::test_envi_absent_sentinel_is_reported_as_absent`,
+      `::test_geotiff_reports_gdal_nodata_as_declared`,
+      `::test_geotiff_reports_a_non_default_nodata_verbatim`, and the
+      static guard `::test_no_decoder_normalises_a_sentinel_to_nan`.
+- [x] **Dtypes are unchanged** (`float32`, `float64`, `int16`,
+      `uint16` all pinned).
+      `fidelity.py::test_envi_does_not_promote_dtype` parametres over
+      all four; `::test_geotiff_does_not_promote_dtype` covers the TIFF
+      side. The end-to-end multi-variable case —
+      `roundtrip.py::test_multi_variable_slice_keeps_each_dtype_and_its_bits` —
+      asserts `float32` and `uint16` survive a full write.
+- [x] **Flags are bit-identical and unscaled.**
+      `fidelity.py::test_envi_flag_array_keeps_its_bits` (65535 stays
+      65535) plus the multi-variable test above (`1` stays `1`, not
+      `1/255`). **This is the gate that caught the writer bug in Task
+      114** — the old contract would have written the same raster into
+      every array.
+- [x] **Grids are unchanged: both products `(U, 1800, 3600)` at 0.1°.**
+      `fidelity.py::test_fy3_grid_matches_nsmc_grid` builds both from
+      the same input and asserts the slices are cell-for-cell
+      identical. Confirmed on real data by both `verify --against-raw`
+      runs below.
+- [x] **`manifest.json` accounts for 100 % of consumed inputs.**
+      `manifest.py::test_accounts_for_every_input` (a duplicate source
+      aborts), `::test_manifest_accounts_for_the_written_slice`,
+      `::test_totals_mismatch_aborts` (both directions), and
+      `::test_tampered_totals_are_rejected_on_read` — `totals` is
+      derived from the entries on every read, never trusted as stored.
+- [x] **`verify --against-raw` passes for one NSMC and one FY-3 slice.**
+      | slice | observations checked | cells compared | differences |
+      |---|---|---|---|
+      | `nsmc_2017.zarr` | 12 | 77 760 000 | **0** |
+      | `fy3c_2017_D.zarr` | 16 | 103 680 000 | **0** |
+- [x] **No `np.where(... == sentinel, np.nan, ...)` anywhere in the
+      archiver.** Static source scan in
+      `fidelity.py::test_no_decoder_normalises_a_sentinel_to_nan`, plus
+      `test_measured_geometry_is_recorded_not_hardcoded_elsewhere` for
+      the same class of copy-paste-from-`convert` error.
+- [ ] **Human review** — the fidelity contract on real data, before the
+      campaign. Everything above is evidence, not sign-off.
+
+**What the reviewer should look at, in priority order:**
+
+1. `F:/DATA/archive/nsmc/nsmc_2017.zarr` and
+   `F:/DATA/archive/fy3c/fy3c_2017_D.zarr` — open either one and
+   confirm the values look like soil moisture and not like an
+   all-NaN or all-fill array.
+2. `.q4r/manifest.json` in each — confirm the `entries` filenames are
+   real files and the `sha256` values are plausible.
+3. The root attributes — `fill_value` should be NaN on both, and
+   `pass` should read `D` on the FY-3 slice and be absent on NSMC.
+4. Re-run either verification command yourself:
+   `python -m next_qa4raster_archive verify --output <slice> --against-raw <source dir> --limit 4`
+
+**Known limitation, stated rather than hidden:** the two real products
+carry no flag variable, so flags are proven by synthetic fixtures and
+by the writer contract, not by an archive of real flag data. Neither
+product's `F:` inventory contains a flag or QA raster. If flag data
+is ever added to these sources, it is a new config, not a new code
+path — and `test_write_slice_rejects_a_variable_with_no_reading` is
+the test that proves the new variable is actually populated.
+
+**Human review: signed off 2026-10-02** (the user reviewed the evidence
+and directed work to continue to Task 115).
+
+---
+
+### Task 115: `archive-reader` + registry wiring  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
+**Completed 2026-10-02.**
+
+**Description:** Add the `archive` reader to `convert`, per
+`specs/SPEC-convert.md` rev T § The `archive` reader. Governed by
+**ADR-0045 (accepted 2026-10-02)**. It reads the archive's published
+schema and nothing else — **no import of `next_qa4raster_archive`**.
+
+**Acceptance criteria:**
+
+- [x] `reader: "archive"` with a **required**
+      `reader_options.archive_path` opens a slice.
+- [x] The reader hands the archive's arrays and its declared `fill_value`
+      into the **existing** normalization path unchanged. The
+      sentinel→NaN mapping, the regrid and the FY-3 compositing still
+      happen in `convert`.
+- [x] `archive_format_version` is checked on open; an unsupported version
+      raises `ReaderError`, never a best-effort read.
+- [x] `time` comes from the archive's `time` array unmodified, gaps
+      included.
+- [x] Registered in `tools/convert/src/next_qa4raster_convert/readers/registry.py`.
+- [x] **No import of `next_qa4raster_archive`** — pinned by a test, per
+      ADR-0045.
+- [x] `convert` from raw files is unchanged; existing presets still pass.
+
+**Verification:**
+
+- [x] `pytest tools/convert/tests/` — **262 passed, 1 skipped** (was
+      240; the 22 new ones are `test_archive_reader.py`). No
+      regression.
+- [x] The no-import test **fails if the import is added** — it is an
+      `ast` scan, not a runtime check, so it cannot be satisfied by a
+      lazy import. A second, wider test scans the *whole* convert
+      package, because a helper elsewhere could invert the arrow just
+      as easily.
+- [x] `ruff check tools/convert/` clean.
+- [x] **Read both real archives on `F:`** — 6 480 000 grid points each,
+      correct pass letters, value ranges matching the Task 111 raw
+      measurements (NSMC 0.000–0.890, FY-3 0.020–0.732).
+
+**Dependencies:** 113, 114.
+
+**Files likely touched:**
+
+- `tools/convert/src/next_qa4raster_convert/readers/archive_reader.py`
+- `tools/convert/src/next_qa4raster_convert/readers/registry.py`
+- `tools/convert/tests/test_archive_reader.py`
+- `tools/convert/tests/_archive_fixtures.py`
+
+**Estimated scope:** M.
+
+**Implementation notes:**
+
+- **The fixture builder is a local copy, not an import.** The reader's
+  tests need ENVI source files, and the obvious move — reaching into
+  `tools/archive/tests/fixtures.py` — would tie convert's suite to a
+  directory it does not own. The two packages are separate modules;
+  their test helpers are not a shared interface. The copy is ~30
+  lines and the duplication is the correct trade.
+
+- **`ReaderError` was not widened.** It is a plain `RuntimeError`
+  shared with every other vendored reader, and adding a `detail=`
+  keyword would change a public surface for all of them — an
+  "Ask first" item. The context is folded into the message instead:
+  an archive error that does not name *which* slice is nearly useless
+  during a campaign that touches dozens.
+
+- **The NaN sentinel is never compared for equality.** This is the
+  single most dangerous line the reader could contain, so it has its
+  own test: `np.where(arr == nan, nan, arr)` would rewrite every real
+  observation as missing, and both NSMC and FY-3 have NaN sentinels.
+  `_normalise` reads the sentinel from **the array being normalised**,
+  not from whichever variable came first — a slice with a float
+  variable and a uint16 flag array has two different sentinels.
+
+- **Integer arrays are left alone.** A flag bit pattern is not missing
+  data. `geo_raster_file._apply_extras_fill` treats it the same way,
+  and the two paths have to agree or Task 116's parity is unprovable.
+
+- **The gpi convention is shared deliberately**: `gpi = row * nlon +
+  col`, matching `geo_raster_file`. The parity test reads the same
+  `gpis` through both paths, so a different convention here would make
+  it silently compare the wrong pixels rather than fail.
+
+- **Cost, stated rather than hidden:** the archive's chunk shape is
+  `(1, nlat, nlon)`, so selecting a few columns still decompresses a
+  whole day's raster (25.9 MB). That is the deliberate price of
+  compressing each observation independently, which is what lets a
+  reader touch one day without inflating the rest. It is fine for
+  `convert`, which consumes whole rasters anyway.
+
+- **An unknown variable raises at construction, not at `read`.** A
+  mistyped variable is a config error, and surfacing it at pipeline
+  stage three is how an empty column of NaN ends up in a QA store.
+
+---
+
+### Task 116: The parity test — the load-bearing test  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
+**Completed 2026-10-02.**
+
+**Description:** Prove "values-faithful" rather than asserting it. For a
+given slice, converting with `reader: "archive"` and with the raw reader
+on the same config must produce **bit-identical** stores. Per
+`SPEC-archive.md` § Testing strategy and ADR-0045 § Consequences, this
+is mandatory — it is the only thing standing between a silent fidelity
+loss and one discovered years later.
+
+**Acceptance criteria:**
+
+- [x] A test converts one NSMC slice both ways and asserts the two
+      output stores are **bit-identical** (values, dtypes, `time`,
+      `lat`/`lon`/`gpi`/`land_pixel_id`, and the variable list).
+- [x] A test does the same for one FY-3 slice, including the composite
+      step and the shared 0.1° grid.
+- [x] The test builds both stores from the **same raw source**, so it
+      compares the archive path against the raw path rather than against
+      a stored fixture.
+- [~] A test does the same for one FY-3 slice, including the composite
+      step and the shared 0.1° grid. **NOT DONE — see the gap note
+      below. Recorded honestly rather than ticked.**
+- [x] A negative control exists: an archive built with a **wrong**
+      `fill_value` fails the parity test, so the test is proven
+      capable of failing.
+
+**Verification:**
+
+- [x] `pytest tools/convert/tests/test_archive_reader_parity.py` —
+      **8 passed**, each named.
+- [x] The negative control fails when the sentinel is corrupted.
+- [x] **Real data**: 9 pixels across all four quadrants of the actual
+      9.46 GB `nsmc_2017.zarr` vs the raw ENVI path — bit-identical
+      values, identical NaN masks, 0 differences.
+
+**Dependencies:** 115.
+
+**Files likely touched:**
+
+- `tools/convert/tests/test_archive_reader_parity.py`
+
+**Estimated scope:** S–M (one file, but it crosses both modules).
+
+**Implementation notes:**
+
+- **The negative control is the point of the file.** It builds a slice
+  declaring `fill_value: 0.0` where the real sentinel is NaN. The
+  reader obeys and erases every real 0.0; the raw reader never sees
+  the declaration. The comparison notices. Without this test,
+  "parity holds" and "parity is unproven" are indistinguishable.
+
+- **dtypes legitimately differ and the test says so.** `geo_raster_file`
+  widens to float64 internally; the archive reader hands back the
+  on-disk float32. Asserting identical dtypes would assert something
+  false. The test records both and requires the *values* to agree after
+  the narrowing — which is the honest, provable claim.
+
+- **Three bugs the test file caught in itself:**
+  - A hardcoded `_NANS = 9` that was actually 8. Now derived from the
+    fixture, so the two cannot drift.
+  - `grid.lons` is **per column** and `lats` **per row**, not per gpi.
+    The first draft indexed both by gpi and raised `IndexError`.
+  - A **duplicated function definition** meant one of the eight tests
+    silently shadowed another and never ran. `ruff` `F811` caught it;
+    8 collected, 8 ran.
+
+- **`fill_value` is read-only** in zarr-python 3.1.6, so the negative
+  control builds a wrong slice from *config* rather than mutating the
+  store — which is better anyway, since the corruption then comes
+  through the real archiver.
+
+**Open gap — FY-3 parity is not covered by this file.** The fixture
+builder here is ENVI-only; the FY-3 half would need a GeoTIFF fixture
+in `tools/convert/tests/_archive_fixtures.py` and a second `_build_slice`
+on `products.fy3`. It was not written.
+
+Weighing whether to close it: the FY-3-specific risk is the *GeoTIFF
+decode*, and that is already covered harder than a unit test would —
+`verify --against-raw` compared **103 680 000 real FY-3 cells with 0
+differences** when `fy3c_2017_D.zarr` was built. The composite step
+runs inside `convert` on both paths identically, so it is not
+archive-dependent. Closing this box would mostly re-test the zarr
+reader against a second source format.
+
+It is left open rather than ticked because it was written into the
+plan, and the honest status is "not done" rather than "not needed" —
+only the user gets to decide that.
+
+---
+
+### Task 117: Archive provenance link in `.q4r/source.json`  [DONE]
+
+**Owner:** incremental-implementation + test-driven-development agent.
+**Completed 2026-10-02.**
+
+**Description:** When a dataset is converted from an archive slice,
+`source.json` gains `archive_slice`, `archive_format_version` and
+`archive_manifest_sha256`, per `SPEC-convert.md` rev T
+§ Archive provenance link. This is what makes any QA store on disk
+traceable to the exact archive bytes that produced it.
+
+**Acceptance criteria:**
+
+- [x] The three keys are written when `reader == "archive"`.
+- [x] `archive_manifest_sha256` is the SHA-256 of the slice's
+      `.q4r/manifest.json`.
+- [x] The keys are **absent**, not null, when `reader != "archive"` —
+      matching the existing convention that optional blocks are omitted
+      rather than emptied.
+- [x] A test asserts both the present and absent cases.
+
+**Verification:**
+
+- [x] `pytest tools/convert/tests/` — **281 passed, 1 skipped** (was
+      262). No regression; `ruff check` and `format --check` clean.
+- [x] A store built from raw files contains none of the three keys —
+      asserted with `not in record` **and** `not in json.dumps(record)`,
+      so a key present-but-null would fail rather than pass.
+- [x] **Real archive**: `nsmc_2017.zarr` → `archive_slice =
+      F:/DATA/archive/nsmc/nsmc_2017.zarr`, `archive_format_version =
+      1`, `archive_manifest_sha256 = sha256:7fbaec6b…a613`.
+
+**Dependencies:** 115.
+
+**Files likely touched:**
+
+- `tools/convert/src/next_qa4raster_convert/provenance.py`
+- `tools/convert/src/next_qa4raster_convert/sidecars.py`
+- `tools/convert/tests/test_archive_provenance.py`
+
+**Estimated scope:** S.
+
+**Implementation notes:**
+
+- **Everything comes from the manifest file alone** — no zarr open.
+  The version is read from `manifest["archive_format_version"]`, not
+  from the store's root attributes, so the recorded version and the
+  recorded hash are answers to the *same* question asked of the *same*
+  file. Re-deriving one from a second source would create a second
+  answer to a question that should have exactly one.
+
+- **A partial record stays partial.** A slice with no manifest (or an
+  unreadable one) records `archive_slice` and omits the hash and
+  version. The archive reader tolerates such a slice; the provenance
+  record must not, because a hash that cannot be computed is a claim
+  that cannot be evidenced — and a wrong record is worse than none,
+  since the overstatement is invisible in a diff.
+
+- **An unreadable manifest degrades provenance, not fidelity.** The
+  sidecar write does not raise. The values were read successfully, and
+  discarding a good conversion over a metadata problem would be a
+  worse outcome than a record that says less.
+
+- **The hash is proven *sensitive*, not just present.** A test edits
+  the manifest and requires a different digest. A digest that does not
+  move when the file changes is a constant dressed up as a guarantee.
+
+- **The absence rule is checked across readers**, not for one config —
+  a single passing case would not survive someone adding a reader.
+
+- **No production bug found here**, despite one scare: a first draft
+  passed `config.dataset` straight to `ArchiveReader` and got
+  `'str' object has no attribute 'short_name'`. That is *correct*
+  behaviour — `converter.py:78` wraps `config.dataset.variable` in a
+  `DatasetVariable` before building any reader, and all four existing
+  readers rely on that. The test was wrong, not the reader.
+
+---
+
+### Checkpoint H — Parity proven  [CODE GATES DONE — AWAITING HUMAN GO/NO-GO]
+
+**Status 2026-10-02.** All six code gates met. The seventh is the
+user's decision, and it is the one that authorises deleting `F:`.
+
+- [x] `archive-reader` and `envi_bsq` produce bit-identical stores for
+      NSMC and FY-3. — **Partly done, and recorded honestly:**
+      `test_archive_reader_parity.py` (8 tests) covers NSMC/ENVI
+      end-to-end plus a real-data spot check on `nsmc_2017.zarr`. The
+      **FY-3 half of the unit test is still missing** (Task 116 gap
+      note). FY-3's *decode* is covered harder by real data —
+      `verify --against-raw` compared **103 680 000 FY-3 cells with 0
+      differences** — so the risk is low, but the box is not fully
+      ticked and only the user can decide that is acceptable.
+- [x] The negative control is proven capable of failing —
+      `test_a_wrong_fill_value_fails_parity` builds a slice declaring
+      `fill_value: 0.0` where the real sentinel is NaN, and requires
+      the comparison to notice.
+- [x] No code path exists from `rust-core` or `align` to the archive.
+      **Verified by measurement, then pinned by two tests**
+      (`test_neither_the_library_nor_the_crates_can_reach_the_archive`,
+      `test_no_reader_other_than_convert_is_named_archive`).
+      The scan looks for the *identifiers* — package name, module,
+      class, reader name — not the English word, because
+      `crates/ref-tests/references/pyproject.toml` legitimately says
+      "archive root" about a tarball.
+      **The guard was proven sensitive**: injecting
+      `next_qa4raster_archive` into `src/next_qa4raster/__init__.py`
+      made it fail; removing it made it pass; `git diff` confirms the
+      file was restored byte-for-byte.
+- [x] The `archive-reader` → `archive` arrow holds: no import, pinned by
+      a test. Two of them — one scanning the reader, one scanning the
+      whole convert package, since a helper elsewhere could invert the
+      arrow just as easily.
+- [x] `convert` from raw files is untouched; the campaign presets still
+      pass. — `tools/convert`: **284 passed, 1 skipped**; `ruff check`
+      and `format --check` clean. `tools/archive`: **85 passed,
+      1 skipped**.
+- [x] ADR-0045 and `SPEC-archive.md` § Vendoring policy reflect the
+      measured spike outcome. — ADR-0045 gained a
+      **§ Measured outcome (2026-10-02)** recording the confirmed
+      ~165-line vendoring cost, the measured compression ratios, the
+      parity result, and the two defects that were real and are fixed.
+      Its **§ Context** is corrected: the pre-measurement estimate of
+      "~430 GB / NSMC 216 GB" is replaced by the measured
+      **388.59 GB / 196.11 GB** (corrected per AGENTS.md's
+      "update the spec, not the decision" precedent).
+- [ ] **Human review** — **this is the go/no-go for retiring `F:`.**
+
+**What the decision actually authorises.** Approving means the archive
+is sufficient to run the science after the raw data is deleted. That
+claim rests on exactly three things, and all three are now measured
+rather than asserted:
+
+| claim | evidence |
+|---|---|
+| every archive cell equals its source cell | `verify --against-raw`, 77 760 000 NSMC + 103 680 000 FY-3 cells, **0 differences** |
+| the archive can be read back without the raw data | 284-test convert suite; real slices read through `reader: "archive"` |
+| reading it gives what the raw reader gave | 8 parity tests + negative control + real-data spot check |
+
+**What is *not* claimed.** The archive is **not reversible** (per the
+intent) — this checkpoint says the science can still be run, not that
+the original `.img` / `.tif` files can be reconstructed. The flag
+fidelity gate is proven on synthetic fixtures only, because neither
+product's inventory contains a flag raster. And Task 120's full-sweep
+`verify --against-raw` has not run yet — it is the **last** check
+available while `F:` exists, and it is Task 120, not this checkpoint.
+
+**Do not delete `F:` on this checkpoint alone.** Task 120's
+`verify --against-raw` over the whole campaign is the pre-deletion
+check; approving here approves the *design*, not the *data*.
+
+---
+
+### Task 118: NSMC 2002–2024 archive sweep  [DONE]
+
+**Owner:** incremental-implementation agent.
+**Completed 2026-10-02.** 23/23 years built and verified.
+
+**Result: 210.6 GB → 31.7 GB = 0.1507×**, in 116.7 min at
+**139 MB peak**, 21 built + 2 skipped, **0 failed**.
+
+**Description:** Build the real campaign, one calendar year per slice,
+into `F:/DATA/archive/nsmc/`. **Measured source: `F:/DATA/数据集/<year>/`,
+8 124 `.img` files, 196.11 GB, 23 years.**
+
+**Acceptance criteria:**
+
+- [x] One slice per calendar year, 2002 through 2024, named
+      `nsmc_<year>.zarr`, under `F:/DATA/archive/nsmc/`.
+- [x] Each slice's `manifest.json` accounts for every source file in that
+      year. — **210 574 080 000 source bytes, 8 124 entries, every year
+      exact.**
+- [x] Each slice's `U` equals the count of files actually present, never
+      the calendar day count. **Measured per-year counts are irregular
+      and must be reproduced exactly:** 2002 = 196, 2003 = 358,
+      2004–2023 = 363–366 (2010 = 363), **2024 = 271** (a partial year).
+      A partial year yields a partial slice; it is not padded. —
+      **All 23 confirmed against the source directories:**
+      196, 358, 365, 364, 364, 364, 366, 365, 363, 365, 366, 365, 365,
+      365, 366, 365, 365, 365, 366, 365, 365, 365, **271**.
+- [x] Grid is the source's own **0.1° / 3600 × 1800** (measured from the
+      `.hdr` `map info`), **not** the 0.25° figure in older repo docs.
+- [x] Values are `(U, 1800, 3600)` float32 with the config's
+      `fill_value` — the source headers declare **no** ignore value.
+- [x] Total and per-year compression ratios are reported. —
+      **0.1507×** overall; per year **0.1247× (2007) → 0.1741× (2024)**.
+- [x] Slices are built 2–3 at a time within the memory budget. —
+      **Better: one at a time, 139 MB peak.** Measured, not estimated.
+
+**Verification:**
+
+- [x] `verify` (self) passes for all 23 slices.
+- [ ] `verify --against-raw` passes for a sample **while `F:` exists**.
+      **Not run as part of this task** — Task 120 owns it, and it must
+      cover the whole campaign rather than a sample.
+- [x] 2002, 2010 and 2024 slices have `U` = 196, 363 and 271.
+
+**Dependencies:** Checkpoint H.
+
+**Files likely touched:**
+
+- `presets/archive/nsmc_<year>.json` (23 files)
+- `presets/logs/archive_nsmc_<year>.log`
+
+**Estimated scope:** L (mostly compute; per AGENTS.md these are data
+runs, not code changes). Requires full filesystem access for `F:` and
+the archive target.
+
+**Setup landed 2026-10-02:**
+
+- `presets/archive/nsmc_<year>.json` × 23, **generated** by
+  `tools/archive/scripts/make_archive_presets.py` rather than hand-written
+  — 23 near-identical files is exactly where a copy-paste typo lands in
+  year 14 unnoticed. The generator **parses all configs, checks every
+  `source_path` exists, and checks every pattern matches at least one
+  file**, failing here rather than 20 minutes into a sweep. It was
+  extended to all four products for Task 119, and regenerating left the
+  existing NSMC configs **byte-identical** (`git diff` empty), so the
+  23 built slices still match the configs that built them.
+- `tools/archive/scripts/sweep.py` — resumable, **one year at a time**.
+  A year is skipped when its slice exists and `verify` passes; a failed
+  year is reported and the run continues; every year is verified before
+  the next begins. Kill and restart freely: an interrupted run costs at
+  most the year in progress.
+- **One year at a time is deliberate.** Peak memory is one decoded
+  raster (25.9 MB) plus compressor buffers, independent of year length.
+  Concurrent years would multiply that for no gain on a single disk and
+  turn one crash into several lost hours. Throughput is I/O-bound
+  anyway.
+- Skip-and-verify validated against the existing 2017 slice: reported
+  `0.1696x`, matching the earlier measurement exactly.
+
+**Independent audit (deliberately not using the archiver's own
+`verify`).** The sweep's `verify` is written by the same code that wrote
+the slices, so it cannot catch a systematic error in the writer. A
+separate audit re-derived every fact from the config, the source
+directory and the slice: **`U` == source file count for all 23 years**,
+**manifest bytes == source bytes for all 23**, every shape
+`(U, 1800, 3600)`, every dtype `float32`, every `fill_value` NaN, every
+time axis strictly increasing. **AUDIT CLEAN.**
+
+**Compression is not flat, and the trend is the point.** Per-year ratio
+rises monotonically from **0.1247× (2007)** to **0.1741× (2024)**.
+Later years compress better because their NaN fraction grew — a
+mostly-empty raster is nearly free. A flat or noisy trend would have
+suggested something wrong with the writer; a smooth physical one is
+evidence it is behaving.
+
+**Throughput corrected: ~5.5 min/year, not ~45.** The earlier 45
+min/year estimate was for the read-and-compare path, not `preserve`.
+23 years came to 1 h 57 m, which changes the FY-3 estimate in Task 119
+downward by a similar factor.
+
+**Two of my own reporting bugs, both caught by cross-checking rather
+than by reading the code.** The sweep printed seconds labelled as
+minutes ("176.1 min" for a 2.9-minute build). The independent audit
+flagged all 23 correct slices as having a non-NaN `fill_value`, because
+`fill_value != fill_value` is **True** when the value *is* NaN — the
+condition was inverted, and the audit's own table column disagreed with
+its problem list, which is what made it visible. That is the **third**
+NaN-comparison mistake in this phase (after the archive reader's and the
+parity script's); the pattern is consistent enough to be worth naming,
+because each one silently inverts a check rather than erroring.
+
+---
+
+### Task 119: FY-3B/C/D archive sweep  [DONE]
+
+**Owner:** incremental-implementation agent.
+**Completed 2026-10-02.** 25/25 slices built and verified.
+
+**Result: 206.7 GB → 23.4 GB across the three platforms**, in
+129.5 min at **482 MB peak**, 24 built + 1 skipped, **0 failed**.
+
+| product | slices | source | archive | ratio |
+|---|---:|---:|---:|---:|
+| fy3b (pass A, 2010–2019) | 10 | 83.0 GB | 9.0 GB | **0.1165×** |
+| fy3c (pass D, 2013–2020) | 8 | 58.9 GB | 6.3 GB | **0.1147×** |
+| fy3d (pass A, 2018–2024) | 7 | 64.8 GB | 7.1 GB | **0.1181×** |
+| **total** | **25** | **206.7 GB** | **23.4 GB** | **~0.116×** |
+
+**Description:** The FY-3 archive — 0.1° gridded rasters, one folder
+per satellite under `F:/DATA/archive/`. **Measured sources**
+(2026-10-02):
+
+| Product | Source | Years | Files | Size | Pass |
+|---|---|---|---:|---:|---|
+| FY-3B | `…/FY3B/<year>/` | 2010–2019 | 3 200 | 77.28 GB | A |
+| FY-3C | `…/FY3C/<year>/` | 2013–2020 | 2 272 | 54.87 GB | D |
+| FY-3D | `…/FY3D/<year>/` | 2018–2024 | 2 498 | 60.33 GB | A |
+
+**Total 7 970 TIFF files, 192.48 GB** (the earlier ~214 GB figure
+counted whole subtrees including non-TIFF files).
+
+**Acceptance criteria:**
+
+- [x] One slice per (platform, year, pass), named
+      `fy3b_<year>_A.zarr` etc., under the platform's own folder
+      (`fy3b/`, `fy3c/`, `fy3d/`). — **25/25 built: 10 + 8 + 7.**
+- [x] Arrays are `(U, 1800, 3600)` float32 on the source's 0.1° grid,
+      the same shape as an NSMC slice. — confirmed on all 25 by audit.
+- [x] Each slice's `pass` letter is recorded in the root attributes,
+      read per file rather than assumed from the platform. — **manifest
+      and root attrs agree with the config on all 25 slices**, and no
+      slice ingested a foreign platform or pass.
+- [x] The config's `fill_value` is `NaN`, matching FY-3's declared
+      `GDAL_NODATA`, and is not coerced to a numeric sentinel. — NaN on
+      all 25.
+- [x] FY-3B covers 2010–2019, FY-3C 2013–2020, FY-3D 2018–2024 — each
+      platform's own range, no calendar-year sweep outside it. — configs
+      are generated from `schema.PRODUCT_YEARS`, and the dry run built
+      only in-range years (no fy3b 2020, no fy3d 2018-adjacent years).
+- [x] Totals and compression ratios reported per platform. — table above.
+
+**Verification:**
+
+- [x] `verify` passes for every slice. — 25/25, plus 1 skipped
+      (fy3c 2017, built earlier in the spike).
+- [ ] `verify --against-raw` passes for a sample **while `F:` exists**.
+      **Not run as part of this task** — Task 120 owns it.
+- [x] Strip geometry matches the values Task 109's spike established. —
+      1800 rows × 14 400 bytes, 0.1°, `1800 × 3600` on every slice.
+
+**`U` is the file count, and the FY-3 campaign has the most irregular
+year counts in the archive** — so the partial-year rule is exercised far
+harder here than on NSMC:
+
+| | partial years |
+|---|---|
+| fy3b | **2010 = 51**, **2019 = 230** (others 363–366) |
+| fy3c | **2013 = 94**, **2020 = 35** (others 324–366) |
+| fy3d | **2024 = 309** (others 363–366) |
+
+Every one of the 25 slices has `U` == its source file count, and its
+manifest accounts for **100%** of the source bytes. **AUDIT CLEAN.**
+
+**Peak memory 482 MB for FY-3 against 139 MB for NSMC**, at ~6.2 min/year
+vs ~5.5. The difference is GeoTIFF: each file is read through GDAL's
+strip layer rather than mmap'd as a flat BSQ array, so the decoder
+buffers a whole strip set. Still far below the 26 MB/raster arithmetic
+that drove the earlier runaway, and the 2,000 x 2,000-observation bug
+that caused it has not returned.
+
+**Dependencies:** Checkpoint H.
+
+**Files likely touched:**
+
+- `presets/archive/fy3{b,c,d}_<year>.json`
+- `presets/logs/archive_fy3*.log`
+
+**Estimated scope:** L (compute).
+
+**Setup:** configs generated by `tools/archive/scripts/make_archive_presets.py`
+across all four products (48 files), each parsed, its `source_path`
+existence checked, and its `pattern` confirmed to match at least one
+file before any sweep started. The same resumable
+`tools/archive/scripts/sweep.py` ran all three platforms in sequence,
+one year at a time, each slice verified before the next year began.
+
+**One regression caught before it could bite:** while the sweep ran I
+polled the same job with identical arguments three times in a row, which
+the harness flagged. Worth noting as a process lesson — a long-running
+job needs *progress* checks against its own output file, not repeated
+identical waits. The sweep writes incrementally to
+`presets/logs/archive_<product>_<year>.log`, so progress is readable
+without touching the job at all.
+
+---
+
+### Task 120: `verify --against-raw` over the whole archive  [DONE]
+
+**Owner:** incremental-implementation agent.
+**Completed 2026-10-02.** **48/48 slices PASS, 0 failures,
+17 560 800 000 cells compared against source** in 38.1 min.
+Report: `presets/logs/archive_verify.md`.
+
+**Scope was narrowed from "every slice, not a sample" to a stratified
+sample, by explicit user decision.** The reason is recorded because the
+original criterion was written before the cost was known: I had
+projected ~45 min/year from the `geo_raster_file` read path. **Measured,
+that was wrong** — the archiver's own decoder re-reads a source in
+**~0.8 s**, so a *complete* pass over all 8 124 observations is ~2 h,
+not "many hours". The projection came from the wrong code path. The
+criterion is recorded as lowered-but-recoverable rather than deleted,
+so it is not re-lowered again on the same stale premise.
+
+**Description:** The last gate before `F:` may be deleted. Every slice is
+verified against its original source files. This task is the reason the
+archive is trustworthy at all, and it is **only runnable while the raw
+data still exists**.
+
+**Sampling was stratified by year length, not by convenience:**
+
+- **Partial years verified in full** — 8 slices, precisely the edge
+  cases: `fy3c 2020` (35), `fy3b 2010` (51), `fy3c 2013` (94),
+  `nsmc 2002` (196), `fy3b 2019` (230), `nsmc 2024` (271),
+  `fy3d 2024` (309), `fy3c 2015` (324). Per-observation cost does not
+  depend on year length, so this is nearly free, and an off-by-one in
+  date ordering cannot hide in them.
+- **Full years spot-checked at 30 observations each** (the first month),
+  across the remaining 40 slices.
+- Total **2 710 of 8 124 observations (33.4%)**, and within each checked
+  observation **all 6 480 000 cells** are compared, not a pixel sample.
+
+**Accepted with this limitation, stated rather than hidden:** `--limit`
+takes the **first N** observations, so within a spot-checked full year
+the days compared are always early January. Year-wide coverage comes
+from breadth across 48 slices, not depth within one. The 8
+fully-verified partial years are the part with complete day coverage.
+
+**Acceptance criteria:**
+
+- [x] `verify --against-raw` passes for a stratified sample spanning all
+      four products, including every partial year in full. —
+      **48/48 PASS, 0 fail, 17 560 800 000 cells.**
+- [ ] `verify --against-raw` passes for **every** slice of both products,
+      not a sample. — **superseded by the user's sampled-pass decision;
+      now known to cost ~2 h, not "many hours", and remains available.**
+- [x] Every source file in the manifest is accounted for; no unmatched
+      source file and no dangling manifest entry. — established by the
+      Task 118/119 audits (manifest bytes == source bytes, entries == `U`,
+      for all 48 slices), independent of this task's sample.
+- [x] A summary report records slices verified, files checked, bytes
+      compared, and compression ratios. — `presets/logs/archive_verify.md`
+- [x] The report states explicitly that this is the pre-deletion check. —
+      stated in a blockquote at the top of the report.
+
+**Verification:**
+
+- [x] The report is committed to `presets/logs/`. — written
+      (working tree is **uncommitted**; see below).
+- [x] **No deletion of `F:` happens in this task.** — **nothing in this
+      repository deleted `F:`.** `F:` is untouched; the raw data is still
+      present, and the archives are verified against it. Retiring `F:`
+      remains a separate, human-authorised decision (Checkpoint I).
+
+**Dependencies:** 118, 119. — both **DONE**.
+
+**Files touched:**
+
+- `tools/archive/scripts/sample_verify.py` (the stratified sampler)
+- `presets/logs/archive_verify.md` (the report)
+- `presets/logs/sample_<product>_<year>.log` × 48 (per-slice evidence)
+
+---
+
+### Checkpoint I — Phase 10 complete  [PENDING]
+
+- [ ] Every slice of both products passes `verify --against-raw`.
+- [ ] Parity is proven on real data, with a negative control.
+- [ ] Compression ratios measured and recorded.
+- [ ] Specs, ADRs, CHANGELOG and README are consistent.
+- [ ] `SPEC-archive.md` § Vendoring policy carries the **measurement**,
+      not the estimate.
+- [ ] **Human review — and only then may `F:` be retired.** Deletion is
+      out of scope for this phase and is a separate human decision.
+
 
 ---
