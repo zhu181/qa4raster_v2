@@ -10647,14 +10647,47 @@ now warn and match nothing.
   products, and the ragged-strip machinery is gone from Tasks 111,
   113, 114 and Checkpoint G.
 
-- **The NSMC grid was wrong in the repo too.** `presets/README.md` and
-  `docs/performance-envelope.md` call it 0.25°; the headers declare
-  `samples = 3600`, `lines = 1800`, `map info … 0.1, 0.1`. It is
-  **0.1°**. Harmless for the QA pipeline (which regrids to SMAP 9 km
-  anyway) but fatal for archive sizing, which preserves the native
-  grid. Those two docs are now stale on this point and should be
-  corrected; filed here rather than silently edited because they are
-  not this phase's files.
+- **The NSMC grid was wrong in the repo too.** Filed here as "`presets/
+  README.md` and `docs/performance-envelope.md` call it 0.25°". **The
+  file attribution was wrong, and checking beat assuming.**
+
+  Neither file contains a 0.25° claim — grepped for `0.25`, `°`,
+  `grid`, `3600`, `1800` before touching either. What they actually
+  carry is unrelated: `performance-envelope.md` holds the *convert*
+  memory model (`936 + 74.2·T` MB for NSMC, `397 + 62.7·T` for FY-3)
+  and `presets/README.md` lists preset names. Both are correct.
+
+  The claim that *does* exist is in **ADR-0031 § Context**, the
+  ADR-0031 handoff note, and this task file's own Task-87-era prose.
+  ADR-0031's **§ Context is corrected** (2026-10-02) with the measured
+  3600 × 1800 at 0.1° and the note that the error understated the
+  difference by 6.25x in cell count. The **decision** is untouched: NSMC
+  still differs from SMAP's grid, so the regrid step is still required.
+
+  The **live configs were already right** and were checked first,
+  because that is where a wrong grid would actually bite:
+  `presets/convert/nsmc_2017.json` and `fy3c_2017.json` both declare
+  `n_cols: 3600, n_rows: 1800, dx: 0.1, dy: 0.1`. So the claim was
+  prose-only, not a live misconfiguration.
+
+  **Two live findings from that check, neither of which I changed** —
+  both are scientific decisions that belong to the user:
+
+  - `presets/convert/nsmc_2017.json` declares
+    **`valid_range: [0.0, 0.7]`**, and the real data reaches
+    **0.904835**. Measured on 12 observations of `nsmc_2017.zarr`:
+    **4 922 of 18 856 476 finite cells (0.026%) exceed 0.7** and would
+    be mapped to NaN by the convert path. Defensible — >0.7 volumetric
+    is physically implausible and likely a retrieval artifact — but it
+    is a real data-discarding decision that should be deliberate.
+    22 of 82 convert presets declare a `valid_range`; the SMAP ones use
+    `[0.0, 1.0]`, which is the correct m3/m4 bound. FY-3 presets declare
+    none.
+  - The same preset declares **`fill_value: -9999.0`** while the NSMC
+    headers declare **no ignore value** and the pixels are NaN. Measured:
+    **0 cells** in the sample equal `-9999.0`, so it is inert — but it
+    asserts a sentinel that does not exist. The FY-3 preset correctly
+    uses `null`. Harmless today, misleading to the next reader.
 
 - **The two sentinels differ, and `-9999` is wrong for both.** FY-3
   declares `GDAL_NODATA = "nan"`. NSMC's `.hdr` declares **nothing** —

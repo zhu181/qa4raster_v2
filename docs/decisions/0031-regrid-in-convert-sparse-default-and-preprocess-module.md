@@ -20,6 +20,13 @@ with:
 
 - **SMAP L3 SPL3SMP_E** — 9 km EASE-Grid 2.0, gridded.
 - **NSMC / ESA CCI** — 0.25° lat/lon, gridded.
+  **Corrected 2026-10-02: NSMC is 0.1°, not 0.25°.** Measured from the
+  source `.hdr` `map info` — 3600 × 1800 at 0.1°, which is what the
+  convert presets declare and what the archive ingests. The decision
+  below is unaffected: NSMC still differs from SMAP's grid, so the
+  regrid step is still required. Only the size of the difference was
+  wrong, and it was wrong in the direction that *understates* the work
+  by 6.25x in cell count. See `SPEC-archive.md` § Measured geometry.
 - **FY-3B/C/D MWRI** — daily GeoTIFF strips (WGS-84 3600×1800), gridded but on a *different* grid.
 - **ISMN** — point network (84 networks / ~34,814 sensors), no grid.
 

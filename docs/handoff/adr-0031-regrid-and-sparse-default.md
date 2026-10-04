@@ -26,7 +26,9 @@ The current `align.reference_driven` enforces strict grid equality
 via `array_equal(lat)` / `array_equal(lon)`, which fails immediately
 for every cross-dataset pair across the four real soil-moisture
 datasets (SMAP L3 SPL3SMP_E on 9 km EASE-Grid 2.0, NSMC / ESA CCI on
-0.25° lat/lon, FY-3 MWRI on WGS-84 3600×1800 daily strips, ISMN on
+0.1° lat/lon *(corrected 2026-10-02 from 0.25°; measured from the
+source `.hdr` `map info` — see ADR-0031 § Context)*, FY-3 MWRI on
+WGS-84 3600×1800 daily strips, ISMN on
 a sparse point network). ADR-0031 commits to four architectural
 moves that unblock cross-dataset validation: (1) `convert` re-grids
 every output onto the fixed SMAP 9 km EASE-Grid 2.0 target grid; (2)
