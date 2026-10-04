@@ -10,10 +10,20 @@ directory it does not own.
 Only the ENVI writer is needed here: the reader is tested against slices
 built from ENVI sources, and the GeoTIFF path is covered by the
 archiver's own suite.
+
+**That justification was wrong, and this file is the correction.** The
+archiver's suite tests the *archiver's* GeoTIFF decode. It cannot test
+whether `convert`'s two readers — `geo_raster_file` on the raw TIFF and
+`archive` on the slice — return the same values, because those are two
+different modules that the archiver knows nothing about. FY-3 parity
+was therefore unproven by unit test until
+`test_archive_reader_fy3_parity.py` was added; before that it rested on
+a real-data spot check alone.
 """
 
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 
 import numpy as np
@@ -58,3 +68,159 @@ def write_envi(directory: Path, name: str, array: np.ndarray) -> Path:
     ]
     (directory / f"{name}.hdr").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return img
+
+
+# --- GeoTIFF (FY-3) ---------------------------------------------------------
+
+#: TIFF field types. `(struct code, byte size)`.
+_TIFF_TYPES = {
+    1: ("B", 1),  # BYTE
+    2: ("s", 1),  # ASCII
+    3: ("H", 2),  # SHORT
+    4: ("I", 4),  # LONG
+    12: ("d", 8),  # DOUBLE
+}
+
+#: Tags the measured FY-3 files carry, and both decoders require.
+#: The archiver additionally needs 33550/33922 to verify the grid, and
+#: 42113 to confirm the declared no-data is the string "nan".
+_TAG_IMAGE_WIDTH = 256
+_TAG_IMAGE_LENGTH = 257
+_TAG_BITS_PER_SAMPLE = 258
+_TAG_COMPRESSION = 259
+_TAG_STRIP_OFFSETS = 273
+_TAG_SAMPLES_PER_PIXEL = 277
+_TAG_ROWS_PER_STRIP = 278
+_TAG_STRIP_BYTE_COUNTS = 279
+_TAG_PLANAR_CONFIG = 284
+_TAG_SAMPLE_FORMAT = 339
+_TAG_MODEL_PIXEL_SCALE = 33550
+_TAG_MODEL_TIEPOINT = 33922
+_TAG_GDAL_NODATA = 42113
+
+
+def write_geotiff(
+    directory: Path,
+    name: str,
+    array: np.ndarray,
+    *,
+    rows_per_strip: int = 1,
+    gdal_nodata: str = "nan",
+) -> Path:
+    """Write a single-band, uncompressed, strip-based GeoTIFF.
+
+    Written by hand with `struct` because both decoders under test parse
+    the IFD themselves and **rasterio is not a dependency of either**
+    (the archiver's dependency floor is zarr + numpy, pinned by its own
+    `test_forbidden_imports.py`). A fixture written with a library the
+    code cannot read would test nothing.
+
+    Modelled on the measured FY-3 files: little-endian `II`, magic 42,
+    one row per strip, `SampleFormat` 3 (IEEE float) at 32 bits, a
+    `ModelPixelScale` of 0.1 and a `ModelTiepoint` placing the origin at
+    (-180, 90), and `GDAL_NODATA` of `"nan"`.
+
+    `rows_per_strip=1` is the default deliberately: the real files are
+    1 800 strips for 1 800 rows, and a multi-strip layout is what makes
+    a transposed plane, a reversed strip order, or a row dropped between
+    strips visible. A single-strip fixture would hide all three.
+    """
+    array = np.ascontiguousarray(array, dtype=np.float32)
+    height, width = array.shape
+    n_strips = (height + rows_per_strip - 1) // rows_per_strip
+
+    # Per-strip payloads, in order.
+    strips: list[bytes] = []
+    for s in range(n_strips):
+        block = array[s * rows_per_strip : (s + 1) * rows_per_strip]
+        strips.append(block.astype("<f4").tobytes(order="C"))
+    strip_bytes = [len(b) for b in strips]
+
+    def entry(tag: int, type_: int, count: int, values: list | None) -> tuple:
+        """One 12-byte IFD entry, with its value inline when it fits.
+
+        `values=None` marks an entry whose contents are not known until
+        the file layout is -- the two strip arrays, patched below.
+        """
+        if values is None:
+            return (tag, type_, count, b"", b"", True)
+        code = _TIFF_TYPES[type_][0]
+        if type_ == 2:
+            payload = values[0].encode("ascii") + b"\x00"
+        else:
+            payload = struct.pack(f"<{count}{code}", *values)
+        if len(payload) <= 4:
+            return (tag, type_, count, payload.ljust(4, b"\x00"), payload, False)
+        return (tag, type_, count, b"", payload, True)
+
+    # Tags in ascending order, as the TIFF spec requires.
+    pending = [
+        entry(_TAG_IMAGE_WIDTH, 4, 1, [width]),
+        entry(_TAG_IMAGE_LENGTH, 4, 1, [height]),
+        entry(_TAG_BITS_PER_SAMPLE, 3, 1, [32]),
+        entry(_TAG_COMPRESSION, 3, 1, [1]),  # no compression
+        entry(_TAG_STRIP_OFFSETS, 4, n_strips, None),  # values filled below
+        entry(_TAG_SAMPLES_PER_PIXEL, 3, 1, [1]),
+        entry(_TAG_ROWS_PER_STRIP, 4, 1, [rows_per_strip]),
+        entry(_TAG_STRIP_BYTE_COUNTS, 4, n_strips, None),  # values below
+        entry(_TAG_PLANAR_CONFIG, 3, 1, [1]),  # chunky
+        entry(_TAG_SAMPLE_FORMAT, 3, 1, [3]),  # IEEE float
+        entry(_TAG_MODEL_PIXEL_SCALE, 12, 3, [0.1, 0.1, 0.0]),
+        entry(_TAG_MODEL_TIEPOINT, 12, 6, [0.0, 0.0, 0.0, -180.0, 90.0, 0.0]),
+        entry(_TAG_GDAL_NODATA, 2, len(gdal_nodata) + 1, [gdal_nodata]),
+    ]
+
+    header_size = 8
+    ifd_size = 2 + 12 * len(pending) + 4
+    cursor = header_size + ifd_size
+
+    # The strip arrays depend on where the strip data starts, and the
+    # strip data starts after the out-of-line values -- so the out-of-line
+    # block's *size* is settled first (it is fixed by the tag counts and
+    # types), then the strip offsets follow, then the payloads are built.
+    ifd_size = 2 + 12 * len(pending) + 4
+    out_of_line_size = sum(_TIFF_TYPES[t][1] * c for tag, t, c, _f, _p, needs in pending if needs)
+    strip_base = 8 + ifd_size + out_of_line_size
+    strip_offsets = []
+    running = strip_base
+    for payload in strips:
+        strip_offsets.append(running)
+        running += len(payload)
+
+    # Now that the strip offsets are known, build the real values and
+    # assign each out-of-line entry its offset *and* its 4-byte value
+    # field. Leaving the field empty writes an 8-byte entry, which
+    # shortens the IFD and shifts every subsequent offset.
+    values_for = {
+        _TAG_STRIP_OFFSETS: strip_offsets,
+        _TAG_STRIP_BYTE_COUNTS: strip_bytes,
+    }
+    layout: list[bytes] = []
+    cursor = 8 + ifd_size
+    for i, (tag, type_, count, _field, _payload, needs) in enumerate(pending):
+        if not needs:
+            continue
+        code = _TIFF_TYPES[type_][0]
+        payload = (
+            struct.pack(f"<{len(values_for[tag])}{code}", *values_for[tag])
+            if tag in values_for
+            else _payload
+        )
+        pending[i] = (tag, type_, count, struct.pack("<I", cursor), payload, True)
+        layout.append(payload)
+        cursor += len(payload)
+
+    out = bytearray()
+    out += b"II" + struct.pack("<HI", 42, header_size)
+    out += struct.pack("<H", len(pending))
+    for tag, type_, count, field, _payload, _ext in pending:
+        out += struct.pack("<HHI", tag, type_, count) + field
+    out += struct.pack("<I", 0)  # no next IFD
+    for payload in layout:
+        out += payload
+    for payload in strips:
+        out += payload
+
+    path = directory / f"{name}.TIFF"
+    path.write_bytes(bytes(out))
+    return path

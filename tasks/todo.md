@@ -11442,21 +11442,33 @@ loss and one discovered years later.
 - [x] The test builds both stores from the **same raw source**, so it
       compares the archive path against the raw path rather than against
       a stored fixture.
-- [~] A test does the same for one FY-3 slice, including the composite
-      step and the shared 0.1° grid. **NOT DONE — see the gap note
-      below. Recorded honestly rather than ticked.**
+- [x] **A test does the same for one FY-3 slice** — **landed 2026-10-02**
+      as `tests/test_archive_reader_fy3_parity.py`, **11 passed**. The
+      gap it closed is described below; it was recorded as `[~] NOT
+      DONE` rather than ticked until it actually existed.
 - [x] A negative control exists: an archive built with a **wrong**
       `fill_value` fails the parity test, so the test is proven
-      capable of failing.
+      capable of failing. — **two** controls, below.
 
 **Verification:**
 
 - [x] `pytest tools/convert/tests/test_archive_reader_parity.py` —
       **8 passed**, each named.
+- [x] `pytest tools/convert/tests/test_archive_reader_fy3_parity.py` —
+      **11 passed**, each named.
 - [x] The negative control fails when the sentinel is corrupted.
 - [x] **Real data**: 9 pixels across all four quadrants of the actual
       9.46 GB `nsmc_2017.zarr` vs the raw ENVI path — bit-identical
-      values, identical NaN masks, 0 differences.
+      values, identical NaN masks, 0 differences. Later extended to
+      **17 560 800 000 cells** in Task 120, 0 differences.
+- [x] **Mutation-proven, not just green.** Both decoders' strip-order
+      logic was deliberately broken in turn and the suite was required
+      to fail: **5 failures each**. The first attempt at this *missed*,
+      because the mutation was applied to `_read_geotiff_strip`, which
+      `read()` does not call — it calls `_read_geotiff_strip_columns`.
+      A mutation that lands off the executed path proves nothing, and
+      the miss was only visible because the restore was verified and
+      the second attempt was made deliberately.
 
 **Dependencies:** 115.
 
@@ -11499,17 +11511,74 @@ builder here is ENVI-only; the FY-3 half would need a GeoTIFF fixture
 in `tools/convert/tests/_archive_fixtures.py` and a second `_build_slice`
 on `products.fy3`. It was not written.
 
-Weighing whether to close it: the FY-3-specific risk is the *GeoTIFF
-decode*, and that is already covered harder than a unit test would —
-`verify --against-raw` compared **103 680 000 real FY-3 cells with 0
-differences** when `fy3c_2017_D.zarr` was built. The composite step
-runs inside `convert` on both paths identically, so it is not
-archive-dependent. Closing this box would mostly re-test the zarr
-reader against a second source format.
+**(Superseded — closed below, with the reasoning that was wrong.)**
 
-It is left open rather than ticked because it was written into the
-plan, and the honest status is "not done" rather than "not needed" —
-only the user gets to decide that.
+**Gap closed 2026-10-02 — FY-3 parity unit test landed.**
+
+The reasoning above for leaving it open was **partly wrong**, and it is
+worth recording why, because the wrong part is a repeatable mistake.
+
+**What still held.** `verify --against-raw` had compared 103 680 000
+real FY-3 cells with 0 differences, and the composite step runs inside
+`convert` on both paths identically, so it is not archive-dependent.
+
+**What was wrong.** The claim "the FY-3-specific risk is the GeoTIFF
+decode, and that is already covered" quietly assumed the *archiver's*
+GeoTIFF coverage spoke to a *`convert` parity* question. It does not.
+`verify --against-raw` exercises the archiver's decoder against the
+raw file. The gap was whether **`convert`'s two readers agree** with
+each other on a GeoTIFF — two modules the archiver knows nothing
+about, reached through a different code path
+(`_read_geotiff_strip_columns`, not the archiver's decoder). That
+question had no unit test, and the real-data check had passed 103
+million cells through it without the *ordering* being pinned at all.
+
+Four FY-3-specific risks are now covered by 11 tests, each of which had
+no counterpart in the NSMC file:
+
+- **Strip order.** The real files are 1 800 one-row strips. A decoder
+  can produce the right shape and the wrong row order — a flipped
+  raster — and a shape check and a NaN check both pass. Pinned by
+  `test_strip_order_is_not_transposed_or_reversed`.
+- **The sentinel comes from config, not the file.** `convert`'s raw
+  reader never reads `GDAL_NODATA`; the sentinel is whatever the preset
+  says. So the test declares `"NaN"` explicitly, which is also a
+  regression guard against a preset that omits it and falls back to the
+  reader's `-9999.0` default.
+- **The pass letter is read per file.** FY-3B and FY-3D are pass A and
+  FY-3C is pass D, so a reader inferring pass from the product name
+  would look right two times out of three.
+- **Georeferencing is verified against the config**, so a mislabelled
+  grid cannot be archived silently.
+
+**The fixture is hand-rolled, deliberately.** `rasterio` is not a
+dependency of either decoder — the archiver's dependency floor is zarr +
+numpy, pinned by its own `test_forbidden_imports.py`. A GeoTIFF written
+by a library the code under test cannot read would prove nothing.
+
+**Four bugs the new file caught in itself**, all worth the list:
+
+  - Out-of-line IFD entries were written with an **empty value field**,
+    producing 8-byte entries. That shortens the IFD and shifts every
+    subsequent offset — a malformed TIFF that happened to parse.
+  - The strip arrays have a **circular dependency**: they hold the
+    strip offsets, which depend on where the strip data starts, which
+    depends on the size of the arrays. Resolved by sizing the
+    out-of-line block first, then computing the offsets, then building
+    the payloads.
+  - `float(20170101)` is **not** representable in float32 (past
+    2**24), so the fixture's day stamp silently rounded to
+    `20170100.0` and a row-order assertion failed for a reason that had
+    nothing to do with row order. The NSMC fixture uses the raw day
+    number and never notices, because it only compares the two paths to
+    each other and both round identically; this test compares against a
+    literal, so it has to pick a stamp that survives.
+  - The first **mutation test missed** — see the verification list.
+    The mutation landed on `_read_geotiff_strip`, which `read()` never
+    calls. A mutation off the executed path is not a weak test, it is
+    no test.
+
+It is now ticked because it exists, not because it was argued away.
 
 ---
 
