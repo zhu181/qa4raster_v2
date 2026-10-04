@@ -1,0 +1,86 @@
+[project]
+# `next_qa4raster_archive` — the values-faithful raw-data archiver.
+#
+# Reads raw ENVI `.img`/`.hdr` (NSMC) and single-band GeoTIFF (FY-3) and
+# writes a standalone zarr v3 archive that preserves the source grids,
+# dtypes, values, time list and declared sentinel. It is NOT the QA
+# pipeline: it makes no resampling, compositing or masking decision, and
+# `next_qa4raster_convert` reads the result through its `archive` reader
+# (`specs/SPEC-convert.md` rev T).
+#
+# Lives at `tools/archive/` as a sibling of `tools/convert/`, per
+# `specs/SPEC-archive.md` § Tech Stack and § Resolved Decisions #3. It
+# is released independently and is never imported by the library, by
+# `convert`, or by `neo_qa4raster` (ADR-0045).
+name = "next_qa4raster_archive"
+version = "0.1.0-dev"
+description = "Values-faithful zarr v3 archive of the raw NSMC and FY-3 source data."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "next_qa4raster contributors" },
+]
+
+dependencies = [
+    # zarr-python v3: the archive format itself. The sentinel is
+    # preserved as zarr v3's native `fill_value`, which is the whole
+    # point of the fidelity contract (`specs/SPEC-archive.md`
+    # § The fidelity contract). ADR-0005 chose v3 repo-wide.
+    "zarr>=3.0",
+    # numpy is sufficient for BOTH source formats. ENVI BSQ is a flat
+    # `np.fromfile`; the FY-3 GeoTIFF is one-band float32 with
+    # `RowsPerStrip=1`, and its IFD + strips are hand-parsed with
+    # `struct` + `np.fromfile`. Measured in Task 109 — no rasterio, no
+    # h5py, no pyarrow. Adding one is an "Ask first" item.
+    "numpy>=2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+next-qa4raster-archive = "next_qa4raster_archive.cli:main"
+
+[build-system]
+# Pure-Python package; no compiled extension.
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# "." is needed so the `tests` package resolves for
+# `from tests.fixtures import ...` in the fidelity suite. Same
+# convention as `tools/convert/pyproject.toml`.
+pythonpath = ["src", "."]
+# `specs/SPEC-archive.md` § Testing strategy names the suites
+# `smoke.py`, `fidelity.py`, `manifest.py` and `roundtrip.py` (not
+# `test_*.py`), so list them for collection.
+python_files = [
+    "test_*.py",
+    "*_test.py",
+    "smoke.py",
+    "fidelity.py",
+    "manifest.py",
+    "roundtrip.py",
+]
+# The harness sandbox denies pytest's tmp-dir cleanup (rmtree/
+# scandir). Keeping tmp dirs avoids those PermissionErrors.
+tmp_path_retention_policy = "all"
+addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["src/next_qa4raster_archive.egg-info", "*.zarr"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = []

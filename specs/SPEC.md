@@ -14,6 +14,8 @@
 | analysis-reader | Python package that reads the output zarr (from Rust) as xarray / numpy and exposes it to downstream analysis / plotting code. Compatible with `qa4sm-reader` consumption patterns. | rust-core (output schema), convert (input schema must match), align (intermediate zarr) |
 | ref-tests       | Test harness that pins Rust metric outputs to pytesmo's documented output (default) or to committed per-metric simpler-Python reference implementations (for documented divergences from pytesmo), within a documented tolerance. See `docs/decisions/0029-pytesmo-pinned-with-per-metric-references.md`. Runs on every CI build. Must use a fixed seed corpus of synthetic + real-data fixtures. | rust-core, analysis-reader, align |
 | dist            | maturin build config, Windows + Linux wheel publishing, dev-install instructions, environment-variable contract. | rust-core, pyo3-bindings   |
+| archive         | **Values-faithful archive of the raw source data** (v4). Reads raw ENVI `.img`/`.hdr` (NSMC) and GeoTIFF (FY-3) and writes a **standalone zarr v3** store: **native grids** (both products measured at a regular global 0.1° / 3600 × 1800 grid), original dtypes, the source sentinel kept as zarr v3's native `fill_value`, quality flags raw and unscaled, one shared `(U, 1800, 3600)` layout for both products. No regrid, no compositing, no sparsification. Sliced per calendar year, one folder per satellite under `F:/DATA/archive/`. Owns a **versioned archive schema** and a **per-file manifest with checksums**. Vendors its own minimal decoders (~165 lines, measured in Task 109) and **shares no code** with `convert`. Not reversible: it does not expand back to ENVI/GeoTIFF. Per `docs/intent/next-qa4raster-archive.md`. | —                         |
+| archive-reader  | The `convert`-side reader that opens an `archive` slice as a dataset source so the QA pipeline can run from the archive instead of the raw files. Registered in `convert`'s vendored reader registry; applies **convert's own** normalization (`fill → NaN`, regrid, composite) so the archive never makes a decision. Spec lives as a section of `SPEC-convert.md` (rev T), not a standalone file, because the reader is part of `convert`'s public surface. **Ask first** per `SPEC-convert.md` § Ask first. | archive (schema only — no code import) |
 
 ## Build order
 
@@ -48,6 +50,24 @@ analysis-reader  downstream-consumable surface
 dist             packaging, last
 ```
 
+**Post-v1 capability additions (v4).** `archive` and `archive-reader`
+are a separate track from the v1 chain above. Neither is a dependency of
+any v1 module, so their arrival does not disturb the v1 build order.
+
+```
+archive          (no dependencies; owns the versioned archive
+                  schema + the per-file manifest)
+   │              schema only — no Python import across the arrow
+   ▼
+archive-reader   a `convert` reader (SPEC-convert.md rev T); the QA
+                 pipeline can then read the archive instead of raw
+```
+
+Note: `archive` reads **raw** source files, so it sits upstream of
+`convert` in the data flow even though it has no code dependency on it.
+`convert` writing QA zarr from raw files remains fully supported; the
+archive is an alternative source, not a replacement.
+
 Note: `align` and `rust-core` could in principle be developed in
 parallel because neither depends on the other at code-build time.
 `align` consumes `convert`'s output shape (a contract that `convert`
@@ -72,6 +92,13 @@ One-way arrows only. No cycles.
   it does not embed either.
 - `ref-tests` is the only module that touches everything; it is the
   integration gate.
+- `archive` has no dependency on the library, on `convert`, or on
+  `archive-reader`. It vendors its own decoders and shares no code with
+  `convert`, so a converter refactor cannot break the archive.
+- `archive-reader` depends on `archive`'s **published schema only**.
+  It must not import `next_qa4raster_archive`; if it ever does, the
+  arrow is inverted and needs an ADR. The `archive` → raw → `archive` →
+  reader relationship is by *format*, not by code.
 
 ## Per-module spec locations
 
@@ -107,3 +134,13 @@ the widest blast radius and depend on the most upstream contracts.
   shape is `(T, N)` — same as `align` output; `rust-core` is
   not taught a new shape. No on-disk contracts changed for
   existing modules.
+- v4: added `archive` and `archive-reader` (a post-v1 track, 2 of 10
+  modules). `archive` builds a values-faithful zarr v3 copy of the raw
+  NSMC/FY-3 source data — native grids, sentinel preserved as zarr v3
+  `fill_value`, no regrid/composite/sparsify — and owns a versioned
+  schema plus a per-file manifest. `archive-reader` is a `convert`
+  reader that opens an archive slice (spec: `SPEC-convert.md` rev T;
+  **Ask first**). Per `docs/intent/next-qa4raster-archive.md`. No
+  existing on-disk contract changed; `convert` from raw files remains
+  fully supported. The `archive-reader` → `archive` arrow is
+  **schema-only, never a code import**.

@@ -1088,3 +1088,163 @@ live in `tasks/todo.md` § Phase 9.
 6. **Do not "fix" the pre-existing unticked checkboxes** in
    `tasks/todo.md` Phases 1–8 (47 lines) or `tasks/plan.md` (19 lines).
    They are stale criteria inside `[DONE]` tasks, not open work.
+
+---
+
+# Implementation Plan: Phase 10 — `archive` + `archive-reader`
+
+## Overview
+
+Build a values-faithful zarr v3 archive of the raw NSMC and FY-3 source
+data (~430 GB), so the raw record survives on cheaper storage and
+remains re-processable, and teach `convert` to read it. Per
+`docs/intent/next-qa4raster-archive.md`, `specs/SPEC-archive.md`,
+`specs/SPEC-convert.md` rev T, and ADR-0045 (**accepted** 2026-10-02).
+
+This phase is a **post-v1 track**: it depends on no v1 module and
+disturbs no v1 on-disk contract. `convert` from raw files keeps working
+unchanged throughout.
+
+## Architecture Decisions
+
+- **Two modules, one arrow, schema-only.** `archive` vendors its own
+  decoders; `archive-reader` is a `convert` reader that reads `archive`'s
+  published schema. **No code import across the arrow** — ADR-0045.
+- **The sentinel is never normalised to `NaN` at write time.** It is
+  zarr v3's native `fill_value`, which yields both faithful and NaN
+  reads from one declaration. Normalising would be invisible and
+  irreversible.
+- **Native grids, including ragged FY-3 strips.** Binning to a common
+  grid is a resampling decision the archive must not make.
+- **No new dependencies.** Both source formats decode with numpy alone.
+- **No expand/restore.** Accepted cost, recorded in the intent doc.
+- **Per-year slices.** Bounds single-chunk damage; makes `F:` deletable
+  incrementally.
+
+## Task List
+
+### Phase 10A — Spike and scaffold
+
+- [x] Task 109: decoder-vendoring spike (**done 2026-10-02** — vendoring
+      measured at ~165 lines, ADR-0045 stands; FY-3 is a 0.1° grid, not
+      a swath, so the spec was revised)
+- [ ] Task 110: `tools/archive` package scaffold + `schema.py`
+
+### Checkpoint F — Spike verdict
+
+- [x] Vendoring confirmed (measured: ~165 lines)
+- [x] ADR-0045 stands; no revision needed
+- [x] Task 110 complete and installing
+- [x] No v1 test regressed (`tools/convert` 240 passed, 1 skipped)
+- [x] **Human review** — the user reviewed the spike findings and the
+      FY-3 layout revision on 2026-10-02
+
+### Phase 10B — The archiver
+
+- [ ] Task 111: vendored ENVI + TIFF decoders, with fidelity tests
+- [ ] Task 112: `manifest.py` + `writer.py` (atomic publish, totals check)
+- [ ] Task 113: NSMC product layout + `preserve` CLI
+- [ ] Task 114: FY-3 per-strip layout
+
+### Checkpoint G — A slice round-trips
+
+- [ ] Sentinel, dtype, flags, grid all survive
+- [ ] Manifest accounts for 100 % of inputs
+- [ ] `verify --against-raw` passes
+- [ ] **Human review** — verify the fidelity contract on real data
+
+### Phase 10C — The reader
+
+- [ ] Task 115: `archive-reader` + registry wiring (ADR-0045 accepted)
+- [ ] Task 116: **parity test** (the load-bearing test)
+- [ ] Task 117: archive provenance link in `.q4r/source.json`
+
+### Checkpoint H — Parity proven
+
+- [ ] `archive-reader` and `envi_bsq` produce bit-identical stores
+- [ ] No code path from `rust-core` / `align` to the archive
+- [ ] `SPEC.md` v4 arrow holds (no import)
+- [ ] **Human review** — the go/no-go for deleting `F:`
+
+### Phase 10D — Campaign
+
+- [ ] Task 118: NSMC 2002–2024 archive sweep
+- [ ] Task 119: FY-3B/C/D archive sweep
+- [ ] Task 120: `verify --against-raw` across the whole archive
+
+### Checkpoint I — Complete
+
+- [ ] Every slice verified against raw
+- [ ] Compression ratio measured and reported
+- [ ] `F:` deletion is safe
+- [ ] CHANGELOG + docs consistent
+
+## Risks and Mitigations
+
+| Risk | Impact | Mitigation |
+|------|--------|------------|
+| Decoders are entangled with the QA path, so vendoring costs more than sharing | High — invalidates the central decision | Task 109 is a **spike before any implementation**, with Checkpoint F as an explicit re-decision gate. This is the plan's known weak point. |
+| The `fill_value` sentinel is normalised to NaN by accident | **Severe** — silent, irreversible, undetectable by checksum | Rule in `SPEC-archive.md` § The fidelity contract; a test that reads back the sentinel; `extra="forbid"` so a config cannot omit it. |
+| A `convert` refactor breaks the archive | High | No shared code (ADR-0045). The archiver vendors its own decoders. |
+| Manifest `totals` drift from actual entries | High — silent under-archive | Cross-checked before publish; a mismatch aborts. Atomic `<output>.tmp` → rename. |
+| `F:` deleted before `verify --against-raw` runs | **Severe** — irreversible data loss | The verification window is *now*, before deletion. Task 120 gates Checkpoint I on it. |
+| Archive schema bumps and strands the reader | Medium | `archive_format_version` is an explicit integer checked on open; unsupported → `ReaderError`, never a degraded read. |
+| `tools/archive` needs a dependency the spike did not foresee | Medium | Any new dep is **Ask first**. `SPEC-archive.md` § Tech Stack claims none and states why. |
+| Per-year slicing is wrong for some product | Low | Slice boundaries are a config field, not a code path. **Resolved 2026-10-02: per year, per satellite folder.** |
+| FY-3 strip geometry was never measured before the layout was specified | High — **materialised.** Task 109 measured it and found FY-3 is a regular 0.1° grid, not a swath. Spec and intent revised 2026-10-02 with user sign-off; the ragged-strip design is gone. | **Resolved.** Recorded in `specs/SPEC-archive.md` § Measured source geometry. Lesson kept: the "swath" framing came from repo docs and was never checked against the bytes. |
+| Compression ratio is assumed rather than measured | Medium | The archive is dense, not sparse, so the QA store's 0.442× does not transfer. 1 175 GB free against 388.59 GB of source is ample headroom **even at 1.0×** (i.e. no compression at all), so this risk cannot strand the campaign. |
+
+## Open Questions
+
+1. ~~Per-year slicing confirmed?~~ **Resolved 2026-10-02: yes**, one
+   slice per (product, year, pass), with one folder per satellite under
+   `F:/DATA/archive/`. See `docs/intent/next-qa4raster-archive.md`
+   § Storage location and § Slicing.
+2. ~~Where does the archive physically live?~~ **Resolved 2026-10-02:**
+   `F:/DATA/archive/{nsmc,fy3b,fy3c,fy3d}/`. `F:` has 1 175 GB free,
+   the most of any attached volume.
+3. **Is NSMC's per-file `.hdr` metadata beyond `data type` /
+   `header offset` worth archiving?** The observed headers declare
+   `samples`, `lines`, `bands`, `byte order`, `interleave`, `file type`
+   and a `map info` string, but **no** `data ignore value` — so the
+   sentinel must come from config, not the header. Task 111 decides
+   whether the header is stored verbatim or reconstructed from config.
+4. **Does the NSMC grid vary by year?** Task 109 confirmed 0.1° /
+   3600 × 1800 for 2017 from the `.hdr`, and the FY-3 IFDs agree at the
+   same grid. Whether 2002 (196 files) or the partial 2024 (271 files)
+   use a different grid is **not yet confirmed**. If any year differs,
+   the `grid` block becomes per-slice metadata rather than a constant.
+   Task 111 should check one early and one late year.
+5. **What is the achievable compression ratio?** **Measured 2026-10-02**
+   in Tasks 113–114, on full real years:
+
+   | product | source | archive | ratio |
+   |---|---|---|---|
+   | NSMC 2017 | 8.811 GB | 1.494 GB | **0.1696×** |
+   | FY3C 2017 (pass D) | 8.815 GB | 1.023 GB | **0.1161×** |
+
+   The archive is **dense** (not sparsified to the SMAP land grid), so
+   the 0.442× the NSMC QA store achieves was never a valid expectation.
+   Both products beat it, because zstd on float32 rasters that are ~78%
+   NaN compresses very well — the no-data field is highly repetitive,
+   which is also why FY-3 (whose NaN fraction is a little higher)
+   does better still.
+
+   Projected campaign total: **~55–70 GB of 388.59 GB of source**,
+   comfortably inside the 1 175 GB free on `F:`. The number is now
+   measured rather than assumed, but it comes from two years of two
+   products; the partial and irregular years (NSMC 2002 = 196 days,
+   2024 = 271) should land in the same range.
+
+## Handoff
+
+1. `tasks/todo.md` § Phase 10 is the canonical task list.
+2. Start at **Task 109** — the spike. It is deliberately first because
+   its result can invalidate the plan, and an agent that starts
+   implementing before running it will build on an unverified estimate.
+3. Every commit references `SPEC-archive.md`, `SPEC-convert.md` rev T,
+   or ADR-0045, per AGENTS.md "Always".
+4. **Do not delete `F:`** before Checkpoint I. Tasks 118–120 and
+   `verify --against-raw` are the only things standing between the
+   archive and an irreversible loss.
+
