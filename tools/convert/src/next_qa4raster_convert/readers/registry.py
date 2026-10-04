@@ -22,6 +22,7 @@ Provenance: mirrors the shape of
 
 from __future__ import annotations
 
+from next_qa4raster_convert.readers.archive_reader import ArchiveReader
 from next_qa4raster_convert.readers.base import BaseReader, ReaderError
 from next_qa4raster_convert.readers.geo_raster_file import GeoRasterFileReader
 from next_qa4raster_convert.readers.ismn_stm import IsmnStmReader
@@ -34,6 +35,11 @@ READER_REGISTRY: dict[str, type[BaseReader]] = {
     "csv_stations": CsvStations,
     "geo_raster_file": GeoRasterFileReader,
     "ismn_stm": IsmnStmReader,  # ADR-0034: ISMN data_separate_files_header (STM-direct, no pyarrow)
+    # ADR-0045: reads a SPEC-archive.md slice by its PUBLISHED schema.
+    # This module must not import next_qa4raster_archive — the dependency
+    # is one-way and by format only. Pinned by
+    # tests/test_archive_reader.py::test_reader_does_not_import_the_archiver.
+    "archive": ArchiveReader,
 }
 
 

@@ -8,7 +8,7 @@
 > load-bearing parts of the Phase 9 campaign and all three ran across 37 (shape, year) pairs with
 > no failures; see `docs/campaign-inventory.json`. "Exercised" is not "validated against a
 > reference": it means the path ran, not that its output was independently confirmed correct.
-> Full revision history: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback)
+> Full revision history: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback; rev T adds the `archive` reader — a dataset source that reads a [`SPEC-archive.md`](SPEC-archive.md) slice instead of raw files — plus an archive provenance link in `.q4r/source.json`)
 
 ## Objective
 
@@ -439,6 +439,100 @@ Captured for reproducibility:
 `sha256:`-prefixed hashes per source file. `rust-core` and `align`
 do not read this file; it is for humans auditing results.
 
+### Archive provenance link (rev T)
+
+When a dataset is converted from an `archive` slice, `source.json` gains
+two keys identifying the slice and its manifest:
+
+```json
+{
+  "version": 1,
+  "short_name": "nsmc_2017",
+  "reader": "archive",
+  "archive_slice": "F:/DATA/archive/nsmc/nsmc_2017.zarr",
+  "archive_format_version": 1,
+  "archive_manifest_sha256": "sha256:…",
+  "source_path": "F:/DATA/nsmc",
+  "time_range": ["2017-01-01", "2017-12-31"],
+  "source_file_hashes": { }
+}
+```
+
+`archive_manifest_sha256` is the SHA-256 of the slice's
+`.q4r/manifest.json`. It is what makes any QA store on disk traceable to
+the exact archive bytes that produced it. When `reader` is not
+`archive`, these keys are **absent**, not null — matching the existing
+convention that optional blocks are omitted rather than emptied.
+
+## The `archive` reader (rev T)
+
+> **Ask first — satisfied.** Adding a format reader is an Ask-first item
+> (§ Ask first above) and this one is additionally the consumer end of a
+> new module. It is governed by
+> [`ADR-0045`](../docs/decisions/0045-convert-reads-archive-by-schema-not-code.md),
+> which the user **accepted on 2026-10-02**; the gate is discharged. The
+> schema it reads is owned by [`SPEC-archive.md`](SPEC-archive.md);
+> this section may not contradict it.
+
+A dataset source that reads a [`SPEC-archive.md`](SPEC-archive.md)
+slice instead of raw ENVI / GeoTIFF files, so the QA pipeline can run
+from the archive once the raw data is gone.
+
+```json
+{
+  "dataset": {
+    "short_name": "nsmc_2017",
+    "reader": "archive",
+    "reader_options": {
+      "archive_path": "F:/DATA/archive/nsmc/nsmc_2017.zarr",
+      "product": "nsmc"
+    }
+  },
+  "grid": { "target": "smap_m09" },
+  "regrid": { "enabled": true, "method": "bilinear" },
+  "output": "F:/DATA/zarr/nsmc_2017.zarr"
+}
+```
+
+**Contract.**
+
+- The reader **reads the archive's published schema and nothing else.**
+  It must not import `next_qa4raster_archive`. The dependency is by
+  format, one-way, no code — per the `specs/SPEC.md` v4 arrow. If an
+  import is ever added, the arrow is inverted and needs an ADR.
+- `archive_path` is required. There is no search path and no
+  auto-discovery: an archive is addressed explicitly, because guessing
+  which slice is authoritative is how the wrong data gets validated.
+- The reader **does not re-derive values**. It hands the archive's
+  arrays, with the archive's `fill_value`, into the **existing**
+  normalization path unchanged. The sentinel→NaN mapping, the
+  regrid, and the FY-3 compositing all happen here, in `convert`, exactly
+  as they do for `envi_bsq` and `geotiff_strip`. **The archive never
+  makes a decision.**
+- The archive's `archive_format_version` is checked on open. An
+  unsupported version is a `ReaderError`, not a best-effort read.
+- `time` comes from the archive's `time` array, unmodified, gaps
+  included.
+
+**Why the reader does not skip `convert`'s normalization.** The archive
+holds native grids and a preserved sentinel. Turning that into a
+`(T, N)` sparse SMAP-grid store *is* a set of decisions — bilinear vs
+nearest, the composite window, the land mask. Those decisions belong to
+`convert`, are recorded in the config, and are reproducible. If the
+reader short-circuited them, the archive would quietly become the
+decision-maker, which is the property this whole design exists to avoid.
+
+**Parity requirement.** For any slice, converting with `reader:
+"archive"` and with the raw reader (`envi_bsq` / `geotiff_strip`) on the
+same config must produce **bit-identical** output stores. This is pinned
+by `tools/convert/tests/test_archive_reader_parity.py`, which is
+mandatory — see [`SPEC-archive.md`](SPEC-archive.md) § Testing strategy.
+It is the load-bearing test of this feature: without it, "values-faithful"
+is an assertion rather than a measurement.
+
+**Not in the metric path.** No code path from `rust-core` or `align`
+reaches the archive. `convert` remains the only consumer.
+
 ## Code Style
 
 ```python
@@ -566,6 +660,11 @@ Fixtures:
 
 - Adding a new dependency (especially anything heavy like a new
   zarr backend or a new format reader).
+- Adding the `archive` reader (rev T) specifically. It is a format
+  reader *and* the consumer end of a new module, so it carries its own
+  ADR. **Gate discharged:** ADR-0045 accepted 2026-10-02. The contract
+  is § The `archive` reader (rev T); the schema it reads is owned by
+  `SPEC-archive.md`.
 - Bumping the sidecar hint format version (`chunk_hint.json`
   `version` field). Every existing zarr must be readable or
   migrated.
@@ -1782,6 +1881,50 @@ Decisions resolved by user confirmation during draft review:
   filed follow-up (Task 97) rather than silently widened here, because
   the vendored schema is someone else's contract.
 
+- **rev T (2026-10-02):** adds the **`archive` reader** — a dataset
+  source that reads a [`SPEC-archive.md`](SPEC-archive.md) slice instead
+  of raw ENVI / GeoTIFF files — plus an archive provenance link in
+  `.q4r/source.json`. This is the **consumer** end of the new `archive`
+  module added to the capability map in `specs/SPEC.md` v4.
+
+  **Why.** Once the raw data is archived and `F:` is deleted, `convert`
+  has no input. The archive is values-faithful (native grids, original
+  dtypes, sentinel preserved, flags unscaled), so it can serve as a
+  source — but only if `convert` can read it. Per
+  `docs/intent/next-qa4raster-archive.md`, the archive is **not**
+  reversible, so this reader is the *only* way to rebuild a QA store
+  once the raw is gone. That makes it load-bearing rather than
+  convenient.
+
+  **What it does.** `reader: "archive"` with a required
+  `reader_options.archive_path`. It hands the archive's arrays, with the
+  archive's `fill_value`, into the **existing** normalization path
+  unchanged. The sentinel→NaN mapping, the regrid, and the FY-3
+  compositing all still happen **here**, in `convert`, exactly as for
+  `envi_bsq` and `geotiff_strip`. The archive never makes a decision.
+
+  **The dependency is by format, not by code.** The reader must not
+  import `next_qa4raster_archive`. The arrow in `specs/SPEC.md` v4 is
+  `archive-reader` → `archive` **schema only**; an import would invert
+  it and would need an ADR (AGENTS.md § Never: "Import from one module
+  across its dependency boundary").
+
+  **Parity is the acceptance test.** Converting a slice with
+  `reader: "archive"` and with the raw reader on the same config must
+  produce **bit-identical** stores, pinned by
+  `tools/convert/tests/test_archive_reader_parity.py`. Without it,
+  "values-faithful" is an assertion rather than a measurement.
+
+  **Ask first — satisfied.** Adding a format reader is already an
+  Ask-first item (§ Ask first); this one is additionally the consumer
+  end of a new module, so it carried its own ADR. **ADR-0045 was
+  accepted by the user on 2026-10-02** and the gate is discharged.
+  Contract: § The `archive` reader (rev T).
+
+  **No effect on existing behaviour.** `convert` from raw files is
+  untouched. No on-disk contract changed. `rust-core` and `align` gain
+  no path to the archive.
+
 ## Open Questions
 
 None at this revision. Both questions raised by rev I were closed before
@@ -1802,6 +1945,10 @@ Downstream specs that consume this module's contract:
   directly for ad-hoc inspection.
 - `specs/SPEC-ref-tests.md` — uses convert-produced zarr as the
   starting point of the equivalence check.
+- `specs/SPEC-archive.md` — the **provider** of the `archive` reader's
+  input (rev T). The arrow runs *into* this module: `convert` reads
+  `archive`'s published schema. It is schema-only, never a code
+  import, and `SPEC-archive.md` owns that schema.
 
 If the input zarr shape or the sidecar hint format changes, every
 downstream spec must be re-reviewed.

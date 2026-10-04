@@ -1,0 +1,452 @@
+"""The ``archive`` reader — a QA store built from an archive slice.
+
+Reads a slice published by [`SPEC-archive.md`](../../../specs/SPEC-archive.md)
+instead of raw ENVI / GeoTIFF files, so the pipeline can run from the
+archive after the raw data is gone.
+
+**This module does not import `next_qa4raster_archive`, and must never
+come to.** The dependency is by *format*, one-way, with no code shared
+— the `specs/SPEC.md` v4 arrow, governed by
+[`ADR-0045`](../../../docs/decisions/0045-convert-reads-archive-by-schema-not-code.md).
+If the archiver's internals changed, slices already on disk would have
+to be regenerated for the pipeline to keep working; that is the failure
+mode the whole split exists to prevent. What is shared is the
+**published schema** — a version number, a set of root attributes, and
+three named arrays — and nothing else. `test_archive_reader.py` pins
+the no-import rule, so the arrow cannot be quietly inverted.
+
+**The reader makes no decisions.** It hands the archive's arrays and the
+archive's declared ``fill_value`` to the same normalization the raw
+readers use. The sentinel→NaN mapping, the regrid, and the FY-3
+compositing all remain in `convert`, where they are recorded in the
+config and reproducible. If this reader skipped them, the archive would
+quietly become the decision-maker — precisely the property the archive
+design exists to avoid.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import zarr
+
+from next_qa4raster_convert.readers.base import BaseReader, ReaderError, ReadResult
+from next_qa4raster_convert.readers.models import Dataset, GridInfo
+
+#: Archive format versions this reader understands. An archive stamped
+#: with anything else is refused rather than read on a best-effort
+#: basis: a layout this code has never seen could silently produce
+#: plausible values from the wrong array.
+SUPPORTED_ARCHIVE_FORMAT_VERSIONS: frozenset[int] = frozenset({1})
+
+#: Root attribute names, from SPEC-archive.md § On-disk layout.
+_ATTR_VERSION = "archive_format_version"
+_ATTR_GRID = "grid"
+_ATTR_PRODUCT = "product"
+_ATTR_YEAR = "year"
+_ATTR_PASS = "pass"
+_ATTR_SOURCE_PATH = "source_path"
+
+#: The arrays every slice is required to carry.
+TIME_ARRAY = "time"
+OBS_ARRAY = "obs"
+SIDECAR_DIR = ".q4r"
+MANIFEST_NAME = "manifest.json"
+
+#: Grid kinds this reader can interpret. Anything else is a geometry
+#: it does not understand, and guessing one would put the wrong pixels
+#: at the wrong coordinates.
+_SUPPORTED_GRID_KINDS = frozenset({"regular_latlon"})
+
+
+@dataclass(frozen=True)
+class _ArchiveGrid:
+    nlat: int
+    nlon: int
+    lat0: float
+    lon0: float
+    dlat: float
+    dlon: float
+    crs: str
+
+    @property
+    def size(self) -> int:
+        return self.nlat * self.nlon
+
+
+def _fail(message: str, detail: str = "") -> ReaderError:
+    """Build a `ReaderError` with the context folded into the message.
+
+    `ReaderError` is a plain `RuntimeError` shared with the other
+    vendored readers, and widening its signature would change a public
+    surface for every existing caller. The context is worth having —
+    an archive error that does not say *which slice* is nearly useless
+    in a campaign touching dozens of them — so it goes in the message.
+    """
+    return ReaderError(f"{message} [{detail}]" if detail else message)
+
+
+class ArchiveReader(BaseReader):
+    """Read a published archive slice as if it were a raster dataset.
+
+    Configured through ``Dataset.reader_options``:
+
+    ``archive_path`` (required)
+        Path to the slice directory. There is deliberately no search
+        path and no auto-discovery: an archive is addressed explicitly,
+        because guessing which slice is authoritative is how the wrong
+        data gets validated.
+    """
+
+    def __init__(self, dataset: Dataset) -> None:
+        super().__init__(dataset)
+        options = dataset.reader_options or {}
+        raw_path = options.get("archive_path")
+        if not raw_path:
+            raise ReaderError(
+                "archive reader: reader_options.archive_path is required; it must "
+                "point at a slice directory, e.g. F:/DATA/archive/nsmc/nsmc_2017.zarr"
+            )
+        self.archive_path = Path(str(raw_path))
+        if not self.archive_path.is_dir():
+            raise _fail(
+                "archive reader: archive_path is not a directory",
+                f"path={self.archive_path}",
+            )
+
+        self._group = self._open()
+        self._grid = self._parse_grid(self._group.attrs.get(_ATTR_GRID))
+        self._grid_info: GridInfo | None = None
+        self._product = str(self._group.attrs.get(_ATTR_PRODUCT, ""))
+        self._year = self._group.attrs.get(_ATTR_YEAR)
+        self._pass = self._group.attrs.get(_ATTR_PASS)
+        self._time_ns = self._read_time_axis()
+        self._variables = self._discover_variables()
+
+    # -- opening -------------------------------------------------------------
+
+    def _open(self) -> zarr.Group:
+        try:
+            group = zarr.open_group(self.archive_path, mode="r")
+        except Exception as exc:  # noqa: BLE001 - surfaced as our own error type
+            raise _fail(
+                "archive reader: could not open the slice as a zarr group",
+                f"path={self.archive_path}; {exc}",
+            ) from exc
+
+        version = group.attrs.get(_ATTR_VERSION)
+        if version is None:
+            raise _fail(
+                "archive reader: the store carries no archive_format_version, so it "
+                "is not an archive slice",
+                f"path={self.archive_path}",
+            )
+        try:
+            as_int = int(version)
+        except (TypeError, ValueError) as exc:
+            raise _fail(
+                "archive reader: archive_format_version is not an integer",
+                f"path={self.archive_path}; found={version!r}",
+            ) from exc
+        if as_int not in SUPPORTED_ARCHIVE_FORMAT_VERSIONS:
+            raise _fail(
+                "archive reader: unsupported archive format version",
+                f"path={self.archive_path}; found={as_int}; "
+                f"supported={sorted(SUPPORTED_ARCHIVE_FORMAT_VERSIONS)}",
+            )
+        return group
+
+    def _parse_grid(self, raw: Any) -> _ArchiveGrid:
+        if not isinstance(raw, dict):
+            raise _fail(
+                "archive reader: the slice declares no usable grid",
+                f"path={self.archive_path}",
+            )
+        kind = raw.get("kind")
+        if kind not in _SUPPORTED_GRID_KINDS:
+            raise ReaderError(
+                "archive reader: unsupported grid kind",
+                detail=f"path={self.archive_path}; kind={kind!r}; "
+                f"supported={sorted(_SUPPORTED_GRID_KINDS)}",
+            )
+        try:
+            return _ArchiveGrid(
+                nlat=int(raw["nlat"]),
+                nlon=int(raw["nlon"]),
+                lat0=float(raw["lat0"]),
+                lon0=float(raw["lon0"]),
+                dlat=float(raw["dlat"]),
+                dlon=float(raw["dlon"]),
+                crs=str(raw.get("crs", "")),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise _fail(
+                "archive reader: the slice's grid is incomplete",
+                f"path={self.archive_path}; {exc}",
+            ) from exc
+
+    def _read_time_axis(self) -> np.ndarray:
+        if TIME_ARRAY not in self._group:
+            raise _fail(
+                "archive reader: the slice has no time array",
+                f"path={self.archive_path}",
+            )
+        times = np.asarray(self._group[TIME_ARRAY][...], dtype="int64")
+        if times.size == 0:
+            raise _fail(
+                "archive reader: the slice has an empty time axis",
+                f"path={self.archive_path}",
+            )
+        return times
+
+    def _discover_variables(self) -> dict[str, str]:
+        """Map ``dataset.variable.short_name`` to the slice's array name.
+
+        The requested variable must exist in the slice. A typo must be a
+        clear error, not an empty column of NaN that survives into the
+        QA store and is discovered months later.
+        """
+        arrays = {name for name in self._group.array_keys() if name not in (TIME_ARRAY, OBS_ARRAY)}
+        if not arrays:
+            raise _fail(
+                "archive reader: the slice carries no data arrays",
+                f"path={self.archive_path}",
+            )
+        wanted = self.dataset.variable.short_name
+        if wanted in arrays:
+            return {wanted: wanted}
+        if len(arrays) == 1 and not wanted:
+            only = next(iter(arrays))
+            return {only: only}
+        raise _fail(
+            "archive reader: the requested variable is not in the slice",
+            f"path={self.archive_path}; wanted={wanted!r}; available={sorted(arrays)}",
+        )
+
+    # -- public surface ------------------------------------------------------
+
+    @property
+    def grid(self) -> GridInfo:
+        """The slice's own grid, on the same row-major gpi convention the
+        raw readers use: ``gpi = row * nlon + col``.
+
+        Sharing that convention is what makes the archive and raw paths
+        comparable at all — the parity test (Task 116) reads the same
+        ``gpis`` from both and requires identical values back.
+
+        **Built once and cached.** The full grid is 6 480 000 gpis for a
+        real NSMC/FY-3 slice and takes about a fifth of a second to
+        materialise. That is cheap once and ruinous per-gpi, and the
+        natural way to write ``[reader.grid.lons[g] for g in gpis]``
+        evaluates the property once per gpi — measured at 14 425 x 0.2 s,
+        which is most of an hour. Prefer :meth:`coordinates` for a
+        subset; this property is for callers that need every gpi.
+        """
+        if self._grid_info is None:
+            self._grid_info = self._build_grid_info()
+        return self._grid_info
+
+    def coordinates(self, gpis: list[int]) -> tuple[list[float], list[float]]:
+        """``(lons, lats)`` for ``gpis`` alone, without building the grid.
+
+        The subset form of :attr:`grid`, and what a caller converting to
+        a 1.6-million-pixel SMAP grid actually wants: two lists of the
+        requested size rather than a list of every pixel on the globe.
+        """
+        g = self._grid
+        return (
+            [g.lon0 + (int(i) % g.nlon) * g.dlon for i in gpis],
+            [g.lat0 + (int(i) // g.nlon) * g.dlat for i in gpis],
+        )
+
+    def _build_grid_info(self) -> GridInfo:
+        rows = np.arange(self._grid.nlat, dtype=np.int64)
+        cols = np.arange(self._grid.nlon, dtype=np.int64)
+        lats = (self._grid.lat0 + rows * self._grid.dlat).tolist()
+        lons = (self._grid.lon0 + cols * self._grid.dlon).tolist()
+        gpis = (rows[:, None] * self._grid.nlon + cols[None, :]).reshape(-1).tolist()
+        return GridInfo(gpis=gpis, lons=lons, lats=lats)
+
+    def read(
+        self,
+        gpis: list[int],
+        lons: list[float],
+        lats: list[float],
+        period: tuple[datetime, datetime],
+    ) -> ReadResult:
+        """Read the requested pixels over ``period``, on the slice's grid.
+
+        The returned ``data`` is ``(T, N)`` in the archive's own dtype
+        and values, with the archive's declared ``fill_value`` mapped to
+        ``NaN`` exactly as ``geo_raster_file`` does for a raw source.
+        That mapping is the one decision this reader *does* apply, and
+        it is the same one: the archive never reinterprets a sentinel,
+        so its job survives the move here.
+        """
+        gpi_list = [int(g) for g in gpis]
+        if not gpi_list:
+            return ReadResult(times=pd.DatetimeIndex([]), data={})
+
+        start, end = sorted(period)
+        rows_index = self._select_rows(start, end)
+        if rows_index.size == 0:
+            return ReadResult(times=pd.DatetimeIndex([]), data={})
+
+        rows, cols = self._split_gpis(gpi_list)
+        self._lons = [float(v) for v in lons]
+        self._lats = [float(v) for v in lats]
+        result: dict[str, np.ndarray] = {}
+        for short_name, array_name in self._variables.items():
+            matrix = self._read_matrix(array_name, rows_index, rows, cols)
+            result[short_name] = self._normalise(array_name, matrix)
+
+        times = pd.DatetimeIndex(np.asarray(self._time_ns[rows_index], dtype="datetime64[ns]"))
+        return ReadResult(
+            times=times,
+            data=result,
+            meta=self._meta(gpi_list),
+            files=[self.archive_path],
+            members={self.archive_path.as_posix(): sorted(self._variables.values())},
+        )
+
+    # -- internals -----------------------------------------------------------
+
+    def _select_rows(self, start: datetime, end: datetime) -> np.ndarray:
+        """Indices of the time-axis entries inside ``[start, end]``.
+
+        The archive's time axis is already sorted and already has gaps
+        preserved as gaps. Nothing is interpolated, filled, or
+        re-derived: an absent day stays absent, which is the property
+        that makes an archive faithful rather than convenient.
+        """
+        start_ns = int(np.datetime64(pd.Timestamp(start).tz_localize(None), "ns").astype("int64"))
+        end_ns = int(np.datetime64(pd.Timestamp(end).tz_localize(None), "ns").astype("int64"))
+        return np.nonzero((self._time_ns >= start_ns) & (self._time_ns <= end_ns))[0]
+
+    def _split_gpis(self, gpi_list: list[int]) -> tuple[np.ndarray, np.ndarray]:
+        grid = self._grid
+        rows = np.asarray(gpi_list, dtype=np.int64) // grid.nlon
+        cols = np.asarray(gpi_list, dtype=np.int64) % grid.nlon
+        if rows.size and (rows.min() < 0 or rows.max() >= grid.nlat):
+            raise _fail(
+                "archive reader: a requested gpi is outside the slice's grid",
+                f"path={self.archive_path}; grid={grid.nlat}x{grid.nlon}",
+            )
+        return rows, cols
+
+    def _read_matrix(
+        self,
+        array_name: str,
+        rows_index: np.ndarray,
+        rows: np.ndarray,
+        cols: np.ndarray,
+    ) -> np.ndarray:
+        """Pull ``(T, N)`` for the selected time entries and pixels.
+
+        Cost note, stated rather than hidden: the archive's chunk shape
+        is ``(1, nlat, nlon)``, so selecting a handful of columns still
+        decompresses a whole day's raster. That is the deliberate
+        trade for compressing each observation independently, which is
+        what lets a reader touch one day without inflating the rest.
+        """
+        array = self._group[array_name]
+        expected = (self._grid.nlat, self._grid.nlon)
+        if tuple(array.shape[1:]) != expected:
+            raise _fail(
+                "archive reader: the slice's array does not match its declared grid",
+                f"path={self.archive_path}; array={array_name}; "
+                f"shape={tuple(array.shape)}; grid={expected}",
+            )
+        block = array[rows_index, :, :]
+        return np.asarray(block[:, rows, cols])
+
+    def _normalise(self, array_name: str, matrix: np.ndarray) -> np.ndarray:
+        """Map the archive's declared ``fill_value`` to NaN.
+
+        The sentinel is read from **this** array, not from whichever
+        variable happened to be first: a slice with a float variable
+        and a uint16 flag array has two different declared sentinels,
+        and using one for both would corrupt whichever did not match.
+
+        Two cases deliberately do nothing:
+
+        - **A NaN sentinel.** A float array whose fill value is NaN
+          already needs no mapping, and comparing NaN for equality
+          would rewrite every genuine observation as missing — the
+          exact failure the archive design exists to prevent. Both
+          NSMC and FY-3 are in this case.
+        - **An integer array.** A flag bit pattern is not missing data.
+          `geo_raster_file._apply_extras_fill` leaves it alone too, and
+          the two paths must agree or parity is unprovable.
+        """
+        if not np.issubdtype(matrix.dtype, np.floating):
+            return matrix
+        sentinel = self._group[array_name].fill_value
+        if sentinel is None:
+            return matrix
+        value = float(np.asarray(sentinel).reshape(-1)[0])
+        if value != value:  # NaN: nothing to map, and must never be compared
+            return matrix
+        return np.where(matrix == value, np.nan, matrix)
+
+    def _meta(self, gpi_list: list[int]) -> dict[str, np.ndarray]:
+        """Static per-gpi metadata, in the shape the other readers use.
+
+        The request's own ``lons``/``lats`` are echoed rather than
+        recomputed from the slice's grid. They came *from* the slice's
+        grid in the first place, and recomputing them here would mean
+        a rounding difference between what the caller asked for and what
+        the store records — a small, permanent inconsistency in the
+        provenance of every pixel.
+        """
+        return {
+            "gpi": np.asarray(gpi_list, dtype=np.int64),
+            "lon": np.asarray([float(v) for v in self._lons], dtype=np.float64),
+            "lat": np.asarray([float(v) for v in self._lats], dtype=np.float64),
+        }
+
+    # -- provenance ----------------------------------------------------------
+
+    def manifest(self) -> dict[str, Any] | None:
+        """The slice's ``.q4r/manifest.json``, if it has one.
+
+        Read here only so `convert` can record which archive produced a
+        QA store (Task 117). The archiver is not imported to do it —
+        the file is the published record, and reading it is reading the
+        format.
+        """
+        path = self.archive_path / SIDECAR_DIR / MANIFEST_NAME
+        if not path.is_file():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            # A missing or unreadable manifest does not stop a read; the
+            # values are the values. Provenance degrades, fidelity does not.
+            return None
+
+    @property
+    def archive_format_version(self) -> int:
+        return int(self._group.attrs[_ATTR_VERSION])
+
+    @property
+    def product(self) -> str:
+        return self._product
+
+    @property
+    def year(self) -> Any:
+        return self._year
+
+    @property
+    def pass_letter(self) -> Any:
+        return self._pass
+
+    @property
+    def source_path(self) -> str:
+        return str(self._group.attrs.get(_ATTR_SOURCE_PATH, ""))

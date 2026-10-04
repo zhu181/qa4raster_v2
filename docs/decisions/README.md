@@ -122,6 +122,8 @@ references and supersedes the old one (use the `Supersedes` /
 
 | 0044 | [the ISMN sidecar identifies the sensor, not the station](0044-ismn-sensor-level-metadata.md) | `specs/SPEC-convert.md` § Resolved Decisions #12 and rev I |
 
+| 0045 | [`convert` reads the archive by schema, not by code](0045-convert-reads-archive-by-schema-not-code.md) | `specs/SPEC-convert.md` rev T § The `archive` reader; `specs/SPEC-archive.md`; `docs/intent/next-qa4raster-archive.md` |
+
 > **Note — ADR numbering.** `0034` was assigned to the vendoring decision
 > above, which was originally written as a second `0030` by a different
 > workstream. The tcol `err_std * beta` ADR keeps `0030`: it is the more

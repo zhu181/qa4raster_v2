@@ -43,6 +43,7 @@ import hashlib
 import json
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -150,3 +151,65 @@ def hash_file(
         assert members is not None  # guaranteed by resolve_scope
         return hash_hdf5_members(path, members[path.as_posix()])
     return {WHOLE_FILE_MEMBER: hash_whole_file(path)}
+
+
+# --- archive provenance (SPEC-convert.md rev T) -----------------------------
+
+#: Sidecar path of the slice manifest, relative to the slice root.
+ARCHIVE_MANIFEST_RELPATH = (".q4r", "manifest.json")
+
+#: The reader name that consumes a published archive slice.
+ARCHIVE_READER = "archive"
+
+
+def archive_provenance(dataset: object) -> dict[str, Any] | None:
+    """The three archive keys for ``source.json``, or ``None``.
+
+    Per `SPEC-convert.md` rev T § Archive provenance link, a store built
+    from an archive slice records which slice it came from, which format
+    version that slice declares, and the SHA-256 of the slice's
+    manifest. Together they make any QA store on disk traceable to the
+    exact archive bytes that produced it — which is the point of the
+    archive existing at all, and the only thing that survives after the
+    raw data is deleted.
+
+    Returns ``None`` — meaning *omit every key* — when the reader is not
+    ``archive``. Absent, never null: a null would claim the question was
+    asked and answered "no archive", when the truth is "this dataset was
+    never built from one". The existing convention in this record is that
+    optional blocks are omitted rather than emptied.
+
+    Everything is read from the **manifest file alone**, never by opening
+    the zarr group. The manifest is the published record; re-deriving
+    the version from a second source would create a second answer to a
+    question that should have exactly one.
+    """
+    if getattr(dataset, "reader", None) != ARCHIVE_READER:
+        return None
+    options = getattr(dataset, "reader_options", None) or {}
+    raw_path = options.get("archive_path")
+    if not raw_path:
+        # The reader would have refused to open without it, so reaching
+        # here means the sidecar is being written by a path that never
+        # read the slice. Record nothing rather than guess.
+        return None
+
+    slice_path = Path(str(raw_path))
+    manifest_path = slice_path.joinpath(*ARCHIVE_MANIFEST_RELPATH)
+    if not manifest_path.is_file():
+        # A slice without a manifest is anomalous, and the archive
+        # reader treats it as readable. Here it is not: claiming
+        # traceability we cannot evidence would be worse than having
+        # none, so the hash is simply omitted.
+        return {"archive_slice": slice_path.resolve().as_posix()}
+
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"archive_slice": slice_path.resolve().as_posix()}
+
+    return {
+        "archive_slice": slice_path.resolve().as_posix(),
+        "archive_format_version": manifest.get("archive_format_version"),
+        "archive_manifest_sha256": hash_whole_file(manifest_path),
+    }

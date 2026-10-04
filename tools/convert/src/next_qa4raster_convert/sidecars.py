@@ -342,6 +342,14 @@ def write_sidecars(
         # fields only mean anything together.
         "unreadable_files": sorted(Path(f).resolve().as_posix() for f in (unreadable or ())),
     }
+    # rev T. Omitted wholesale when the dataset was not built from an
+    # archive slice — absent, never null (SPEC-convert.md § Archive
+    # provenance link). Reading the slice's manifest here rather than
+    # opening the store keeps the record's version and its hash coming
+    # from the same published file.
+    archive = provenance.archive_provenance(config.dataset)
+    if archive:
+        record.update(archive)
     (q4r / "source.json").write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8")
 
 
