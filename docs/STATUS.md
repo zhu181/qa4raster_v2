@@ -71,23 +71,32 @@ the architectural decisions are in
 [`docs/decisions/`](decisions/README.md); the contracts are in
 [`specs/SPEC.md`](../specs/SPEC.md).
 
-## Open work (tracked in `tasks/todo.md`, reviewed 2026-10-05)
+## Open work (tracked in `tasks/todo.md`, reviewed and closed out 2026-10-05)
 
-Four tasks remain open. The full review, with measurements, is in
-[`tasks/review-open-work.md`](../tasks/review-open-work.md).
+Full review with measurements in
+[`tasks/review-open-work.md`](../tasks/review-open-work.md); the
+closing dispositions are in its § "Dispositions after the closing pass".
 
-- **Task 89** (campaign summary) — all eight criteria met; only the
-  status line and the recorded test counts (261/456) are stale — today
-  they are 545/325.
-- **Task 97** (`VARIABLE_CODES`) — PENDING, blocked on an external
-  reference for `sweq`/`tsf`/`su`. Premise re-measured and exact
-  (492/127/73 files).
-- **Task 102** (NSMC year-by-year) — actually 15/15 built; 2017 is
-  missing from `years.csv`, 2024 failed once before succeeding, and
-  peak RSS is recorded for 2010 only.
-- **Task 121** (mid-series gap years) — three of four done and
-  validated; **NSMC 2024 is 271 days, not 363**, which makes it an
-  *edge* by the task's own definition, not a gap.
+- **Task 89** (campaign summary) — **`[DONE]`**. All eight criteria met;
+  suites re-verified green (465 root / 545 convert).
+- **Task 97** (`VARIABLE_CODES`) — still `[PENDING]`, genuinely blocked
+  on an external reference for `sweq`/`tsf`/`su`. Premise re-measured
+  and exact (492/127/73 files).
+- **Task 102** (NSMC year-by-year) — **stays `[IN-PROGRESS]`**. All 15
+  stores built and each day count agrees with `years.csv` (15/15), but
+  two of four criteria are unmet: per-year peak RSS is recorded for 2010
+  only, and "matches the source `.img` count" is no longer verifiable
+  because the source is retired. Closing it with those caveats is the
+  owner's call.
+- **Task 121** (mid-series gap years) — **stays `[IN-PROGRESS]`**, and
+  for a substantive reason. The three in-scope years are converted and
+  validated, but the task's defining criterion — *"no hole in the
+  middle"* — **fails for all three**: each store is still missing
+  exactly the interior run the task set out to fill (2021-11-17..18,
+  2015-05-31..07-10, 2018-03-25..31). The cause is the source, not the
+  conversion: the archive itself is short those days, and the raw that
+  would supply them is retired. Accept as gap-year conversions, or
+  re-scope — owner's call.
 
 **Data-retention decisions (owner-confirmed 2026-10-05).** Two standing
 decisions, recorded so they are not re-litigated:

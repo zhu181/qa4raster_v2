@@ -70,7 +70,7 @@ source `.img` count" is now **unverifiable against source** — it was
 satisfied at build time (14/15 years agree with `years.csv`), but
 cannot be re-checked.
 
-## Finding 2 — Task 102 is 15/15 built; its status line is badly stale
+## Finding 2 — Task 102 is 15/15 built; two criteria still unmet
 
 `**Status: [IN-PROGRESS]** — 2010 done, 13 queued` is wrong on both
 counts. All 15 stores 2010–2024 exist (~1.5–2.0 GB each), and
@@ -84,15 +84,26 @@ script (built 09-28 as a campaign store).
 | **2017** | **absent** | 365 | **not in years.csv** |
 | 2024 | 271 | 271 | ok, after a failed attempt |
 
-**Two residues:**
+**Residues (2017 since closed; two criteria still open):**
 
-- **2017 is not in `years.csv`**, so "every year is recorded in
-  `years.csv`" is unmet — the store exists but the record does not.
+- **2017 is not in `years.csv`** → **CLOSED 2026-10-05.** Row added,
+  measured from the store: T=365, 2017-01-01..2017-12-31, 0 internal
+  gaps, 1.934 GiB. `wall_s` left blank deliberately (predates the batch
+  script). Note `presets/*` is gitignored, so this file stays untracked.
 - **2024 failed once**: `exit=2, wall=7.9s` at 2026-10-03T20:26:50, then
-  succeeded at 20:40:56. The failure is recorded (good) but unexplained
-  in the task.
-- Peak RSS is recorded for **2010 only** (24 304.9 MB); the criterion
-  wants every year for `docs/performance-envelope.md`.
+  succeeded at 20:40:56. Recorded, but still unexplained.
+- **Peak RSS for 2010 only** (24 304.9 MB). **STILL OPEN** — the
+  criterion wants every year for `docs/performance-envelope.md`, and
+  14 years have no figure.
+- **"day count matches the source `.img` count"** → **NO LONGER
+  VERIFIABLE.** The raw source is retired (Finding 1), so the only check
+  left is store-vs-`years.csv` (15/15, a self-consistency check rather
+  than a source check).
+
+**→ Task 102 is not marked `[DONE]`**: two of its four acceptance
+criteria are unmet (per-year peak RSS, source-agreement verification).
+The conversions themselves are complete. Whether to close it with those
+caveats recorded is the owner's call.
 
 ## Finding 3 — Task 121 has one scoping error, and it is the task's own subject
 
@@ -119,10 +130,33 @@ conflated them.
 
 **→ Corrected 2026-10-05:** the row moved from the gap table to the
 edge table. NSMC 2024 is out of scope, and the three in-scope years are
-all done and validated.
+all converted and validated.
 
 The store is fine; **the scope table was wrong**, and either the row
 should move to the edge column or the 92 missing days need explaining.
+
+### ⚠ The bigger finding: the interior holes were never filled
+
+Measured with `tasks/verify_close_tasks.py`. The three in-scope stores
+each still miss **exactly the interior run the task was filed to fill**:
+
+| store | T | missing | position |
+|---|---|---|---|
+| `fy3d_mwri_2021.zarr` | 363 | 2021-11-17..18 (2) | interior |
+| `fy3c_mwri_2015.zarr` | 324 | 2015-05-31..07-10 (41) | interior |
+| `fy3c_mwri_2018.zarr` | 358 | 2018-03-25..31 (7) | interior |
+
+This is **not a conversion bug** — it is the source. The archive itself
+is short: `F:\DATA\archive\fy3c\fy3c_2015_D.zarr` is **T=324** and has
+no 2015-06-01. The stores are faithful conversions of an archive that
+never held those days, and the raw that would have supplied them is
+retired (Finding 1).
+
+**So the task's own criterion — "every satellite's series has no hole in
+the middle" — is not met, and can no longer be met.** The years are
+converted and validated, but they are *gap-year conversions*, not
+*gap-fills*. Task 121 is therefore **not** closed, and the honest
+disposition is a user decision: accept the stores as-is, or re-scope.
 
 **Also: a stray store.** `F:\DATA\zarr\fy3d_mwri_20180101.zarr` held
 **1 day** (2018-01-01, full 1 608 531-pixel grid, `sm` float64,
@@ -184,9 +218,23 @@ tests, but the task asserts a number without pinning the invocation.
    question for NSMC/FY-3 — that already happened. The live question is
    whether the archive is *sufficient* to replace the raw, at
    `archive_format_version: 1`, with no way back.
-2. Fix Task 121's NSMC 2024 row (scope table) and delete the 1-day stray.
-3. Add 2017 to `years.csv`; explain or record the 2024 `exit=2`.
-4. Refresh Task 89's test numbers with the exact invocation; flip to
-   `[DONE]`.
+2. ~~Fix Task 121's NSMC 2024 row and delete the stray.~~ **Done
+   2026-10-05.** But see the new Finding 3 caveat: the interior holes
+   remain and cannot be filled from retired raw. **Needs a decision:**
+   accept as gap-year conversions, or re-scope to edges only.
+3. ~~Add 2017 to `years.csv`.~~ **Done 2026-10-05.** The 2024 `exit=2`
+   is still unexplained; Task 102 keeps two open criteria (per-year peak
+   RSS, source-agreement verification) and is **not** `[DONE]`.
+4. ~~Refresh Task 89's test numbers and flip to `[DONE]`.~~ **Done
+   2026-10-05** — verified 465 root / 545 convert, all green.
 5. Task 97 is genuinely blocked — leave it, but the parser-rejection
-   trap belongs in it.
+   trap belongs in it. **Recorded 2026-10-05.**
+
+## Dispositions after the closing pass (2026-10-05)
+
+| task | before | after | why |
+|---|---|---|---|
+| **89** campaign summary | `[IN-PROGRESS]` | **`[DONE]`** | All 8 criteria met; suites re-verified green (465 / 545). No criterion depends on retired data. |
+| **102** NSMC years | `[IN-PROGRESS]` | **`[IN-PROGRESS]`** (not closed) | 15/15 stores built, but 2 of 4 criteria unmet: per-year peak RSS (2010 only) and source-agreement verification (source retired). Owner's call. |
+| **121** gap years | `[IN-PROGRESS]` | **`[IN-PROGRESS]`** (not closed) | Converted and validated, but the defining criterion — "no hole in the middle" — **fails**: the archive is itself missing the interior days, and the raw that would fill them is retired. |
+| **97** `VARIABLE_CODES` | `[PENDING]` | `[PENDING]` | Genuinely blocked on an external ISMN reference. Premise re-measured and exact. |

@@ -7733,14 +7733,34 @@ nothing in `align` or the Rust core is affected.
 
 ### Task 102: NSMC year-by-year conversion for the shape-① campaign
 
-**Status: [IN-PROGRESS]** — **all 15 years 2010–2024 are built**; the
-previous "2010 done, 13 queued" was stale by the whole batch. Residues,
-per `tasks/review-open-work.md`: **2017 is absent from `years.csv`**
-(the store exists but predates the batch script), and 2024 failed once
-(`exit=2`, 7.9 s) before succeeding. Peak RSS is recorded for 2010 only.
-**The source this task reads (`F:/DATA/数据集`) no longer exists** — see
-the review's Finding 1 — so "day count matches source" can no longer be
-re-checked, only the store-vs-`years.csv` agreement (14/15 years).
+**Status: [IN-PROGRESS] — all 15 stores are built, but TWO acceptance
+criteria are unmet, so this is not `[DONE]`.** Measured 2026-10-05
+(`tasks/verify_close_tasks.py`): all 15 year stores 2010–2024 exist, and
+every store's day count agrees with its `years.csv` row (15/15; 2024 has
+three rows — the one failed attempt plus two successes — all agreeing at
+271). The previous "2010 done, 13 queued" was stale by the whole batch.
+
+Two criteria remain open, for different reasons:
+
+- **Criterion 3 — "day count matches the source `.img` count" — can no
+  longer be verified.** The raw NSMC source (`F:/DATA/数据集`) is retired
+  (Finding 1), so the store-vs-source agreement that this criterion
+  actually asks about is now **unverifiable against source**; only the
+  store-vs-`years.csv` agreement (15/15) remains, and that is a
+  self-consistency check, not a source check.
+- **Criterion 4 — peak RSS per year — is recorded for 2010 only**
+  (24 304.9 MB). The other 14 years have no peak-RSS figure, so
+  `docs/performance-envelope.md` (Task 87) is not populated for them.
+
+**Disposition: this is a judgement call, not a silent DONE.** The
+conversions themselves are complete and correct-by-construction; what is
+missing is (a) a verification whose input no longer exists and (b) a
+recorded metric. If the user's intent is "all 15 stores built and
+validated," this is effectively complete and can be closed with those
+two caveats recorded. If peak-RSS-per-year is genuinely required for
+Task 87, it stays open until those figures are re-measured (which needs
+the raw, now retired, OR a documented extrapolation). **Not marked
+`[DONE]` without the owner's call.**
 
 **→ 2017 row added 2026-10-05** to `presets/convert/nsmc/years.csv`,
 measured from the store itself (`tasks/measure_nsmc2017.py`): T=365,
@@ -9685,15 +9705,21 @@ re-run is worth it, and recorded here so the claim is not overstated.
 **Description:** Close the phase with the durable record: what was run,
 what it produced, and what the numbers mean.
 
-**Status: [IN-PROGRESS]** — **all eight acceptance criteria are met and
-the substantive work is done; only the status line and the recorded test
-counts are stale.** The counts quoted under Verification below
-("261 passed (convert), 456 passed (root)") do not match the current
-tree: **545 (convert), 325 (root)**. Phase 11 added ~284 convert tests,
-so those figures describe a pre-Phase-11 tree. "Both green" remains
-true; the numbers are not current, and the root count *fell* (456 → 325),
-which needs the exact invocation pinned rather than inferred. See
-`tasks/review-open-work.md` Finding 5.
+**Status: [DONE]** — all eight acceptance criteria met, verified
+2026-10-05. The inventory, CHANGELOG, both spec Status lines, the
+ADR-0044 incomparability label, and the four Phase 9 open-question
+dispositions are all in place. Final verification re-run on the
+current tree: **465 passed** (root `testpaths`, `uv run pytest`) and
+**545 passed** (`uv run --directory tools/convert --no-sync pytest
+tests/`), both green.
+
+**The recorded counts here were stale and are now superseded.** This
+task originally quoted "261 passed (convert), 456 passed (root)" —
+a pre-Phase-11 tree. Phase 11 added ~284 convert tests. The current
+authoritative figures are the ones above, and they are also what
+`docs/STATUS.md` § Test posture now carries. Note the root suite is
+**465** (the `testpaths` set: `tests/` 325 + pyo3 43 + ref-tests 27 +
+references 70), not the bare `tests/` count.
 
 **Result inventory.** `scripts/campaign_inventory.py` →
 `docs/campaign-inventory.json`. Counts are per comparison *group*, not
@@ -9815,8 +9841,14 @@ one shared product, same result — as it must be.
 **Verification:**
 
 - [x] `python -m pytest -q` and `cargo test --workspace` still pass.
-      **→ Both green: 261 passed (convert), 456 passed (root), and 12
-      cargo test binaries all ok / 0 failed.**
+      **→ Both green. Re-verified 2026-10-05 on the current tree:
+      `uv run pytest` (root testpaths) **465 passed**,
+      `uv run --directory tools/convert --no-sync pytest tests/`
+      **545 passed**, and `cargo test --workspace --exclude
+      pyo3-bindings` 0 failed across all binaries.
+      *(The original figure quoted here was "261 passed (convert),
+      456 passed (root)", which described a pre-Phase-11 tree; Phase 11
+      added ~284 convert tests. The numbers above are current.)*
 
       **The cargo invocation needed a fix that is worth recording, and it
       is an environment trap rather than a code problem.** `cargo test
@@ -9866,11 +9898,36 @@ product". This reverses the earlier decision on this session
 ("Drop partial years"), but only for *mid-series gaps* — see the
 scope decision below.
 
-**Status: [IN-PROGRESS]** — **all three in-scope years are done and
-validated.** Per `tasks/review-open-work.md` Finding 3: `fy3d_mwri_2021`
-(363), `fy3c_mwri_2015` (324) and `fy3c_mwri_2018` (358) all match the
-scope table and all four `*_vs_ismn_*` result stores exist. The task was
-previously scored 3/4 only because the scope table listed **NSMC 2024**
+**Status: [IN-PROGRESS] — CONVERSION DONE, BUT THE STATED GOAL ("fill the
+interior holes") IS NOT MET, AND NOW CANNOT BE FROM THE RETIRED RAW.**
+Measured 2026-10-05 (`tasks/verify_close_tasks.py`). Each of the three
+in-scope stores exists, has the day count the scope table names, and has
+a matching `*_vs_ismn_*` validation result. But the criterion that
+defines the task — **"no hole in the middle"** — **fails for all three**,
+and it is not a conversion bug:
+
+| store | T | missing days | where | is the archive short too? |
+|---|---|---|---|---|
+| `fy3d_mwri_2021.zarr` | 363 | 2021-11-17..18 (2) | **interior** | yes |
+| `fy3c_mwri_2015.zarr` | 324 | 2015-05-31..07-10 (41) | **interior** | **yes — archive `fy3c_2015_D.zarr` is also T=324 and has no 2015-06-01** |
+| `fy3c_mwri_2018.zarr` | 358 | 2018-03-25..31 (7) | **interior** | yes |
+
+The stores are **faithful conversions of the archive, and the archive is
+itself missing the very days the task set out to fill.** Filling them
+required the days from the raw NSMC/FY-3 source, which is now retired
+(see Finding 1). So these three can be validated and reported, but they
+**are not gap-filled**, and calling this task `[DONE]` would assert a
+result the data cannot support.
+
+**What is actually done:** the three years are converted, day counts
+match, and all four validations exist. **What is not:** the interior
+holes, which no longer have a source. If the goal is "no interior hole",
+this task is now **BLOCKED on retired data** and the honest disposition
+is to either accept the stores as-is (report them as gap-year conversions,
+not gap-fills) or re-scope to edge years only. **The user's call — not
+marked `[DONE]` on my own initiative.**
+
+The task was previously scored 3/4 only because the scope table listed **NSMC 2024**
 as a 4th in-scope gap; that row was **wrong** and is now reclassified as
 an archive **edge** (the source ends 2024-09-27 — see the table below),
 so the remaining work is the acceptance checkboxes, not a conversion.
