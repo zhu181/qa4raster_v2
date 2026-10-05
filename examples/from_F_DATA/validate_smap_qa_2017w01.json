@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "nsmc",
+    "dataset_zarr": "F:/DATA/zarr/nsmc_2017_w01.zarr",
+    "variable": "sm"
+  },
+  "comparisons": [
+    {
+      "short_name": "smap_am",
+      "dataset_zarr": "D:/1_Sources/next_qa4raster/tasks/_task131_stores/smap_qa_2017q1.zarr",
+      "variable": "sm_am",
+      "window_hours": 24.0
+    },
+    {
+      "short_name": "smap_pm",
+      "dataset_zarr": "D:/1_Sources/next_qa4raster/tasks/_task131_stores/smap_qa_2017q1.zarr",
+      "variable": "sm_pm",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "pairwise",
+    "pairwise": ["pearson_r", "spearman_r", "rmsd", "bias", "ubrmsd"]
+  },
+  "time_range": ["2017-01-01", "2017-01-07"],
+  "output": "F:/DATA/zarr/results/smap_qa_2017w01.zarr"
+}
