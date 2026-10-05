@@ -47,7 +47,11 @@ def test_convert_produces_expected_arrays(tmp_path):
     assert g["lat"].dtype == np.float64
     assert g["lon"].dtype == np.float64
     assert g["gpi"].dtype == np.int64
-    assert g["soil_moisture"].dtype == np.float64
+    # Data arrays are uniform float32 (SPEC-convert.md rev U #13 /
+    # ADR-0046). This assertion was float64 before that decision and
+    # every existing convert output predates it — "all convert output
+    # is invalid under #13" is the reason the rule exists.
+    assert g["soil_moisture"].dtype == np.float32
     assert g["soil_moisture"].shape == (10, 5)
 
     # time units attribute (SPEC OQ1 = A, int64-ns + units).

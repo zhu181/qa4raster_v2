@@ -91,8 +91,15 @@ def test_convert_default_drops_non_g_observations(tmp_path) -> None:
         "G-only default (ADR-0042) should keep exactly the one G row"
     )
     assert time.shape == (1,)
-    assert values[0, 0] == np.float64(0.171)
-    assert 0.169 not in values
+    # Stored at float32 (SPEC-convert.md rev U #13), so 0.171 comes back
+    # as 0.17100000381469727 — float32 has ~7 significant digits and
+    # 0.171 is not representable in it. That narrowing does not move any
+    # metric value (SPEC-rust-core.md #12, proved by dtype_parity.rs),
+    # but it does mean exact-equality assertions on *stored* values have
+    # to become tolerance-based. The tolerance is float32 epsilon, not a
+    # loose fudge: it still fails if a value is actually wrong.
+    np.testing.assert_allclose(values[0, 0], np.float32(0.171), rtol=1e-6)
+    assert np.float32(0.169) not in values.astype(np.float32)
 
 
 def test_convert_quality_flags_null_keeps_non_g(tmp_path) -> None:
@@ -108,4 +115,5 @@ def test_convert_quality_flags_null_keeps_non_g(tmp_path) -> None:
     root = zarr.open_group(out, mode="r")
     values = np.asarray(root["soil_moisture"][:], dtype=np.float64)
     assert values.shape == (2, 1)
-    assert values[:, 0].tolist() == [0.171, 0.169]
+    # float32 storage — see the tolerance note in the sibling test.
+    np.testing.assert_allclose(values[:, 0], [0.171, 0.169], rtol=1e-6)

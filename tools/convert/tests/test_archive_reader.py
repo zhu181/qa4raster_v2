@@ -45,11 +45,12 @@ def _source_raster(day: int) -> np.ndarray:
 
 def _build_slice(tmp_path: Path, *, dtype: str = "float32", fill="NaN") -> Path:
     """Build a real archive slice with the archiver, and return its path."""
-    from _archive_fixtures import write_envi
     from next_qa4raster_archive.config import parse_config
     from next_qa4raster_archive.products import date_to_ns
     from next_qa4raster_archive.products.nsmc import discover_for, read
     from next_qa4raster_archive.writer import Observation, write_slice
+
+    from ._archive_fixtures import write_envi
 
     src = tmp_path / "src"
     src.mkdir(exist_ok=True)

@@ -26,7 +26,7 @@ from typing import Any
 
 import numpy as np
 
-from next_qa4raster_convert import writer
+from next_qa4raster_convert import static_layers, writer
 from next_qa4raster_convert.config import ConvertConfig
 from next_qa4raster_convert.errors import ConvertError
 from next_qa4raster_convert.readers.base import ReaderError
@@ -59,6 +59,59 @@ class ConvertedData:
     @property
     def n_timesteps(self) -> int:
         return int(self.time_ns.shape[0])
+
+
+def _write_static(config, data, output, result):
+    """Write the rev U `(N,)` static form (SPEC-convert.md #16).
+
+    Reached only when ``dataset.output_form == "static"``, which
+    ``parse_config`` only accepts together with a ``n_axis_reference``.
+    The temporal writers are not consulted: a static store is a separate
+    invocation with a different shape, not a mode of the same one
+    (§ Boundaries → Never — one dataset per invocation).
+
+    The reader still produced `(T, N)`; :func:`collapse_static_layers`
+    reduces it and **refuses** anything that is not actually
+    time-invariant, so a layer that varies cannot be frozen at whichever
+    day happened to be first.
+    """
+    arrays = dict(data.values)
+    arrays.update(data.flags or {})
+    spec = (config.dataset.reader_options or {}).get("static_layers")
+    layers, masks, integer = static_layers.collapse_static_layers(
+        arrays, spec, atol=float((config.dataset.reader_options or {}).get("static_atol", 0.0))
+    )
+    land_pixel_ids = np.asarray(data.gpi, dtype=np.int64)
+    _LOGGER.info(
+        "convert: writing STATIC zarr to %s N=%d layers=%s masks=%s integer=%s",
+        output,
+        data.n_pixels,
+        sorted(layers),
+        sorted(masks),
+        sorted(integer) or "none",
+    )
+    writer.write_static_dataset_zarr(
+        output_dir=output,
+        lat=data.lat,
+        lon=data.lon,
+        gpi=data.gpi,
+        land_pixel_ids=land_pixel_ids,
+        layers=layers,
+        valid_masks=masks,
+        integer_layers=sorted(integer),
+        n_axis_reference=config.dataset.n_axis_reference,
+        config=config,
+        files=result.files,
+        members=result.members,
+        unreadable=result.unreadable,
+    )
+    # Return the same `ConvertedData` the temporal branches return, even
+    # though the static form is `(N,)` and `data.values` is still `(T, N)`.
+    # Returning the writer's output path instead made the return type
+    # depend on the config, so `convert(cfg).n_pixels` raised
+    # `AttributeError` for every static dataset — a caller could not
+    # report dimensions without checking the config first.
+    return data
 
 
 def build_reader(config: ConvertConfig) -> Any:
@@ -105,6 +158,52 @@ def select_gpis(reader: Any, bbox: list[float]) -> tuple[list[int], list[float],
             lons.append(float(lon))
             lats.append(float(lat))
     return gpis, lons, lats
+
+
+#: Suffix marking a quality annotation of a data variable.
+_FLAG_SUFFIX = "_flag"
+
+
+def _is_flag_array(
+    name: str, data_names: set[str], kinds: dict[str, str] | None = None
+) -> bool:
+    """Is ``name`` a bitfield, rather than a measurement?
+
+    **The reader's answer wins.** A reader built from the config knows
+    each variable's ``kind``; that is a declared fact, not an inference.
+    Only a reader that does not say (``kinds is None``) falls back to
+    the name heuristic below.
+
+    The fallback exists for vendored readers, and it is a genuine guess.
+    It cannot see rev U's pass-suffixed names: ``surface_flag_am`` does
+    not end in ``_flag`` and its stem ``surface_flag`` is not a data
+    variable, so the heuristic files it as a measurement — which is how
+    a 12-bit ``surface_flag`` reached a QA store as float32 after being
+    declared ``"kind": "flag"`` in the preset. The reader had the answer
+    the whole time; only the name was being asked.
+    """
+    if kinds is not None and name in kinds:
+        return kinds[name] == "flag"
+    return _is_flag_annotation(name, data_names)
+
+
+def _is_flag_annotation(name: str, data_names: set[str]) -> bool:
+    """Is ``name`` a `<variable>_flag` annotation, rather than a bitfield?
+
+    The suffix alone cannot decide. SMAP's ``surface_flag`` is a
+    **product layer** — a description of ambient surface conditions,
+    not a quality annotation of ``soil_moisture`` — and it merely
+    happens to end in ``_flag``. Classifying by suffix alone would file
+    it among flags, put it in ``soil_moisture_flag``'s namespace (a
+    relationship the product does not assert), and truncate it to 8
+    bits (``SPEC-convert.md`` rev U #14).
+
+    So the stem must **also** be a data variable. ``soil_moisture_flag``
+    has stem ``soil_moisture``, which is one; ``surface_flag`` has stem
+    ``surface``, which is not — it is a standalone array in its own
+    right.
+    """
+    return name.endswith(_FLAG_SUFFIX) and name[: -len(_FLAG_SUFFIX)] in data_names
 
 
 def _to_numpy(value: Any) -> np.ndarray:
@@ -268,12 +367,22 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
 
     values: dict[str, np.ndarray] = {}
     flags: dict[str, np.ndarray] = {}
+    # A `<variable>_flag` array is a quality annotation *of that
+    # variable*; a bitfield with a product name is not. The suffix
+    # alone cannot decide: SMAP's `surface_flag` is a layer describing
+    # ambient surface conditions and merely happens to end in `_flag`.
+    # See `_split_flag_annotations`.
+    data_names = {n for n in var_names if not n.endswith(_FLAG_SUFFIX)}
     for name in var_names:
-        arr = np.asarray(_to_numpy(result.data[name]), dtype=np.float64)
-        values[name] = arr
-        flag_arr = result.data.get(f"{name}_flag")
-        if flag_arr is not None:
-            flags[f"{name}_flag"] = np.asarray(_to_numpy(flag_arr), dtype=np.uint8)
+        arr = np.asarray(_to_numpy(result.data[name]))
+        if _is_flag_array(name, data_names, getattr(result, "kinds", None)):
+            # Source width, never coerced (SPEC-convert.md rev U #14).
+            # SMAP's `surface_flag` is 12-bit; a `uint8` cast would
+            # discard bits 8-11 and the loss would be invisible, since
+            # the surviving bits still look like plausible flags.
+            flags[name] = arr
+        else:
+            values[name] = arr
 
     _LOGGER.info(
         "convert: read complete, %d timesteps x %d gpis, variables=%s",
@@ -311,6 +420,9 @@ def convert(config: ConvertConfig, *, dense: bool = False) -> ConvertedData:
         flags=flags,
         ismn_stations=ismn_rows,
     )
+
+    if config.dataset.output_form == "static":
+        return _write_static(config, data, output, result)
 
     _LOGGER.info(
         "convert: writing zarr to %s shape=(T=%d, N=%d) variables=%s form=%s",
@@ -507,7 +619,16 @@ def _read_back(output: Path, config: ConvertConfig) -> ConvertedData:
 
     p = Path(output)
     root = zarr.open_group(p, mode="r")
-    time_ns = np.asarray(root["time"][:], dtype=np.int64)
+    # A static store (rev U #16) has no `time` array at all — that is the
+    # defining property of the form, not a missing input. Reading it
+    # unconditionally would fail on exactly the store the static form
+    # exists to produce, so the two are branched here rather than by the
+    # caller guessing which kind of store it has.
+    is_static = "time" not in root
+    if is_static:
+        time_ns = np.empty(0, dtype=np.int64)
+    else:
+        time_ns = np.asarray(root["time"][:], dtype=np.int64)
     lat = np.asarray(root["lat"][:], dtype=np.float64)
     lon = np.asarray(root["lon"][:], dtype=np.float64)
     gpi = np.asarray(root["gpi"][:], dtype=np.int64)
@@ -516,16 +637,37 @@ def _read_back(output: Path, config: ConvertConfig) -> ConvertedData:
     # Sparse form is recovered by the writer's own round-trip;
     # _read_back's job is to report the dimensions of the store.
     _ = root.get("land_pixel_id")  # noqa: F841 — see docstring.
-    values = {
-        name: np.asarray(root[name][...], dtype=np.float64)
-        for name in root.array_keys()
-        if name not in {"time", "lat", "lon", "gpi", "land_pixel_id"} and not name.endswith("_flag")
-    }
-    flags = {
-        name: np.asarray(root[name][...], dtype=np.uint8)
-        for name in root.array_keys()
-        if name.endswith("_flag")
-    }
+    values = {}
+    flags = {}
+    array_names = [
+        n
+        for n in root.array_keys()
+        if n not in {"time", "lat", "lon", "gpi", "land_pixel_id"}
+    ]
+    data_names = {n for n in array_names if not n.endswith(_FLAG_SUFFIX)}
+    for name in array_names:
+        arr = np.asarray(root[name][...])
+        if is_static and arr.dtype == np.bool_:
+            # Static validity is a mask, not a value array: `_valid_am` /
+            # `_valid_pm` are boolean and carry the per-pass footprint,
+            # not measurements. Surfacing them as `values` would put a
+            # bool in a dict documented as float32 (T, N).
+            flags[name] = arr
+            continue
+        if np.issubdtype(arr.dtype, np.integer):
+            # Read back from a written store, the dtype *is* the
+            # classification: #13 makes every measurement float32, and
+            # #14 keeps flags and index layers at source width. A name
+            # heuristic cannot do this — `surface_flag_am` is neither
+            # suffixed `_flag` nor stem-linked to a data variable, so
+            # naming alone files it as a measurement.
+            flags[name] = arr
+        elif _is_flag_annotation(name, data_names):
+            # Source width — see the one-shot path for why a `uint8`
+            # cast here would destroy SMAP's 12-bit `surface_flag`.
+            flags[name] = arr
+        else:
+            values[name] = arr
     # ISMN station rows (Task 39): re-read the sidecar so the
     # idempotent no-op path returns the same populated ConvertedData
     # a fresh convert would (rows parallel to lat/lon/gpi).

@@ -72,7 +72,7 @@ _NANS_PER_RASTER = int(np.isnan(_raster(DAYS[0])).sum())
 
 
 def _write_envi(directory: Path, name: str, array: np.ndarray) -> Path:
-    from _archive_fixtures import write_envi
+    from ._archive_fixtures import write_envi
 
     return write_envi(directory, name, array)
 
@@ -267,14 +267,19 @@ def test_nan_placement_is_identical_including_all_nan_cells(both_paths) -> None:
 
 
 def test_dtypes_are_recorded_honestly(both_paths) -> None:
-    """The two paths legitimately differ in width, and parity must not
-    paper over that.
+    """Both paths report the dtype the data actually has.
 
-    `geo_raster_file` widens to float64 internally; the archive reader
-    hands back the on-disk float32. The **values** still have to agree
-    exactly, which is the claim worth making — asserting identical
-    dtypes would be asserting something false, and asserting identical
-    floats without noting the width would hide it.
+    **Rev U changed this.** It used to assert the two paths
+    *legitimately differ in width* — `geo_raster_file` widened to
+    float64 while the archive reader returned the on-disk float32 — and
+    that was a deliberate, documented claim. Decision #13 removed the
+    widening, so the difference no longer exists and the test that
+    documented it had to go with it. Keeping it would have left the
+    suite asserting a fact about the pipeline that is no longer true.
+
+    The honest-reporting claim survives intact and is the point of the
+    name: the archive reader returns what is on disk, not something it
+    coerced on the way through.
     """
     raw, arc = both_paths
     gpi = [0, NLON + 1]
@@ -284,11 +289,11 @@ def test_dtypes_are_recorded_honestly(both_paths) -> None:
     raw_values = raw_result.data["sm"]
     arc_values = arc_result.data["soil_moisture"]
 
-    assert raw_values.dtype == np.float64
+    assert raw_values.dtype == np.float32
     assert arc_values.dtype == np.float32
-    # Every raw value survives a round trip through the narrower dtype
-    # with no loss, which is why the widths may differ safely here.
-    np.testing.assert_array_equal(arc_values, raw_values.astype(np.float32))
+    # The source ENVI is float32 and both paths now preserve that, so
+    # the values are comparable directly — no cast needed.
+    np.testing.assert_array_equal(arc_values, raw_values)
 
 
 def test_time_axis_is_identical_with_gaps_intact(both_paths) -> None:

@@ -34,9 +34,18 @@ The reader also performs:
   thread-pool (file I/O is the bottleneck; the math is trivial).
 * **LRU file cache** so subsequent reads in the same worker process reuse
   the decoded numpy array instead of re-reading from disk.
-* **Filter-friendly columns** – quality-flag variables appear under their
-  declared name in ``data``, so ``FIL_BITMASK`` /
-  ``FIL_ALL_VALID_RANGE`` work transparently.
+* **Flag columns are kept, not filtered** – quality-flag variables appear
+  under their declared name in ``data`` with their bits intact, so a
+  downstream validator can apply whatever policy the research question
+  calls for.
+
+  ⚠ **There is no filter engine.** The vendored sibling shipped
+  ``FIL_BITMASK`` / ``FIL_ALL_VALID_RANGE`` and a ``filters`` config key;
+  this port carries neither. A config declaring ``dataset.filters`` is
+  now a hard ``ConvertError`` (``SPEC-convert.md`` rev U #17) rather
+  than a silent no-op — an earlier version of this docstring claimed
+  those filters "work transparently", which was false, and a config
+  written to it applied no filtering at all.
 
 Provenance
 ----------
@@ -126,12 +135,21 @@ SMAP::
       }
     }
 
-A matching filter pipeline (using the ``extras.qual`` column)::
+**There is no filter pipeline.** The sibling's equivalent block read::
 
     "filters": [
       "FIL_ALL_VALID_RANGE",
       {"name": "FIL_BITMASK", "parameters": {"bits": 1, "column": "qual"}}
     ]
+
+Neither filter is implemented here, and that block is now rejected
+outright with a ``ConvertError``. Two things follow for a config that
+wants to drop pixels by ``qual``:
+
+- ``valid_range`` and ``fill_value`` in ``reader_options`` still work.
+  They are *value* filters and remain in scope (#17).
+- Deciding what a ``qual`` bit *means* is not ``convert``'s to do. Do
+  it in validation, where the research question is known.
 """
 
 from __future__ import annotations
@@ -204,11 +222,33 @@ class VarSpec:
     * ``path`` – HDF5 path (e.g. ``Soil_Moisture_Retrieval_Data/soil_moisture``).
       Required for ``hdf5_smap``, ignored for raster formats.
     * ``band`` – 1-based band index for multi-band raster products.
+    * ``kind`` – ``"measurement"`` or ``"flag"``, and it decides which
+      sanitiser runs. This is not cosmetic: `valid_range` is a
+      physical-plausibility filter, so applying a moisture's
+      ``[0.0, 1.0]`` to a bitfield NaNs every value that carries a bit
+      (Task 133). A ``"measurement"`` takes `fill_value` **and**
+      `valid_range` and is narrowed to float32; a ``"flag"`` takes
+      `fill_value` only and keeps its source width.
+
+      The default is ``"flag"``. That is the safe direction to be wrong
+      in: a spec that omits ``kind`` loses a plausibility filter, which
+      is visible in the data, rather than silently destroying flag bits,
+      which is not. Declare ``"measurement"`` explicitly for every
+      variable that is genuinely a number — including a pass-scoped
+      moisture pair such as SMAP's `sm_am` / `sm_pm`.
     """
 
     path: str | None = None
     band: int = 1
     dtype: str | None = None
+    kind: str = "flag"
+
+    def __post_init__(self) -> None:
+        if self.kind not in ("measurement", "flag"):
+            raise ValueError(
+                f"geo_raster_file: variable kind must be 'measurement' or "
+                f"'flag', got {self.kind!r}"
+            )
 
 
 @dataclass
@@ -252,12 +292,23 @@ def _coerce_grid(raw: dict[str, Any]) -> GridSpec:
 
 
 def _coerce_var(name: str, raw: dict[str, Any] | None) -> VarSpec:
+    """Build a `VarSpec` from a config fragment.
+
+    `kind` is only passed when the config actually mentions it, so
+    `VarSpec`'s own default is the single source of truth. Restating the
+    default here is what made a flipped default invisible to the tests:
+    the field said one thing and the parser said another, and mutating
+    the field changed nothing.
+    """
     raw = raw or {}
-    return VarSpec(
-        path=raw.get("path"),
-        band=int(raw.get("band", 1)),
-        dtype=raw.get("dtype"),
-    )
+    kwargs: dict[str, Any] = {
+        "path": raw.get("path"),
+        "band": int(raw.get("band", 1)),
+        "dtype": raw.get("dtype"),
+    }
+    if "kind" in raw:
+        kwargs["kind"] = raw["kind"]
+    return VarSpec(**kwargs)
 
 
 def _coerce_options(opts: dict[str, Any]) -> ReaderOptions:
@@ -691,7 +742,13 @@ def _read_hdf5_smap(path: Path, var_spec: VarSpec) -> np.ndarray:
         raise ReaderError(f"hdf5_smap: variable.path is required for {path}")
     with h5py.File(path, "r") as f:
         node = f[var_spec.path]
-        data = np.asarray(node[...], dtype=np.float32)
+        # The file's own dtype is preserved. This used to force
+        # `float32`, which is the wrong shape of decision for a
+        # bitfield: it converts the flag to float *before* sanitization
+        # can decide anything, so `_sanitize_extras` never sees an
+        # integer and cannot honour the source-width rule (#14).
+        # A measurement is still narrowed to float32 by `_sanitize`.
+        data = np.asarray(node[...])
     return data
 
 
@@ -891,6 +948,32 @@ class _FileCache:
 # ---------------------------------------------------------------------------
 
 
+def _mark_out_of_range(row: np.ndarray, in_range: np.ndarray) -> np.ndarray:
+    """Mark pixels the request could not reach, respecting the row's dtype.
+
+    A float row gets ``NaN``. An integer row gets **nothing**: it is a
+    bitfield or an index, and ``row[~in_range] = np.nan`` raises
+    `ValueError: cannot convert float NaN to integer` on it. Both regrid
+    paths were float-only until a real ``surface_flag`` extra reached
+    them — no fixture had one, because every fixture layer had been a
+    measurement.
+
+    Writing 0 would be worse than crashing. In a ``surface_flag``
+    bitfield 0 reads as "no flag set", which is the one value a QA
+    consumer cannot tell apart from a genuinely clean pixel, so it would
+    convert a lookup error into plausible-looking clean data. Per
+    ``_sanitize_extras``, a bit pattern is not missing data and the
+    source value stands. Pixels a request could not reach belong in a
+    mask — rev U #16 writes exactly that for the static form — not in a
+    sentinel that lies.
+    """
+    row = np.asarray(row)
+    if np.issubdtype(row.dtype, np.floating):
+        row = row.astype(np.float64, copy=False)
+        row[~in_range] = np.nan
+    return row
+
+
 class GeoRasterFileReader(BaseReader):
     """A single-file-per-timestep raster reader driven by ``reader_options``.
 
@@ -1047,8 +1130,9 @@ class GeoRasterFileReader(BaseReader):
                     self._opts.extras.get(name) if name in self._opts.extras else VarSpec(path=None)
                 )
                 if name == self._primary_name and name not in self._opts.extras:
-                    # synthesise a default for the primary variable.
-                    var_spec = VarSpec(path=None)
+                    # The unnamed primary is a measurement by definition:
+                    # it is the variable the dataset exists to carry.
+                    var_spec = VarSpec(path=None, kind="measurement")
                 try:
                     arr = _read_hdf5_smap(path, var_spec)
                 except Exception as exc:
@@ -1059,8 +1143,7 @@ class GeoRasterFileReader(BaseReader):
                         exc,
                     )
                     continue
-                arr = self._sanitize(arr, name)
-                out[name] = arr
+                out[name] = self._sanitise_for_kind(arr, var_spec.kind)
             return out
 
         # Raster formats: read the raster once (with column subset if
@@ -1068,16 +1151,14 @@ class GeoRasterFileReader(BaseReader):
         base = self._load_raster(path, columns=columns)
         if base is None:
             return out
-        primary = self._extract_band(base, 1)
-        out[self._primary_name] = self._sanitize(primary, self._primary_name)
+        primary_spec = self._opts.extras.get(self._primary_name)
+        primary = self._extract_band(base, 1 if primary_spec is None else primary_spec.band)
+        primary_kind = "measurement" if primary_spec is None else primary_spec.kind
+        out[self._primary_name] = self._sanitise_for_kind(primary, primary_kind)
         for name in self._extra_names:
-            band = self._opts.extras[name].band
-            arr = self._extract_band(base, band)
-            # Extras (e.g. quality flags) are NEVER rescaled to NaN — the
-            # bits carry meaning. Only the configured fill_value gets
-            # replaced.
-            arr = self._sanitize_extras(arr)
-            out[name] = arr
+            spec = self._opts.extras[name]
+            arr = self._extract_band(base, spec.band)
+            out[name] = self._sanitise_for_kind(arr, spec.kind)
         return out
 
     def _members_by_file(
@@ -1130,9 +1211,42 @@ class GeoRasterFileReader(BaseReader):
             arr = np.where((arr >= lo) & (arr <= hi), arr, np.nan)
         return arr
 
+    def _sanitise_for_kind(self, arr: np.ndarray, kind: str) -> np.ndarray:
+        """Dispatch to the sanitiser a variable's ``kind`` calls for.
+
+        One switch, used by both load branches, so the two cannot drift
+        apart again. They did once, and the divergence was invisible:
+        the HDF5 branch sent flags through `_sanitize` and NaNned every
+        value above 1 (Task 133).
+        """
+        if kind == "measurement":
+            return self._sanitize(arr, "")
+        return self._sanitize_extras(arr)
+
     def _sanitize_extras(self, arr: np.ndarray) -> np.ndarray:
-        """Extras (flags) only get the fill_value mapping; valid_range is skipped."""
-        arr = np.asarray(arr, dtype=np.float32)
+        """Map the configured ``fill_value``; never apply ``valid_range``.
+
+        **``valid_range`` is a value filter and an extra is a bitfield.**
+        A flag is not a measurement, so the moisture's physical range
+        says nothing about it. Applying ``[0.0, 1.0]`` to a bitfield
+        NaNs every value above 1 — which is every value that carries a
+        bit. SMAP's ``surface_flag`` is 12-bit; ``retrieval_qual_flag``
+        reaches 3.
+
+        **An integer array is returned untouched.** A bit pattern is not
+        missing data, and a sentinel has no meaning in one — the same
+        rule `archive_reader._normalise` applies, and for the same
+        reason. The cast to float is what would make this unavoidable:
+        `np.where(x == fill, np.nan, x)` promotes an integer array to
+        float, so mapping the fill on an integer is not possible without
+        destroying the width. Returning it unchanged avoids the
+        question and preserves the source width
+        (`SPEC-convert.md` rev U #14).
+        """
+        arr = np.asarray(arr)
+        if not np.issubdtype(arr.dtype, np.floating):
+            return arr
+        arr = arr.astype(np.float32, copy=False)
         if self._opts.fill_value is not None:
             arr = np.where(arr == self._opts.fill_value, np.nan, arr)
         return arr
@@ -1336,7 +1450,35 @@ class GeoRasterFileReader(BaseReader):
         var_arrays: dict[str, np.ndarray] = {}
         var_names = (self._primary_name, *self._extra_names)
         for var_name in var_names:
-            matrix = np.full((times.size, n_gpis), np.nan, dtype=np.float32)
+            # The matrix is allocated at the **variable's own** dtype,
+            # not unconditionally float32. Allocating float widened a
+            # `uint16` `surface_flag` to float before the writer could
+            # preserve it, so a real QA store held its bitfields as
+            # float32 — nothing lost numerically, but the store stopped
+            # distinguishing a bitfield from a measurement, and #14's
+            # source-width contract could not be honoured by a writer
+            # that never saw an integer. No fixture caught it because
+            # every fixture layer was a measurement.
+            #
+            # The dtype is therefore taken from the first file that
+            # actually yielded this variable; a variable absent from
+            # every file falls back to float32 and stays all-NaN.
+            source_dtype = next(
+                (
+                    arrs[var_name].dtype
+                    for _d, _p, arrs in loaded
+                    if arrs.get(var_name) is not None
+                ),
+                None,
+            )
+            if source_dtype is not None and np.issubdtype(source_dtype, np.integer):
+                # A bitfield or an index has no NaN, so the fill is the
+                # source's own. Zero is a legitimate flag value, so it
+                # cannot double as "absent" — consumers mask on the
+                # product's documented fill instead (#14, #17).
+                matrix = np.zeros((times.size, n_gpis), dtype=source_dtype)
+            else:
+                matrix = np.full((times.size, n_gpis), np.nan, dtype=np.float32)
             for t_idx, (_, _, arrs) in enumerate(loaded):
                 arr = arrs.get(var_name)
                 if arr is None:
@@ -1361,9 +1503,7 @@ class GeoRasterFileReader(BaseReader):
                     gpi_arr_idx = np.asarray(gpi_list, dtype=np.int64)
                     in_range = (gpi_arr_idx >= 0) & (gpi_arr_idx < arr_flat.size)
                     safe = np.where(in_range, gpi_arr_idx, 0)
-                    row = arr_flat[safe]
-                    row[~in_range] = np.nan
-                    matrix[t_idx] = row
+                    matrix[t_idx] = _mark_out_of_range(arr_flat[safe], in_range)
                 else:
                     # ENVI / GeoTIFF column-sliced buffer: shape
                     # (lines, len(unique_cols)). Index by (row, position).
@@ -1372,16 +1512,20 @@ class GeoRasterFileReader(BaseReader):
                     safe_rows = np.where(in_range, gpi_rows, 0)
                     safe_pos = np.where(in_range, gpi_pos, 0)
                     row = arr[safe_rows, safe_pos]
-                    row[~in_range] = np.nan
-                    matrix[t_idx] = row
+                    matrix[t_idx] = _mark_out_of_range(row, in_range)
             var_arrays[var_name] = matrix
 
         # Sibling used ``tensor_from(arr)`` (a torch wrapper); vendored
         # build returns plain ``np.ndarray`` per the local ``ReadResult``
         # contract. ``converter._to_numpy`` is a no-op on numpy values.
-        out_data: dict[str, np.ndarray] = {
-            name: np.asarray(arr, dtype=np.float64) for name, arr in var_arrays.items()
-        }
+        #
+        # NO dtype cast here (SPEC-convert.md rev U #13). A measurement's
+        # matrix is built as float32 and casting it to float64 on the way
+        # out was the widening this revision removed; a bitfield or index
+        # layer keeps its source width instead (#14). Uniformity is
+        # enforced in the writer for measurements, so that it happens
+        # *after* every reader's own sentinel mapping has run.
+        out_data: dict[str, np.ndarray] = dict(var_arrays)
         meta = {
             "gpi": np.asarray(gpi_list, dtype=np.int64),
             "lon": np.asarray([float(v) for v in lons], dtype=np.float64),
@@ -1394,6 +1538,13 @@ class GeoRasterFileReader(BaseReader):
             files=[path for _, path in files],
             members=self._members_by_file(loaded),
             unreadable=self._unreadable_by_file(files, loaded),
+            # The config is authoritative about what is a measurement and
+            # what is a bitfield; the converter should not have to infer
+            # it from the output name.
+            kinds={
+                name: spec.kind for name, spec in self._opts.extras.items()
+            }
+            or None,
         )
 
     def _unreadable_by_file(
@@ -1578,7 +1729,11 @@ class GeoRasterFileReader(BaseReader):
                     dst_lat_arr,
                     dst_lon_arr,
                 )
-                var_arrays[var_name] = regridded.astype(np.float64)
+                # No dtype cast (SPEC-convert.md rev U #13): the regrid
+                # runs on a float32 source cube, so widening its output
+                # here would reintroduce float64 data arrays. The
+                # writer is the single normalisation point.
+                var_arrays[var_name] = regridded
 
         elif self._opts.format == "geotiff_strip":
             # FY-3: temporal compositing from daily swath strips.
@@ -1618,7 +1773,11 @@ class GeoRasterFileReader(BaseReader):
                     target_times_ns=target_times_ns,
                     reader_fn=partial(self._read_swath_var, var_name=var_name),
                 )
-                var_arrays[var_name] = regridded.astype(np.float64)
+                # No dtype cast (SPEC-convert.md rev U #13): the regrid
+                # runs on a float32 source cube, so widening its output
+                # here would reintroduce float64 data arrays. The
+                # writer is the single normalisation point.
+                var_arrays[var_name] = regridded
 
         else:
             # hdf5_smap or unknown: fall back to native read (identity).

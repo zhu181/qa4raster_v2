@@ -85,7 +85,22 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+# `../archive/src` so the archive-parity suites can import
+# `next_qa4raster_archive`, the sibling package they build their
+# fixtures with (ADR-0045). Without it every test in
+# `test_archive_reader*.py` and `test_archive_provenance.py` dies at
+# `ModuleNotFoundError` before reaching an assertion — which is how 44
+# of them went unrun for the life of the Phase 10 archive work.
+# `tools/archive/pyproject.toml` does the same for its own suite.
+#
+# This is the *test-local* half of the fix. The proper one is declaring
+# `next_qa4raster_archive` as a path source in the root `pyproject.toml`
+# (the remedy Task 55 applied to `next_qa4raster_refs`, recorded at
+# root `pyproject.toml:89`). That is a dependency-graph change and
+# belongs to the packaging owner; it is also the only thing that can
+# fix `tools/archive`'s own `smoke.py`, which spawns a **subprocess**
+# and so does not inherit this runtime path injection.
+pythonpath = ["src", "../archive/src"]
 # SPEC-convert.md names the suites `smoke.py`, `idempotency.py`,
 # `sidecar_roundtrip.py` (not `test_*.py`), so list them for collection.
 python_files = ["test_*.py", "*_test.py", "smoke.py", "idempotency.py",

@@ -18,6 +18,7 @@ The lever is asserting less, and these tests pin exactly how much less
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -317,6 +318,21 @@ class TestCacheStillWorks:
         assert json.loads(cache.read_text(encoding="utf-8"))
 
     def test_changing_a_member_invalidates_the_cached_digest(self, tmp_path) -> None:
+        """A changed file must re-hash.
+
+        The cache is keyed on a **fingerprint** of `st_mtime_ns` and
+        `st_size` (`sidecars.py:200-219`), so "the file changed" is not
+        what this test gets to assert on its own — it must first
+        establish that the *fingerprint* changed.
+
+        It previously relied on the rewrite happening to land in a later
+        mtime tick, which it usually did and occasionally did not, so
+        the test failed roughly one full-suite run in three. Same byte
+        count, so `st_size` could not break the tie. The precondition is
+        now set explicitly with `os.utime`, and asserted, so a failure
+        here means the cache is wrong rather than that the clock moved
+        too little.
+        """
         src = tmp_path / "src"
         src.mkdir()
         p = src / "a.h5"
@@ -326,8 +342,55 @@ class TestCacheStillWorks:
         before, _ = sidecars.source_file_hashes(
             str(src), root=out, idempotency="mtime", files=[p], members=members
         )
+        fingerprint_before = p.stat().st_mtime_ns
+
         _h5(p, {"g/sm": ((2,), np.float32, [9.0, 9.0])})
+        # Guarantee the fingerprint moved, rather than hoping it did.
+        stamp = fingerprint_before + 1_000_000_000
+        os.utime(p, ns=(stamp, stamp))
+        assert p.stat().st_mtime_ns != fingerprint_before, (
+            "precondition: the fingerprint must differ, or this test is "
+            "measuring the clock rather than the cache"
+        )
+
         after, _ = sidecars.source_file_hashes(
             str(src), root=out, idempotency="mtime", files=[p], members=members
         )
         assert after != before
+
+    def test_an_unchanged_fingerprint_serves_the_stale_digest(self, tmp_path) -> None:
+        """Documents the fingerprint's limit, which was previously untested.
+
+        If a file is rewritten to the **same size** and its mtime is put
+        back, the fingerprint is identical and the cache is a hit — so
+        the recorded digest describes content that no longer exists.
+
+        This is inherent to `idempotency="mtime"`, which exists to avoid
+        re-hashing terabytes, and `idempotency="off"` is the escape
+        hatch. It is pinned here because the failure is otherwise
+        invisible: provenance would confidently record a digest of the
+        old bytes. The test makes the boundary a stated fact instead of
+        an accident someone rediscovers.
+        """
+        src = tmp_path / "src"
+        src.mkdir()
+        p = src / "a.h5"
+        _h5(p, {"g/sm": ((2,), np.float32, [1.0, 2.0])})
+        out = tmp_path / "o.zarr"
+        members = {p.resolve().as_posix(): ["g/sm"]}
+        before, _ = sidecars.source_file_hashes(
+            str(src), root=out, idempotency="mtime", files=[p], members=members
+        )
+
+        fingerprint = p.stat().st_mtime_ns
+        _h5(p, {"g/sm": ((2,), np.float32, [9.0, 9.0])})
+        os.utime(p, ns=(fingerprint, fingerprint))  # same size, same mtime
+
+        after, _ = sidecars.source_file_hashes(
+            str(src), root=out, idempotency="mtime", files=[p], members=members
+        )
+        assert after == before, (
+            "if this changed, the cache started re-hashing on content alone — "
+            "which would be a performance regression on the 92.7-minute "
+            "whole-file hash this design exists to avoid (see the module docstring)"
+        )

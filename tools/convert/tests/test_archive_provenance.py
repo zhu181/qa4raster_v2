@@ -31,7 +31,7 @@ DAYS = [20170101, 20170102]
 
 
 def _write_envi(directory: Path, name: str, array: np.ndarray) -> Path:
-    from _archive_fixtures import write_envi
+    from ._archive_fixtures import write_envi
 
     return write_envi(directory, name, array)
 

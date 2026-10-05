@@ -103,7 +103,7 @@ _NANS_PER_RASTER = int(np.isnan(_raster(DAYS[0])).sum())
 
 def _raw_source(tmp_path: Path) -> Path:
     """Write the GeoTIFF files that BOTH paths will read."""
-    from _archive_fixtures import write_geotiff
+    from ._archive_fixtures import write_geotiff
 
     src = tmp_path / "src"
     src.mkdir(parents=True, exist_ok=True)
@@ -364,21 +364,26 @@ def test_pixel_metadata_is_identical(both_paths) -> None:
 
 
 def test_dtypes_are_recorded_honestly(both_paths) -> None:
-    """Widths may differ; the values must still agree exactly.
+    """Both paths report the dtype the data actually has.
 
-    `geo_raster_file` widens to float64 internally, the archive reader
-    returns the on-disk float32. Asserting identical dtypes would assert
-    something false; asserting equal floats without noting the width
-    would hide it.
+    **Rev U changed this.** It used to assert that widths legitimately
+    differ — `geo_raster_file` widened to float64 while the archive
+    reader returned the on-disk float32. Decision #13 removed the
+    widening, so the difference no longer exists and the documented
+    claim went with it.
+
+    What the name still asserts is unchanged and is the durable part:
+    the archive reader returns what is on disk, not something it
+    coerced on the way through.
     """
     raw, arc = both_paths
     raw_result, arc_result = _read_both(raw, arc, [0, NLON + 1], _january())
     raw_values = raw_result.data["sm"]
     arc_values = arc_result.data["soil_moisture"]
 
-    assert raw_values.dtype == np.float64
+    assert raw_values.dtype == np.float32
     assert arc_values.dtype == np.float32
-    np.testing.assert_array_equal(arc_values, raw_values.astype(np.float32))
+    np.testing.assert_array_equal(arc_values, raw_values)
 
 
 def test_pass_letter_is_recorded_and_survives_the_round_trip(tmp_path) -> None:
@@ -494,7 +499,7 @@ def test_a_reversed_strip_order_fails_parity(tmp_path) -> None:
     it parses, its georeferencing still declares the right grid, and
     only the row order differs.
     """
-    from _archive_fixtures import write_geotiff
+    from ._archive_fixtures import write_geotiff
 
     work = tmp_path / "flipped"
     src = work / "src"

@@ -8,7 +8,7 @@
 > load-bearing parts of the Phase 9 campaign and all three ran across 37 (shape, year) pairs with
 > no failures; see `docs/campaign-inventory.json`. "Exercised" is not "validated against a
 > reference": it means the path ran, not that its output was independently confirmed correct.
-> Full revision history: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback; rev T adds the `archive` reader — a dataset source that reads a [`SPEC-archive.md`](SPEC-archive.md) slice instead of raw files — plus an archive provenance link in `.q4r/source.json`)
+> Full revision history: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback; rev T adds the `archive` reader — a dataset source that reads a [`SPEC-archive.md`](SPEC-archive.md) slice instead of raw files — plus an archive provenance link in `.q4r/source.json`; rev U adopts source precision for data arrays, widens flag arrays to the source width, adds the SMAP AM/PM pass as an array-name suffix, adds a static `(N,)` output form, defers quality filtering to validation time, and carries ISO-19139 product metadata — per [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md))
 
 ## Objective
 
@@ -64,10 +64,20 @@ data-preparation tool. The library never imports it.
   - `lat`, `lon` — 1-D arrays of `float64`, length = number of grid
     points in the bbox
   - `gpi` — 1-D array of `int64`, length = number of grid points
-  - `<variable>` — 2-D array of shape `(T, N)` of `float64`,
-    NaN where observation is missing or filtered
-  - `<variable>_flag` (optional) — 2-D `uint8` of per-observation
-    quality flags, same shape as `<variable>`
+  - `<variable>` — 2-D array of shape `(T, N)`, NaN where observation is
+    missing or filtered. **`float32`, uniform across every dataset** —
+    see § Resolved Decisions #13. The data dtype is not a per-source
+    choice; a source shipping `float64` is narrowed, and a source
+    shipping `float32` is stored as read.
+  - `<variable>_flag` (optional) — 2-D array of per-observation quality
+    flags, same shape as `<variable>`. The dtype is the **source's
+    width**, not a fixed `uint8`: a bitfield wider than 8 bits is stored
+    at its own width — see § Resolved Decisions #14. `uint8` remains
+    correct for genuinely 8-bit flags and is unchanged for them.
+  - **Coordinate and id arrays are `float64` / `int64` regardless of
+    what the source ships** — see § Resolved Decisions #13. They are
+    exempt from the `float32` rule because `align` compares them
+    **bit-identically** (`src/next_qa4raster/align/writer.py:81`).
   - `.q4r/chunk_hint.json` — sidecar metadata (see § "Sidecar hint
     format" below)
   - `.q4r/source.json` — provenance metadata (see § "Provenance
@@ -194,6 +204,36 @@ Proposed schema (will be revised if you push back):
   rebuild if source files are older than the output zarr's
   timestamp.
 
+### Naming multiple arrays and passes (rev U)
+
+A source that ships more than one output array names them through
+`reader_options.extras`, whose **keys are the output array names**:
+
+```json
+"extras": {
+  "sm_am":            { "path": "Soil_Moisture_Retrieval_Data_AM/soil_moisture" },
+  "surface_flag_am":  { "path": "Soil_Moisture_Retrieval_Data_AM/surface_flag" },
+  "sm_pm":            { "path": "Soil_Moisture_Retrieval_Data_PM/soil_moisture_pm" },
+  "surface_flag_pm":  { "path": "Soil_Moisture_Retrieval_Data_PM/surface_flag_pm" }
+}
+```
+
+- **The array name is the author's choice, and the `_am` / `_pm` suffix
+  is the convention** for a half-orbit pass (#15). Nothing in `convert`
+  parses the suffix; it is a naming convention so that a consumer can
+  tell two passes apart by name, and it is the only thing that makes
+  the pass legible without a new array axis.
+- **The SMAP PM group spells every layer with a `_pm` suffix and the AM
+  group does not**, so AM and PM need **92 distinct source paths**, not
+  46, for the full layer set. This asymmetry is a property of the
+  product, not of the convention above.
+- **A single-pass source keeps its unsuffixed name.** The suffix is not
+  added when there is only one pass, so nothing forces a needless rename
+  on FY-3, NSMC or ISMN.
+- **No `flag` filter key is accepted** (#17). If a config carries one,
+  it is a `ConvertError` — silently ignoring it would leave the caller
+  believing a filter ran.
+
 ## On-Disk Layout of the Output Zarr
 
 A `convert` output is a zarr **v3** group (opened by zarr-python 3.x
@@ -205,12 +245,12 @@ as `update`/`r+`, auto-detected by `zarrs` 0.23):
 ├── lat                           # 1-D float64
 ├── lon                           # 1-D float64
 ├── gpi                           # 1-D int64
-├── soil_moisture                 # 2-D float64, shape (T, N), NaN for missing
-├── soil_moisture_flag            # 2-D uint8,  same shape (optional)
+├── soil_moisture                 # 2-D float32,     shape (T, N), NaN for missing
+├── soil_moisture_flag            # 2-D, source width, same shape (optional)
 ├── zarr.json                     # standard zarr v3 group metadata
 └── .q4r/
     ├── chunk_hint.json
-    └── source.json
+    ├── source.json
 ```
 
 `time` also carries a `units` attribute (`"nanoseconds since
@@ -244,13 +284,14 @@ shape is:
 ├── lat                           # 1-D float64, length N (only land pixels)
 ├── lon                           # 1-D float64, length N (only land pixels)
 ├── gpi                           # 1-D int64, length N (only land pixels)
-├── soil_moisture                 # 2-D float64, shape (T, N), NaN where missing
-├── soil_moisture_flag            # 2-D uint8, shape (T, N) (optional)
+├── soil_moisture                 # 2-D, source dtype, shape (T, N), NaN where missing
+├── soil_moisture_flag            # 2-D, source width, shape (T, N) (optional)
 ├── zarr.json                     # zarr v3 group metadata
 └── .q4r/
     ├── chunk_hint.json
     ├── source.json
     ├── land_mask.json            # NEW: full-grid index <-> sparse mapping
+    ├── product_metadata.json     # NEW, rev U: ISO-19139 product metadata
     └── ismn_stations.json        # NEW: only present for ISMN convert outputs
 ```
 
@@ -340,6 +381,168 @@ not a silent drop: inventing an id would defer the failure to an
 `align` grid mismatch, which is far harder to diagnose than
 `ISMN station 'X' at (lat, lon) is not within the snap radius …`.
 
+
+#### `.q4r/product_metadata.json` (NEW, rev U)
+
+Carries the source product's own ISO-19139 metadata, so a QA store
+remains auditable after the raw files are gone. Driven by
+[`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md) §
+Outcome; SMAP exposes a 31-node `Metadata/*` tree with 152 attributes.
+
+Attributes are split **by lifetime**, because a single flat object
+cannot represent both without lying about one of them:
+
+- **Store-level** — attributes that are constant across the converted
+  window. Product identifier, release, algorithm title / version /
+  date, software version, series identification, spatial
+  representation. Written once.
+- **Per-timestep** — attributes that differ per granule. `UUID`,
+  `creationDate`, `fileName`, `stepDateTime`, and the `Extent` bounds.
+  Written as a column-oriented table parallel to the `time` axis, so
+  row *k* describes the granule that produced `time[k]`.
+
+```json
+{
+  "version": 1,
+  "source_standard": "ISO 19139",
+  "store_level": {
+    "product_short_name": "SPL3SMP_E",
+    "product_long_name": "SMAP L3 Enhanced Soil Moisture Product",
+    "product_version": "R19240",
+    "algorithm_title": "DCA",
+    "algorithm_version": "R19240",
+    "algorithm_date": "2024-04-30",
+    "software_version": "3.4.0",
+    "grid_n_rows": 1624,
+    "grid_n_cols": 3856
+  },
+  "per_timestep": {
+    "columns": ["uuid", "creation_date", "file_name", "step_date_time",
+                "extent_west", "extent_east", "extent_south", "extent_north"],
+    "rows": [
+      ["F1C0…", "2019-06-04T12:33:07Z", "SMAP_L3_SM_P_E_20170701_R19240_001.h5",
+       "2017-07-01T00:00:00Z", -86.4, 86.4, -86.0, 86.0]
+    ]
+  }
+}
+```
+
+- **A missing attribute is an error, not an empty value.** A source that
+  does not expose a `Metadata/*` tree writes the file with
+  `store_level: {}` and `per_timestep.columns: []`; a source that
+  exposes *some* attributes and omits one it previously wrote is a
+  schema change and is a `ConvertError`, consistent with rev N's rule
+  for a `meta` size mismatch.
+- **Not decoded into values.** `DataQuality`'s `CompletenessOmission`
+  is carried verbatim even when the product's own QA reports it out of
+  range (measured: 115.24 % on a 2017-07-01 granule). Copying it into
+  a manifest as though it were a health check would be a false claim;
+  it is preserved as a record, not endorsed.
+- The two large ISO XML blobs (`iso_19139_dataset_xml`,
+  `iso_19139_series_xml`, 182 713 and 32 201 characters) are **not**
+  inlined. They are referenced by their `_md5` companion attribute and
+  dropped, because they restate the store-level fields above in a form
+  no consumer here reads.
+- `rust-core` and `align` do not read this file. It is an audit surface,
+  like `source.json`.
+- **Unreadable granules are excluded, not fatal (rev U, amended
+  2026-09-26).** `product_metadata.json` is built by *opening* the
+  source files, so a truncated HDF5 granule would otherwise abort the
+  whole write — one 29 %-complete download on `F:` cost a full
+  quarter's build (2020-Q1, Task 131). Granules already recorded in
+  `.q4r/source.json` `unreadable_files` (rev R) are **excluded** from the
+  metadata build rather than opened.
+
+  This does not reintroduce the silent degradation rev R rejects, and
+  the distinction matters: a granule dropped *quietly* would leave a
+  manifest claiming coverage it does not have, which is what Task 127
+  refused. Here the omission stays **visible** — the file is named in
+  `unreadable_files`, so a consumer can tell "this day has no metadata
+  because its granule would not open" from "this day has no metadata
+  because the product stopped publishing it". Only a granule that is
+  *not* already known-unreadable and still fails to open still
+  propagates, because that is the genuine corruption signal.
+
+  Precedent: `sidecars.py` already drops `unreadable` from the hashing
+  walk for the same reason — one truncated file must not push the whole
+  provenance record onto the whole-file path.
+
+### Static `(N,)` output form (rev U)
+
+> **Ask first — satisfied.** A new output array kind is ordinarily an
+> Ask-first item. The user confirmed this form on 2026-09-26 via
+> [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md).
+
+Some source layers are **time-invariant**: their value at a pixel does
+not change across the converted window. Writing them as `(T, N)`
+asserts a temporal variation that does not exist and costs a
+dimension that carries no information.
+
+Measured on the SMAP land set, **19 of 46 canonical layers are
+time-invariant**, and together they cost 0.225 GB across five years —
+0.3 % of the full archive. The split is therefore made for
+correctness, not for size.
+
+A static output is a separate zarr group:
+
+```
+<static_output>.zarr/
+├── land_pixel_id                 # 1-D int64, same order as the QA store
+├── lat                           # 1-D float64
+├── lon                           # 1-D float64
+├── <layer>                       # 1-D: float32 for a data layer, source
+│                                 #   width for an index/uint layer; length N
+├── <layer>_valid_am              # 1-D bool, length N  (optional, see below)
+├── <layer>_valid_pm              # 1-D bool, length N  (optional, see below)
+├── zarr.json
+└── .q4r/
+    ├── chunk_hint.json
+    ├── source.json
+    ├── land_mask.json
+    └── product_metadata.json
+```
+
+**Contract.**
+
+- **No `time` array.** There is no time axis; that is the point. A
+  consumer reads a static value on any timestep.
+- **A data layer is `float32`, uniform** — the #13 rule applies here
+  too. An integer layer (`EASE_row_index`, `EASE_column_index`) keeps its
+  source width, exactly as a flag array does, because an index is an
+  identity rather than a measurement.
+- **The static store is a separate `convert` invocation**, not a second
+  group inside the QA store. One dataset per invocation is § Boundaries
+  → Never, and it keeps each store's manifest and idempotency record
+  unambiguous.
+- **The N axis must equal the QA store's N axis element-wise.** A
+  different land set produces a `ConvertError`, not a reindex. This is
+  the sparse-spatial-axis rule of § Resolved Decisions #11, applied
+  across two stores.
+- **Chunking:** every array is a single chunk of full length N. These
+  are read whole; splitting buys nothing, exactly as for `time` above.
+- **Per-pass validity, not per-pass values.** Where a source's passes
+  agree bit-exactly on a layer (measured for SMAP: `max |diff| = 0`
+  across all 485 976 shared pixels) the value vector is written **once**
+  and the passes differ only in *which* pixels are populated — the AM
+  and PM valid masks overlap by 40.3 %. A per-pass `_valid_<pass>`
+  boolean records that distinction. Two identical value vectors are not
+  written.
+- **Where a source's passes genuinely disagree**, the layer is not
+  static-for-the-store's purposes; it is written per pass as separate
+  `<layer>_<pass>` arrays, which is the same rule as § Resolved
+  Decisions #15.
+- **The validity mask is a mask, not a fill.** A static layer's absent
+  value is "this pixel has no static value", which is different from
+  "this pixel's value is the fill sentinel", and conflating them would
+  make the layer unusable where a real value happens to equal the
+  sentinel.
+
+**A static layer still needs its mask to move.** The *values* are
+invariant; the daily processing footprint is not. Measured SMAP
+footprint overlap is 97.6 % between 2017-07-01 and 2021-07-04 but only
+34–56 % between adjacent days, so a consumer cannot infer presence from
+a single global mask. The per-pass `_valid_*` arrays are what make a
+static layer readable on any given timestep.
 
 #### `.q4r/ismn_stations.json` (NEW, per ADR-0031 #8; sensor-level per rev I #12, only for ISMN)
 
@@ -552,7 +755,7 @@ def write_dataset_zarr(
     lat: np.ndarray,              # 1-D float64
     lon: np.ndarray,              # 1-D float64
     gpi: np.ndarray,              # 1-D int64
-    values: dict[str, np.ndarray],# name -> (T, N) float64
+    values: dict[str, np.ndarray],# name -> (T, N) float32 (rev U #13)
     flags: dict[str, np.ndarray] | None = None,
     chunk_hint_pixels: int = 256,
     provenance: dict | None = None,
@@ -627,6 +830,13 @@ Conventions:
 | Smoke | Convert a tiny synthetic dataset (a `synthetic` reader vendored at `next_qa4raster_convert.readers.synthetic.SyntheticReader`), verify output zarr shape and contents | `tools/convert/tests/smoke.py` | `pytest` |
 | Idempotency | Run convert twice with no source change; second run is a no-op (no rewrite) | `tools/convert/tests/idempotency.py` | `pytest` |
 | Sidecar round-trip | Open the produced `.q4r/chunk_hint.json` and verify shape matches the documented schema | `tools/convert/tests/sidecar_roundtrip.py` | `pytest` |
+| **dtype fidelity (rev U)** | Every data array is `float32` regardless of whether the source shipped `float32`, `float64` or an integer, and coordinate arrays are `float64` / `int64` regardless of the source. Includes a **negative control**: a source whose data array arrives as `float64` must still land as `float32`, and its `lat` / `lon` must land as `float64` — so the coordinate exemption is pinned too, not just the data rule | `tools/convert/tests/test_dtype_fidelity.py` | `pytest` |
+| **sentinel before cast (rev U)** | A reader exposing an **integer** array with `fill_value` equal to a legitimate stored value does **not** have those values rewritten to NaN. This pins that dtype normalisation happens *after* sentinel mapping, per #13 | `tools/convert/tests/test_sentinel_before_cast.py` | `pytest` |
+| **flag width (rev U)** | A 12-bit source bitfield survives a round trip with all 12 bits intact, and is stored under its **own** array name rather than as a `<variable>_flag` suffix | `tools/convert/tests/test_flag_width.py` | `pytest` |
+| **pass arrays (rev U)** | A two-pass source writes two suffixed arrays; a single-pass source writes the unsuffixed name. Assert the suffixed arrays are `float32`, not `float64` | `tools/convert/tests/test_pass_arrays.py` | `pytest` |
+| **static form (rev U)** | A static output has **no** `time` array, is written as `(N,)` at source dtype, carries per-pass `_valid_*` masks, and **errors** when its N axis differs from the QA store's | `tools/convert/tests/test_static_output.py` | `pytest` |
+| **no filtering (rev U)** | A source flag array is byte-identical in the output to the bits read from the source. A flag filter anywhere in the config is rejected, not silently applied | `tools/convert/tests/test_no_flag_filtering.py` | `pytest` |
+| **product metadata (rev U)** | `product_metadata.json` round-trips; `per_timestep.rows` length equals the `time` axis; a source exposing *some* of a previously-written attribute set is a `ConvertError` | `tools/convert/tests/test_product_metadata.py` | `pytest` |
 | Cross-tool | Open the produced zarr with `zarrs` via a tiny Rust test (lives in `rust-core`'s test suite, not here) — verifies format compatibility | `crates/rust-core/tests/cross_format_smoke.rs` | `cargo test` |
 
 Fixtures:
@@ -669,7 +879,27 @@ Fixtures:
   `version` field). Every existing zarr must be readable or
   migrated.
 - Adding a new output array (e.g. `quality_bitmask` if we decide
-  `flag` isn't enough).
+  `flag` isn't enough). **Discharged for rev U's four arrays** — the
+  `_<pass>` suffixed data and flag arrays, the static `(N,)` arrays,
+  and the per-pass `_valid_<pass>` masks — by the user confirmation in
+  [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md).
+  The gate stands for anything beyond those.
+- Widening or narrowing a data array's dtype (#13). The `float32`
+  data rule and the `float64` coordinate rule are the **only** dtypes
+  `convert` may write; anything else needs its own decision. **Gate
+  discharged** for these two by
+  [`ADR-0046`](../docs/decisions/0046-convert-source-precision-and-rust-core-f32.md)
+  (accepted 2026-09-26); the gate stands for a third dtype.
+- **Changing `rust-core`'s dataset reader** to accept a dtype it does
+  not currently read. **Gate discharged** for `float32` by ADR-0046;
+  the `SPEC-rust-core.md` revision it requires is still owed. A `pub`
+  Rust change outside that scope needs a fresh ADR.
+- Adding a pass axis or any other non-2-D data array. #15 chose an
+  array-name suffix precisely to avoid a `pub` Rust API change; a pass
+  axis is that change, and needs its own ADR.
+- **Applying a quality filter to a flag array** (#17). Out of scope for
+  `convert`; a config option for one is a scope change, not a config
+  change.
 - Reading multiple datasets in one `convert` invocation.
 
 ### Never
@@ -691,6 +921,17 @@ Fixtures:
 - Aggregate ISMN stations within a pixel. Each station ×
   network × depth is its own N entry; no mean anywhere (rev D,
   per ADR-0031 #8).
+- **Write a data array at any dtype other than `float32`**, or a
+  coordinate or id array at any dtype other than `float64` / `int64`
+  (#13). Coordinates are exempt from the `float32` rule because `align`
+  compares them bit-identically; a future agent must not "tidy" them
+  into it.
+- **Truncate a bitfield to `uint8`** (#14). A 12-bit flag is not a
+  quality score.
+- **Name a product bitfield as `<variable>_flag`** (#14), or leave a
+  flag slot empty in place of removing the request (#18).
+- **Filter on a flag array** (#17). Flags are stored raw; the reject
+  policy is a validation-time decision.
 - Hold the GIL during long zarr writes in a way that other Python
   threads can't progress. (Not a Rust layer, but the principle
   applies: I/O-heavy Python code should yield.)
@@ -714,6 +955,14 @@ The module is "done for v1" when:
    input and produce metric values that match pytesmo's documented
    output (default) or the per-metric simpler-Python reference (for
    documented divergences), per ADR-0029.
+7. **(rev U)** Every data array is `float32` — asserted, not merely
+   un-widened by accident — while `lat` / `lon` are `float64` and
+   `gpi` / `land_pixel_id` are `int64` regardless of what the source
+   ships.
+8. **(rev U)** A static output contains no `time` array, and pairing it
+   with a QA store whose N axis differs is a `ConvertError`.
+9. **(rev U)** A flag array's bits are byte-identical to the source's,
+   and a config carrying a flag filter is rejected.
 
 ## Resolved Decisions
 
@@ -1162,8 +1411,381 @@ Decisions resolved by user confirmation during draft review:
     2010–2024. This spec pins the *identity* and the *columns*, never a
     station or sensor count.
 
+13. **Data arrays are stored `float32`; coordinate and id arrays are
+    `float64` / `int64` (rev U).** `convert` does not widen a source's
+    numbers to `float64` on the way to zarr, and the data dtype is
+    **uniform across every dataset** rather than "whatever the source
+    ships".
+
+    The motivation is that the widening was a defect with a measured
+    cost: `F:/DATA/zarr/smap_spl3smpe_2017.zarr` stores `sm` as
+    `float64` where the granule ships `float32` (2×) and `qual` as
+    `float64` where the granule ships `uint16` (**4×**) — 4.575 GB for
+    five years of two arrays, AM only.
+
+    **The widening is a single line.** `geo_raster_file.py:1339` builds
+    the `(T, N)` matrix as `float32` and `:1383` casts every variable
+    to `float64` in one dict comprehension. Every satellite read already
+    returns `float32` — ENVI `:402` / `:449`, GeoTIFF `:622`, SMAP HDF5
+    `:694`, regrid source cube `:1559`. So uniform `float32` is the
+    existing behaviour with the cast removed, not a new policy.
+
+    **Why uniform beats "source precision".** A consumer that must
+    handle `float32`, `float64` *and* "whatever this slice declared" is
+    worse than one that handles a single case — and
+    `archive_reader.py:285` deliberately returns the archive's own
+    dtype, so a source-precision rule would have inherited a second,
+    independent dtype policy from a module that has no business owning
+    one. The kernel computes in `f64` and compares at ~1e-3; `float32`
+    carries ~7 significant decimal digits against soil moisture at 2–3.
+
+    | Array class | Dtype | Why |
+    |---|---|---|
+    | `<variable>` | **`float32`, uniform** | one case for every consumer; `f32 → f64` at read is lossless |
+    | `<variable>_flag` | **source width** (see #14) | a bitfield is not a measurement |
+    | `time` | `int64` ns | the `DatasetStore.time_ns` contract (#1) |
+    | `lat`, `lon` | `float64` | `align`'s bit-identical grid check |
+    | `gpi`, `land_pixel_id` | `int64` | grid identity, not measurement |
+
+    **The coordinate exemption is load-bearing and not optional.**
+    `align` decides a positional join only when `lat` and `lon` are
+    **bit-identical** (`src/next_qa4raster/align/writer.py:81`, and #7's
+    claim that "the `align` grid-equality check passes trivially"). SMAP's
+    granules carry `latitude` / `longitude` as `float32` while NSMC and
+    FY-3 regrid onto the shared grid as `float64`. Storing SMAP's
+    coordinates at source precision would therefore make *every SMAP ×
+    NSMC and SMAP × FY-3 pair fail its grid check* — the exact
+    cross-dataset validation this module exists to enable. Future
+    agents must not "tidy" the coordinate rows into the data row.
+
+    **This narrows, deliberately, and only where a source is `float64`.**
+    In practice that is `ismn_stm.py:420` and the synthetic fixture at
+    `samples.py:79`; **SMAP, NSMC and FY-3 are all `float32` already**,
+    so for the data this decision exists to serve, nothing is lost. The
+    raw `.stm` files and the synthetic fixture are re-derivable, so the
+    narrowing is not a permanent loss. It would be wrong to write this
+    as "lossless".
+
+    **Precondition — discharged, follow-on owed.** The `rust-core`
+    reader learns to read `float32`: an `impl FromBytes for f32` plus
+    dtype dispatch, and a replacement for the misleading
+    `byte buffer too small` error (`crates/rust-core/src/dataset/reader.rs:204`,
+    `:233`, `:260-272`). Per
+    [`ADR-0046`](../docs/decisions/0046-convert-source-precision-and-rust-core-f32.md),
+    **accepted 2026-09-26**, which discharges the `AGENTS.md` § Ask first
+    gate for the `pub` Rust change. **A `SPEC-rust-core.md` revision is a
+    required deliverable and has not been written**; per `AGENTS.md` §
+    Always, the reader change does not start until it exists.
+
+    **The cast happens after sentinel mapping, never before.**
+    `archive_reader.py:388` applies the sentinel→NaN mapping only when
+    `np.issubdtype(matrix.dtype, np.floating)`, so an **integer** archive
+    array passes through with its bit patterns intact — deliberately,
+    because a flag bit pattern that happens to equal the sentinel must
+    not become NaN. Casting an `int16` slice to `float32` *before* that
+    check flips the guard from `False` to `True` and rewrites genuine
+    integers into missing data, which is the destruction
+    [`SPEC-archive.md`](SPEC-archive.md) exists to prevent. **The dtype
+    normalisation is therefore a writer step, after the reader's
+    sentinel mapping has run.**
+
+    **NSMC and FY-3 are now served from the zarr v3 archive.** Their
+    authoritative dtype is the archive's, not the raw file's, and
+    [`ADR-0045`](../docs/decisions/0045-convert-reads-archive-by-schema-not-code.md)
+    records that the archiver preserves `float32`, `float64`, `int16` and
+    `uint16` as written. Both products archive as `float32`, so uniform
+    `float32` is a no-op for them and the raw path is no longer their
+    source of truth.
+
+    **This invalidates every existing convert output.** Any store
+    written before rev U was written at the widened dtype, and its
+    `lat` / `lon` happen to already be `float64` — so the coordinate
+    side is unaffected and pairs still align, but the **data arrays must
+    be re-converted** to get the size back.
+
+14. **Flag arrays carry the source's width, and a bitfield never shares
+    a name with its science variable (rev U).** The output contract
+    pinned `<variable>_flag` at `uint8`. That silently truncates any
+    product bitfield wider than 8 bits, and SMAP's `surface_flag` is
+    **12** bits.
+
+    Two rules replace it:
+
+    - **Width follows the source.** A flag array is stored at the
+      width the source uses. `uint8` remains correct for genuinely
+      8-bit flags and is unchanged for them; a 12-bit or 16-bit
+      bitfield is stored at 12 or 16 bits.
+    - **A bitfield is its own array, not a `_flag` suffix.** SMAP's
+      `surface_flag` is a *product layer* describing ambient surface
+      conditions, not a quality annotation of `soil_moisture`. Naming
+      it `soil_moisture_flag` would both collide with the existing
+      `qual` slot and assert a parent-child relationship the product
+      does not make — SMAP ships it whether or not a retrieval
+      succeeded, and it carries reasons the retrieval never enters
+      (`urban_area`, `mountainous_terrain`, `dense_vegetation`).
+
+    The `<variable>_flag` suffix remains available and correct for a
+    genuine per-observation quality annotation. What is forbidden is
+    reusing it for a bitfield that is not one.
+
+    **How the two are told apart (Task 125, rev U).** The suffix alone
+    cannot decide it, because `surface_flag` *does* end in `_flag`. The
+    classifier is therefore conjunctive: an array is a flag annotation
+    iff it ends in `_flag` **and** its stem is a data variable.
+    `soil_moisture_flag` has stem `soil_moisture`, which is a variable,
+    so it is a flag. `surface_flag` has stem `surface`, which is not,
+    so it is a standalone array. A bare `endswith("_flag")` test would
+    file SMAP's bitfield among flags, truncate it, and — by the same
+    rule that renamed it — put it in `soil_moisture_flag`'s namespace.
+    Implemented as `converter._is_flag_annotation`, used on both the
+    one-shot and the read-back path.
+
+15. **A source's half-orbit passes become separate arrays, suffixed
+    `<variable>_<pass>` (rev U).** SMAP L3 ships four half-orbit groups
+    — `AM`, `PM`, `Polar_AM`, `Polar_PM`. A QA store carries the two
+    global passes, AM and PM.
+
+    **Why a name suffix and not a pass axis.** A `(T, P, N)` array is
+    the more compact representation and keeps the pass as data rather
+    than as a name. It is rejected because `rust-core`'s
+    `DatasetStore` reads 2-D `(T, N)`, and every resolved decision in
+    this spec that keeps ISMN flat 2-D (#8), the ISMN N axis (#12) and
+    the `align` pair writer is a decision to preserve that
+    uniformity. A pass axis is a `pub` Rust API change and a new
+    `SPEC-rust-core.md` revision, and it would tax every reader for
+    two values.
+
+    **Why not one store per pass.** Two stores would make `align` run
+    twice for what is one dataset, and § Boundaries → Never says each
+    `convert` invocation handles one dataset.
+
+    The suffix is `_am` / `_pm` lowercase, matching the dataset's own
+    `short_name` convention and the `lat_origin` / `lon_origin` style
+    already in the preset grid block.
+
+    **How the passes are declared (Task 126, rev U): as four named
+    variables with explicit paths, not a `passes` group abstraction.**
+    A `{"passes": {"am": "<group>", "pm": "<group>"}}` shorthand was
+    considered and rejected, because SMAP's member naming is not
+    regular enough for a group template to be truthful: the PM flag is
+    `Soil_Moisture_Retrieval_Data_PM/surface_flag_pm`, while its AM
+    counterpart is `Soil_Moisture_Retrieval_Data_AM/surface_flag`. The
+    group is the same, the dataset name is not, so a group template
+    would silently resolve the PM flag to a path that does not exist —
+    and per Task 133 a path that does not exist produces a **warning
+    and a missing array**, not an error. The explicit form also makes
+    the 92 distinct source paths (not 46) visible at the point of
+    configuration, which is where a reviewer can count them.
+
+    This leaves the pass as a **naming convention expressed in config**
+    rather than a reader concept. The reader gains no pass axis and no
+    pass state; `sm_am` and `sm_pm` are simply two variables. That is
+    deliberate: a reader-level pass concept would have to model the
+    irregularity above, and modelling it would be more machinery than
+    four config lines are worth.
+
+    **What a pass variable must declare.** A pass-scoped variable needs
+    a `kind`, because the two arrays in a pair are sanitised
+    differently and getting it wrong is silent:
+
+    ```json
+    "extras": {
+      "sm_am":            {"path": "Soil_Moisture_Retrieval_Data_AM/soil_moisture", "kind": "measurement"},
+      "sm_pm":            {"path": "Soil_Moisture_Retrieval_Data_PM/soil_moisture_pm", "kind": "measurement"},
+      "surface_flag_am":  {"path": "Soil_Moisture_Retrieval_Data_AM/surface_flag"},
+      "surface_flag_pm":  {"path": "Soil_Moisture_Retrieval_Data_PM/surface_flag_pm"}
+    }
+    ```
+
+    **Erratum (Task 130, measured against the product).** The
+    `sm_pm` path in the first draft of this decision read
+    `.../PM/soil_moisture`. **That member does not exist.** The entire PM
+    group is `_pm`-suffixed: it holds `soil_moisture_pm`,
+    `surface_flag_pm`, `EASE_row_index_pm`, `latitude_pm`, and *no*
+    unsuffixed `soil_moisture`. The natural spelling — copy the AM path
+    and swap the group name — is wrong and looks right.
+
+    It is worth recording how this survived, because the failure mode is
+    the quiet one: `hdf5_smap` treats a missing member as a **warning
+    plus an absent array**, not an error, so the convert succeeds and
+    writes a store with three of the four arrays. The example is
+    therefore checked against a real granule by
+    `tests/test_smap_presets.py::test_every_preset_path_resolves_in_a_real_granule`.
+
+    `kind` is `"measurement"` (gets `fill_value` **and** `valid_range`)
+    or `"flag"`, the default (gets `fill_value` only, and keeps its
+    source width). Decision #17 keeps `valid_range` in scope for the
+    moisture, so the moisture pair must declare `"measurement"`; a
+    default of `"flag"` would be the dangerous direction, so it is the
+    value a spec that omits `kind` gets.
+
+    **This is an Ask-first item** ("adding a new output array") and is
+    discharged by the user confirmation recorded in
+    [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md).
+
+16. **Time-invariant layers get their own static `(N,)` output form
+    (rev U).** Specified in full under § Static `(N,)` output form.
+    In summary: a separate zarr group with no `time` array, `(N,)`
+    arrays at source dtype, a per-pass validity mask, and a mandatory
+    N-axis match against the QA store.
+
+    **The justification is semantic, not economic.** A `(T, N)` array
+    asserts that day-to-day variation exists to be sampled; for
+    `bulk_density` or `clay_fraction` that is simply false. The storage
+    saving is real but incidental — measured at 0.225 GB of 66.6 GB
+    across five years, or 0.3 % — and the spec would have been wrong to
+    choose the representation for those bytes.
+
+    **What is *not* being claimed.** "Static" means the value does not
+    move. It does **not** mean presence is constant: the daily
+    processing footprint is not, so a per-pass validity mask is part
+    of the contract, not an optional extra.
+
+17. **`convert` stores quality flags raw and applies no reject policy
+    (rev U).** A flag array is written exactly as the source provides
+    it, bit patterns intact and unscaled. `convert` does not filter,
+    re-mask, or reduce a bitfield to a pass/fail score.
+
+    The reject policy — which bits, or which combinations, remove a
+    pixel from a metric — belongs to validation and analysis, where
+    the research question is known. Measured on SMAP this is not a
+    cosmetic distinction: of the valid land pixels in a granule,
+    `radiometer_frozen_ground` is set on 42.6 % and `dense_vegetation`
+    on 27.8 %, so a policy that rejected every set bit would discard
+    most of the archive. That judgement is a research decision and is
+    not `convert`'s to make.
+
+    **A config declaring a filter is rejected, not ignored (Task 127).**
+    `Dataset.filters` existed as a field that nothing ever read, and
+    `FIL_BITMASK` / `FIL_ALL_VALID_RANGE` existed only in a docstring
+    that recommended them — so a config written to that documentation
+    applied **no filtering at all** and looked as though it had. That
+    is the worst of the three outcomes: a silent no-op leaves the
+    caller believing a policy ran, and the belief is what a QA store
+    is later trusted on.
+
+    `parse_config` therefore raises `ConvertError` for **any** entry in
+    `dataset.filters`, not only flag filters. The general rule is the
+    one worth keeping: **an option `convert` does not implement must be
+    an error, never a silent no-op.** A narrower rule that rejected
+    only `FIL_BITMASK` would still let `FIL_ALL_VALID_RANGE` — equally
+    unimplemented, and equally a value filter this decision keeps in
+    scope via `valid_range` — pass through unnoticed.
+
+    Rejection happens at config-parse time, before any file is opened,
+    so the error points at the config rather than at a symptom.
+    `valid_range` and `fill_value` are unaffected: they are *value*
+    filters, declared on `reader_options`, and remain in scope by
+    decision.
+
+    **This changes what `convert` must not do**, and it is the reason
+    the decision is recorded rather than left implicit: the existing
+    SMAP preset passes a `valid_range` of `[0.0, 1.0]` and a
+    `fill_value` of `-9999.0` into the reader, which is a *value*
+    filter, not a flag filter, and remains in scope. A flag filter
+    added to the config would be out of scope by this decision.
+
+18. **The SMAP QA store's variable set is fixed by the intent doc, and
+    the `retrieval_qual_flag` slot is removed (rev U).** The store
+    carries `soil_moisture` (DCA) and `surface_flag` for AM and PM —
+    four arrays — and nothing else.
+
+    **`retrieval_qual_flag` is removed, not left empty.** Measured on
+    the land set, its documented bit meanings are contradicted by its
+    own values: `Retrieval_success` is set on 100 % of the pixels that
+    have *no* soil moisture and 9.5 % of those that do, and
+    `Retrieval_attempted` is set on **zero** pixels that have a value.
+    A gate built on those bits runs backwards. The correct mapping is
+    not recoverable from the archive — it needs the R19240 ATBD — so
+    the honest action is to stop requesting the array, not to guess at
+    a corrected bit order.
+
+    **Consequence for the existing preset.** The shipped
+    `presets/convert/smap/smap_spl3smpe_2017.json` requests
+    `retrieval_qual_flag` as its `qual` extra. That request is
+    withdrawn; the preset must stop naming it, or the store is not the
+    one this spec describes.
+
+    **Consequence for existing results.** Any SMAP QA result computed
+    against a store whose quality gate was `FIL_BITMASK bits=1` was
+    gated on a bit set over ~93 % of the entire globe including ocean,
+    which is not a data gate. Those results are **not** comparable to
+    post-rev-U results and must be recomputed. This is stated here
+    because it is the one consequence of rev U that silently changes a
+    number someone already has.
+
+    **The accepted cost.** Once the raw archive is reclaimed, DCA,
+    SCA-H and SCA-V cannot be re-run, the flag semantics stay
+    unresolved, and the polar half-orbits — which are *additional*
+    observations of the same land cells rather than duplicates, 98.7 %
+    spatially coincident but disagreeing 82 % of the time — stay
+    unused. Accepted: those layers are out of scope for this research.
+    Recorded so the cost is not rediscovered as a surprise.
+
 ## Changelog
 
+- **rev U errata (2026-09-26, Task 125):** #14's "bitfield is its own
+  array, not a `_flag` suffix" is underspecified as first written, and
+  the gap was found by the test rather than by review. The suffix
+  **cannot** be the discriminator, because SMAP's `surface_flag` does
+  end in `_flag`: a `endswith("_flag")` test files it among flags,
+  truncates it to 8 bits, and — the same rule that would have renamed
+  it — moves it into `soil_moisture_flag`'s namespace. The classifier
+  is now conjunctive: `_flag` **and** a stem that is a data variable
+  (`converter._is_flag_annotation`). The two layout diagrams above are
+  also corrected: they still described `soil_moisture_flag` as
+  `2-D uint8`, which #14 removed.
+- **rev U (2026-09-26, per
+  [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md)):**
+  The SMAP QA store's contents are fixed by a confirmed intent doc, and
+  six contract changes follow from it. (#13) Data and flag arrays are
+  stored at **source precision** — the float64 widening is removed —
+  while the coordinate and id arrays are explicitly **exempt**,
+  because `align` compares `lat` / `lon` bit-identically and narrowing
+  them would break every SMAP × NSMC / FY-3 pair. (#14) Flag arrays
+  carry the **source's width** rather than a fixed `uint8`, and a
+  product bitfield is its own array rather than a `<variable>_flag`
+  suffix. (#15) A source's half-orbit passes become separate
+  `_<pass>`-suffixed arrays, not a `(T, P, N)` pass axis, so
+  `rust-core`'s 2-D `DatasetStore` contract is untouched. (#16) A new
+  **static `(N,)` output form** for time-invariant layers, with a
+  per-pass validity mask, on the grounds that a `(T, N)` array asserts
+  a temporal variation that does not exist. (#17) `convert` applies
+  **no** quality filter; the reject policy is a validation-time
+  decision. (#18) The `retrieval_qual_flag` slot is **removed**,
+  because its documented bit meanings are contradicted by its own
+  values. New `.q4r/product_metadata.json` sidecar carries the source's
+  ISO-19139 metadata split by lifetime.
+  **Refined after the first draft, on measurement.** #13 was first
+  written as "data arrays keep the source's dtype". It is now **uniform
+  `float32`**, because `geo_raster_file.py:1339` already builds the
+  matrix as `float32` and `:1383` widens every variable in one cast, and
+  every satellite read (ENVI, GeoTIFF, SMAP HDF5, regrid) already
+  returns `float32`. Uniform gives consumers one case instead of three,
+  and avoids inheriting a dtype policy from `archive_reader.py:285`,
+  which deliberately returns the archive's own. Flag arrays keep the
+  **source's width** (a bitfield is not a measurement); coordinates and
+  ids keep `float64` / `int64`. The narrowing this admits touches only
+  ISMN and the synthetic fixture, both re-derivable — SMAP, NSMC and
+  FY-3 are already `float32`. Also added an **ordering constraint**:
+  dtype normalisation runs *after* sentinel mapping, because
+  `archive_reader.py:388` skips integer arrays and casting one to
+  `float32` first would rewrite genuine integers into NaN.
+  **NSMC and FY-3 are now served from the zarr v3 archive** (ADR-0045),
+  so their dtype and sentinel contracts are already pinned by that ADR's
+  parity suite and SMAP must conform to them rather than set a new
+  precedent.
+  **Every existing convert output is invalid under #13** and must be
+  re-converted, and **any SMAP QA result gated on
+  `FIL_BITMASK bits=1` is not comparable** to a post-rev-U result.
+  Neither consequence is silent, and both are stated in #13 and #18
+  rather than left to discovery.
+  **The Ask-first gate for new output arrays is discharged** for
+  rev U's arrays by the user's confirmation of
+  [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md).
+  **An ADR (next free number, `0046`) is still owed** for the two
+  cross-module consequences: the dtype change and the removal of the
+  quality gate.
 - **rev A (original):** OQ1 = `datetime64[ns]`.
 - **rev A.** zarr v2 output; `time` chunked in `min(T, 365)` slices.
 - **rev B (this revision, after Phase 2 rust-core landed):** OQ1 = A now

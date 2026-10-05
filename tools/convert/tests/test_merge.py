@@ -483,7 +483,20 @@ def test_resolve_rejects_differing_variable_sets(tmp_path):
 def test_resolve_rejects_differing_dtypes(tmp_path):
     from next_qa4raster_convert.merge import resolve_merge
 
-    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1), var_dtype=np.float64)
+    # NOTE: this case used to be `float64` vs `float32`, and stopped
+    # exercising anything once SPEC-convert.md rev U #13 landed. The
+    # writer now normalises every *floating* data array to float32, so
+    # two stores built through `write_dataset_zarr` can no longer
+    # disagree on a float width — `resolve_merge` no longer raises, and
+    # asserting that it did would have been asserting a dead path.
+    #
+    # The mismatch is now expressed as `int16` vs `float32`. Integers are
+    # deliberately NOT normalised (a bitfield or an integer layer must
+    # keep its source width — see `normalise_data_dtype`), so this pair
+    # still survives to the writer and still reaches the dtype check. The
+    # test keeps testing what it means to test: merge refuses to combine
+    # stores whose data arrays disagree.
+    a = _build_store(tmp_path / "a.zarr", times_ns=_days(0, 1), var_dtype=np.int16)
     b = _build_store(tmp_path / "b.zarr", times_ns=_days(2, 3), var_dtype=np.float32)
     with pytest.raises(ConvertError):
         resolve_merge(_merge_config_for(tmp_path, [a, b]))

@@ -88,6 +88,16 @@ class ReadResult:
     members: dict[str, list[str]] | None = None
     unreadable: list[Path] | None = None
     ismn_stations: list[list] | None = None
+    #: ``output variable name -> "measurement" | "flag"``, when the reader
+    #: knows it. A reader that read the config has the authoritative
+    #: answer in its own ``VarSpec.kind``; without this the converter has
+    #: to *guess* from the variable's name, and the guess breaks on the
+    #: rev U pass-suffixed names — ``surface_flag_am`` neither ends in
+    #: ``_flag`` nor has the stem of a data variable, so it was filed as
+    #: a measurement and cast to float32. ``None`` means "I cannot say",
+    #: and the caller falls back to the name heuristic — which is a
+    #: guess, not a contract, and is why this field exists.
+    kinds: dict[str, str] | None = None
 
     def is_empty(self) -> bool:
         if not self.times.size:

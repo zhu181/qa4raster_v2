@@ -26,6 +26,19 @@ class DatasetConfig:
     storage_path: str
     bbox: list[float]  # (south, west, north, east)
     reader_options: dict = field(default_factory=dict)
+    #: ``"temporal"`` (default) or ``"static"``. ``"static"`` selects the
+    #: rev U `(N,)` output form, which has no `time` array at all — see
+    #: `SPEC-convert.md` § static contract. A separate invocation, not a
+    #: mode of the temporal one: one dataset per invocation is
+    #: § Boundaries → Never.
+    output_form: str = "temporal"
+    #: Path to the QA store a static output must agree with, element-wise,
+    #: on its N axis. Required for ``output_form == "static"``; a mismatch
+    #: is a `ConvertError`, never a silent reindex.
+    n_axis_reference: str | None = None
+
+
+OUTPUT_FORMS = ("temporal", "static")
 
 
 @dataclass
@@ -73,6 +86,54 @@ def _parse_bbox(values: Any) -> list[float]:
     return [south, west, north, east]
 
 
+def _reject_filters(filters: Any, src_note: dict[str, Any]) -> None:
+    """Refuse a config that declares a ``dataset.filters`` pipeline.
+
+    **Every** entry is refused, not only flag filters. No filter engine
+    is implemented for any reader, so a narrower rule would still let
+    `FIL_ALL_VALID_RANGE` through — and that one is documented as a
+    value filter, so a caller would reasonably expect it to have run.
+
+    A flag filter is called out separately because it is refused on
+    policy as well as on implementation: even once a filter engine
+    exists, `convert` must not apply a reject policy (#17). The
+    reject decision belongs to validation, where the research question
+    is known — and on SMAP it is not a cosmetic matter, since
+    `radiometer_frozen_ground` alone is set on 42.6 % of valid land
+    pixels.
+
+    Refusing at parse time, before any file is opened, is what makes
+    the error point at the config rather than at a symptom three stages
+    downstream.
+    """
+    if not filters:
+        return
+    if isinstance(filters, str):
+        names = [filters]
+    elif isinstance(filters, (list, tuple)):
+        names = [
+            f if isinstance(f, str) else str((f or {}).get("name", f))
+            for f in filters
+        ]
+    else:
+        names = [type(filters).__name__]
+
+    flag_ones = [n for n in names if "BITMASK" in n.upper() or "FLAG" in n.upper()]
+    if flag_ones:
+        why = (
+            "a flag/reject policy is not convert's to apply (SPEC-convert.md #17); "
+            "apply it in validation, where the research question is known"
+        )
+    else:
+        why = "no filter engine is implemented for any reader"
+    raise ConvertError(
+        f"dataset.filters is not supported: {', '.join(names)} — {why}. "
+        "Remove the key. reader_options.valid_range and reader_options.fill_value "
+        "are value filters and remain in scope.",
+        context={**src_note, "filters": names},
+    )
+
+
 def load_config(path: str | Path) -> ConvertConfig:
     """Load and validate a convert JSON config file.
 
@@ -111,6 +172,39 @@ def parse_config(blob: dict[str, Any], *, source_path: Path | None = None) -> Co
     if not var_name:
         raise ConvertError("dataset.variable.short_name is required", context=src_note)
 
+    # `Dataset.filters` is a field nothing reads, and `FIL_BITMASK` /
+    # `FIL_ALL_VALID_RANGE` exist only in a docstring that recommends
+    # them. A config written to that documentation filtered nothing and
+    # looked as though it had, so the key is rejected here rather than
+    # dropped. See SPEC-convert.md rev U #17.
+    _reject_filters(dataset.get("filters"), src_note)
+
+    output_form = dataset.get("output_form", "temporal")
+    if output_form not in OUTPUT_FORMS:
+        raise ConvertError(
+            f"dataset.output_form must be one of {list(OUTPUT_FORMS)}, "
+            f"got {output_form!r}",
+            context=src_note,
+        )
+    n_axis_reference = dataset.get("n_axis_reference")
+    if output_form == "static" and not n_axis_reference:
+        # Not merely recommended. Two stores with different N axes are
+        # silently un-pairable: every downstream read would be
+        # well-typed and wrong, and the N-axis check is the only thing
+        # that can catch it before the data is used.
+        raise ConvertError(
+            "dataset.n_axis_reference is required when output_form is 'static': "
+            "the static store's N axis must be checked against the QA store's, "
+            "element-wise. A mismatch is a ConvertError, not a reindex.",
+            context=src_note,
+        )
+    if output_form == "temporal" and n_axis_reference:
+        raise ConvertError(
+            "dataset.n_axis_reference only applies to output_form 'static'; "
+            "a temporal store has no N axis to agree with a reference",
+            context=src_note,
+        )
+
     ds = DatasetConfig(
         short_name=str(_req("short_name")),
         reader=str(_req("reader")),
@@ -118,6 +212,8 @@ def parse_config(blob: dict[str, Any], *, source_path: Path | None = None) -> Co
         storage_path=str(_req("storage_path")),
         bbox=_parse_bbox(dataset.get("bbox")),
         reader_options=dict(dataset.get("reader_options") or {}),
+        output_form=output_form,
+        n_axis_reference=n_axis_reference,
     )
 
     tr = blob.get("time_range")

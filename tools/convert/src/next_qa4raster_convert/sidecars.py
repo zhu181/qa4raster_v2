@@ -1,11 +1,15 @@
-"""Writes the two `.q4r/` sidecar files for a converted dataset.
+"""Writes the `.q4r/` sidecar files for a converted dataset.
 
 - ``chunk_hint.json`` — pixel-batch hint consumed by rust-core.
 - ``source.json`` — provenance for human audit, with mtime-gated
   per-file SHA-256 hashes (SPEC-convert.md Resolved Decisions OQ3).
+- ``product_metadata.json`` — the source product's own ISO-19139
+  metadata, split by lifetime (rev U). Audit surface; rust-core and
+  align do not read it.
 
-The on-disk layout and both JSON schemas are locked in
-`SPEC-convert.md` § Sidecar hint format and § Provenance metadata.
+The on-disk layout and the JSON schemas are locked in
+`SPEC-convert.md` § Sidecar hint format, § Provenance metadata and
+§ ".q4r/product_metadata.json".
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from next_qa4raster_convert import chunk_hint as chunk_hint_mod
-from next_qa4raster_convert import provenance
+from next_qa4raster_convert import product_metadata, provenance
 from next_qa4raster_convert.config import ConvertConfig
 
 _LOGGER = logging.getLogger(__name__)
@@ -305,6 +309,10 @@ def write_sidecars(
     q4r = output / ".q4r"
     q4r.mkdir(parents=True, exist_ok=True)
 
+    # Reused below: the hash walk and the product-metadata read are gated
+    # on the same thing — whether the source has HDF5-internal structure.
+    scope_fmt = provenance.reader_format(config)
+
     hint = chunk_hint_mod.compute_chunk_hint(
         n_pixels=n_pixels,
         n_timesteps=n_timesteps,
@@ -319,7 +327,7 @@ def write_sidecars(
         files=files,
         members=members,
         unreadable=unreadable,
-        fmt=provenance.reader_format(config),
+        fmt=scope_fmt,
     )
 
     south, west, north, east = config.dataset.bbox
@@ -351,6 +359,17 @@ def write_sidecars(
     if archive:
         record.update(archive)
     (q4r / "source.json").write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8")
+
+    # rev U. `files` is the same ordered list the time axis was built
+    # from, which is what makes `per_timestep.rows[k]` a description of
+    # `time[k]`. Omitted entirely when the run had no source files, so
+    # the file's presence means "this run had something to record".
+    #
+    # An audit surface only: rust-core and align do not read it, and must
+    # not come to depend on it (SPEC-convert.md § product_metadata).
+    product_metadata.write_product_metadata(
+        output, files, reader_format=scope_fmt, unreadable=unreadable
+    )
 
 
 def read_sidecar_json(output: Path, name: str) -> dict[str, Any]:

@@ -12,6 +12,10 @@ Two on-disk forms are supported (SPEC-convert.md rev D, per ADR-0031):
   land-pixel subset, and writes the ``.q4r/land_mask.json`` sidecar
   per ``SPEC-convert.md`` § ".q4r/land_mask.json (NEW, per ADR-0031
   #7)".
+* ``write_static_dataset_zarr`` — **static `(N,)` form (rev U,
+  #16)**, for time-invariant layers. No ``time`` array at all; every
+  array is a single chunk of full length N; per-pass validity is a
+  boolean ``_valid_<pass>`` mask rather than a fill sentinel.
 
 The atomic tmp+rename strategy is shared between both writers — see
 ``_publish``. ``SPEC-convert.md` § Code Style pins the strategy; the
@@ -41,6 +45,46 @@ TIME_UNITS = "nanoseconds since 1970-01-01T00:00:00Z"
 #: zarr chunk size along the time axis for the `<variable>` array.
 #: (SPEC-convert.md: variable chunked `(min(T, 365), min(N, chunk))`).
 VARIABLE_TIME_CHUNK = 365
+
+#: Uniform output dtype for **data** arrays — `SPEC-convert.md` rev U
+#: Resolved Decision #13 / `ADR-0046`. Not every source supplies this
+#: width (`ismn_stm` and `samples` genuinely produce float64), so the
+#: writer is what makes the contract uniform rather than each reader.
+DATA_DTYPE = np.float32
+
+
+def normalise_data_dtype(arr: np.ndarray) -> np.ndarray:
+    """Cast a **floating** data array to the uniform output width.
+
+    Only floating arrays are touched. Non-floating arrays pass through at
+    the source width, and that asymmetry is deliberate:
+
+    - **Flag arrays are bitfields, not measurements.** SMAP's
+      `surface_flag` is 12-bit, so a blanket float32 would destroy 4 of
+      its bits — invisibly, because the surviving bits still look like
+      plausible flags. Flags arrive via the `flags` parameter, but a
+      `values` array can also be an integer (ISMN observation counts,
+      `EASE_row_index` in the static form), and widening one of those is
+      the same class of damage.
+    - **Integer data layers** keep their source width, per the
+      flag/layer exemption in `SPEC-convert.md` rev U #13.
+
+    The net effect is that this only ever **narrows** a wider float to
+    `float32`. It never converts an integer to a float — which is also
+    why it cannot contribute to the sentinel hazard below.
+
+    This is a writer step on purpose. The ordering is load-bearing, not
+    stylistic: `readers/archive_reader.py` maps a sentinel to NaN only
+    when the array is floating-point, so an **integer** archive slice
+    must still be an integer when it reaches that check. Normalising
+    earlier — in a reader, or ahead of the sentinel pass — would flip
+    `np.issubdtype(dtype, np.floating)` to true and rewrite genuine
+    integers into NaN, destroying data in a way that still looks like
+    plausible output.
+    """
+    if arr.dtype == DATA_DTYPE or not np.issubdtype(arr.dtype, np.floating):
+        return arr
+    return arr.astype(DATA_DTYPE)
 
 #: ``units`` attribute for each axis array, pinned by
 #: ``SPEC-convert.md`` § On-Disk Layout. Shared with `merge`, which
@@ -148,9 +192,10 @@ def write_dataset_zarr(
 
         var_chunks = (min(n_t, VARIABLE_TIME_CHUNK), min(n_p, int(chunk_hint_pixels)))
         for name, arr in values.items():
-            _create_array(root, name, arr, chunks=var_chunks)
+            _create_array(root, name, normalise_data_dtype(arr), chunks=var_chunks)
         if flags:
             for name, arr in flags.items():
+                # Flags keep the source width — NOT normalised.
                 _create_array(root, name, arr, chunks=var_chunks)
 
         if config is not None:
@@ -179,6 +224,321 @@ def write_dataset_zarr(
         ) from exc
 
     return output_dir
+
+
+def consolidate_passes(
+    name: str,
+    am: np.ndarray,
+    pm: np.ndarray,
+    valid_am: np.ndarray,
+    valid_pm: np.ndarray,
+    *,
+    atol: float = 0.0,
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Collapse a pair of agreeing pass vectors into one value + masks.
+
+    Returns ``(values, {"_valid_am": ..., "_valid_pm": ...})`` where
+    ``values`` is the agreed value on the union of the two passes' valid
+    pixels.
+
+    **The agreement check is the point of this function, not a
+    convenience.** Writing one value vector instead of two is only
+    truthful when the passes agree wherever both are populated. SMAP
+    does (measured ``max |diff| = 0`` across all 485 976 shared pixels),
+    but that is a property of the *data*, not of the format, and a
+    future release could break it. A silent consolidation would then
+    write a value that is right for one pass and wrong for the other,
+    with nothing downstream able to tell — so disagreement raises
+    instead, and `SPEC-convert.md` § static contract sends a genuinely
+    disagreeing layer to separate ``<layer>_<pass>`` arrays.
+
+    **Where the passes do not overlap, neither pass's value is
+    available** and the output is NaN. The two masks overlap on only
+    40.3 % of SMAP's pixels, so this region is the majority of the
+    store, and it is exactly where a single fill value would be
+    misleading.
+    """
+    am = np.asarray(am)
+    pm = np.asarray(pm)
+    valid_am = np.asarray(valid_am)
+    valid_pm = np.asarray(valid_pm)
+    for label, arr in (("am", am), ("pm", pm)):
+        if arr.ndim != 1:
+            raise ConvertError(
+                f"static layer {name!r} pass {label!r} must be 1-D, got {arr.shape}"
+            )
+    if am.shape != pm.shape:
+        raise ConvertError(
+            f"static layer {name!r} passes disagree in length: "
+            f"am={am.shape[0]} pm={pm.shape[0]}"
+        )
+    if valid_am.shape != am.shape or valid_pm.shape != pm.shape:
+        raise ConvertError(
+            f"static layer {name!r} validity mask length must be {am.shape[0]}"
+        )
+
+    both = valid_am & valid_pm
+    if both.any():
+        a = am[both].astype(np.float64, copy=False)
+        p = pm[both].astype(np.float64, copy=False)
+        finite = np.isfinite(a) & np.isfinite(p)
+        if finite.any() and not np.allclose(a[finite], p[finite], rtol=0.0, atol=atol):
+            worst = float(np.max(np.abs(a[finite] - p[finite])))
+            raise ConvertError(
+                f"static layer {name!r}: AM and PM passes disagree "
+                f"(max |diff| = {worst:g} > atol {atol:g}) on "
+                f"{int(finite.sum())} shared pixels, so the layer is not "
+                "static for this store's purposes — write it as separate "
+                f"{name}_am / {name}_pm arrays instead",
+                context={"name": name, "max_abs_diff": worst},
+            )
+
+    # AM where AM is valid, else PM where PM is valid, else absent. Where
+    # both are valid the agreement check above has already established
+    # they are the same number, so the preference order cannot lose
+    # information.
+    values = np.where(
+        valid_am,
+        am.astype(np.float64, copy=False),
+        np.where(valid_pm, pm.astype(np.float64, copy=False), np.float64(np.nan)),
+    )
+    return values.astype(np.float32), {
+        "_valid_am": valid_am.astype(bool),
+        "_valid_pm": valid_pm.astype(bool),
+    }
+
+
+def write_static_dataset_zarr(
+    *,
+    output_dir: Path,
+    lat: np.ndarray,
+    lon: np.ndarray,
+    gpi: np.ndarray,
+    land_pixel_ids: np.ndarray,
+    layers: dict[str, np.ndarray],
+    valid_masks: dict[str, np.ndarray] | None = None,
+    integer_layers: Sequence[str] = (),
+    n_axis_reference: Path | str | None = None,
+    config: ConvertConfig | None = None,
+    files: Sequence[Path] | None = None,
+    members: dict[str, list[str]] | None = None,
+    unreadable: Sequence[Path] | None = None,
+) -> Path:
+    """Atomically write a **static `(N,)`** zarr v3 group (rev U #16).
+
+    For layers whose value at a pixel does not change across the
+    converted window. Measured on SMAP, 19 of 46 canonical layers are
+    time-invariant, costing 0.3 % of the budget — so the split is made
+    for correctness, not size: a `(T, N)` array asserts a temporal
+    variation that does not exist.
+
+    **What this form guarantees, per `SPEC-convert.md` § static
+    contract:**
+
+    * **No ``time`` array.** There is no time axis; that is the point.
+    * Every array is a single chunk of full length N — these are read
+      whole, so splitting buys nothing (same argument as ``time``).
+    * A data layer is ``float32`` (#13 applies here too); a layer named
+      in ``integer_layers`` keeps its source width, because an index is
+      an identity rather than a measurement — the same rule that keeps
+      flag arrays at source width (#14).
+    * Validity is a **boolean mask, not a fill**. A non-boolean mask is
+      rejected rather than coerced, because accepting a 0.0/1.0 float
+      mask would let a fill sentinel re-enter through the back door and
+      become indistinguishable from a real value.
+    * The N axis must match the paired QA store's **element-wise**.
+      A different land set is a ``ConvertError``, never a silent
+      reindex (#8).
+
+    `n_axis_reference` is the QA store to agree with. It is optional so
+    a static store can be written standalone, but any consumer that
+    pairs the two is relying on an equality nothing checked; prefer
+    passing it.
+    """
+    if not layers:
+        raise ConvertError("no static layers to write")
+
+    n_p = int(np.asarray(lat).shape[0])
+    for name, arr in layers.items():
+        arr = np.asarray(arr)
+        if arr.ndim != 1:
+            raise ConvertError(
+                f"static layer {name!r} must be 1-D (N,), got shape {arr.shape}",
+                context={"name": name, "shape": arr.shape},
+            )
+        if arr.shape[0] != n_p:
+            raise ConvertError(
+                f"static layer {name!r} has {arr.shape[0]} values but the "
+                f"coordinate axis has {n_p}",
+                context={"name": name},
+            )
+    for name, arr in (valid_masks or {}).items():
+        arr = np.asarray(arr)
+        if arr.shape != (n_p,):
+            raise ConvertError(
+                f"validity mask {name!r} must have length {n_p}, got {arr.shape}"
+            )
+        if arr.dtype != np.bool_:
+            raise ConvertError(
+                f"validity mask {name!r} must be boolean, got {arr.dtype}. "
+                "Validity is a mask, not a fill: 'no static value here' is "
+                "not 'the value equals the sentinel', and coercing a "
+                "0.0/1.0 mask would put the two back together.",
+                context={"name": name, "dtype": str(arr.dtype)},
+            )
+
+    _assert_n_axis_agrees(n_axis_reference, np.asarray(land_pixel_ids), n_p)
+
+    output_dir = Path(output_dir)
+    tmp = output_dir.with_name(output_dir.name + ".tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+
+    integer = set(integer_layers)
+    unknown = integer - set(layers)
+    if unknown:
+        raise ConvertError(
+            f"integer_layers names layers that are not present: {sorted(unknown)}"
+        )
+
+    try:
+        root = zarr.open_group(tmp, mode="w", zarr_format=3)
+        # Coordinates only — no `time`. `create_coordinate_arrays` is
+        # deliberately NOT reused here: it always writes a `time` array,
+        # and a static store having one is the exact defect this form
+        # exists to avoid.
+        _create_array(
+            root,
+            "land_pixel_id",
+            np.asarray(land_pixel_ids, dtype=np.int64),
+            chunks=(n_p,),
+            attributes={"units": COORDINATE_UNITS["land_pixel_id"]},
+        )
+        _create_array(
+            root,
+            "lat",
+            np.asarray(lat, dtype=np.float64),
+            chunks=(n_p,),
+            attributes={"units": COORDINATE_UNITS["lat"]},
+        )
+        _create_array(
+            root,
+            "lon",
+            np.asarray(lon, dtype=np.float64),
+            chunks=(n_p,),
+            attributes={"units": COORDINATE_UNITS["lon"]},
+        )
+        _create_array(
+            root,
+            "gpi",
+            np.asarray(gpi, dtype=np.int64),
+            chunks=(n_p,),
+            attributes={"units": COORDINATE_UNITS["gpi"]},
+        )
+
+        for name, arr in layers.items():
+            arr = np.asarray(arr)
+            if name in integer:
+                _create_array(root, name, arr, chunks=(n_p,))
+            else:
+                _create_array(root, name, normalise_data_dtype(arr), chunks=(n_p,))
+        for name, arr in (valid_masks or {}).items():
+            _create_array(root, name, np.asarray(arr, dtype=bool), chunks=(n_p,))
+
+        if config is not None:
+            sidecars.write_sidecars(
+                tmp,
+                config,
+                n_pixels=n_p,
+                # A static store has no time axis. 1 is the honest
+                # count — the value is valid for exactly one temporal
+                # extent, the whole record — and it keeps
+                # `compute_chunk_hint` total.
+                n_timesteps=1,
+                converter_version="next_qa4raster_convert " + _version(),
+                files=files,
+                members=members,
+                unreadable=unreadable,
+            )
+        else:
+            _write_minimal_sidecars(tmp, 1, n_p, n_p)
+
+        root.attrs["q4r_n_pixels"] = n_p
+        root.attrs["q4r_role"] = "convert-static"
+        # Distinguishing marker: a consumer that finds `time` in a
+        # "static" store should be able to say so.
+        root.attrs["q4r_has_time_axis"] = False
+
+        _publish(tmp, output_dir)
+    except Exception as exc:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if isinstance(exc, ConvertError):
+            raise
+        raise ConvertError(
+            "failed to write static zarr",
+            context={"tmp": str(tmp), "detail": str(exc)},
+        ) from exc
+
+    return output_dir
+
+
+def _assert_n_axis_agrees(
+    n_axis_reference: Path | str | None,
+    land_pixel_ids: np.ndarray,
+    n_p: int,
+) -> None:
+    """Fail rather than reindex when the N axis disagrees (#8).
+
+    Comparing the full id vector rather than just its length is the
+    requirement: two land sets of equal size can still be different land
+    sets, and a length check would pass them. This is the
+    sparse-spatial-axis rule of § Resolved Decisions #11, applied across
+    two stores rather than within one.
+    """
+    if n_axis_reference is None:
+        return
+    ref_path = Path(n_axis_reference)
+    if not ref_path.exists():
+        raise ConvertError(
+            f"n_axis_reference does not exist: {ref_path}",
+            context={"n_axis_reference": str(ref_path)},
+        )
+    # zarr 3.4's sync `Group` implements neither `__enter__` nor
+    # `__exit__`, so this must not be a `with` block.
+    ref_root = zarr.open_group(ref_path, mode="r")
+    try:
+        if "land_pixel_id" not in ref_root:
+            raise ConvertError(
+                f"n_axis_reference has no 'land_pixel_id' array: {ref_path}. "
+                "A dense store cannot be used as the N-axis reference; point "
+                "at the QA store produced in the sparse land-pixel form.",
+                context={"n_axis_reference": str(ref_path)},
+            )
+        ref_ids = np.asarray(ref_root["land_pixel_id"][...], dtype=np.int64)
+    finally:
+        ref_root.store.close()
+
+    mine = np.asarray(land_pixel_ids, dtype=np.int64)
+    if ref_ids.shape != mine.shape:
+        raise ConvertError(
+            f"N axis differs from the reference store: this store has "
+            f"{mine.shape[0]} pixels, {ref_path} has {ref_ids.shape[0]}. "
+            "Both must be built from the same land mask; convert does not "
+            "reindex.",
+            context={"n_pixels": int(mine.shape[0]), "reference": str(ref_path)},
+        )
+    if not np.array_equal(ref_ids, mine):
+        n_diff = int(np.count_nonzero(ref_ids != mine))
+        first = int(np.argmax(ref_ids != mine))
+        raise ConvertError(
+            f"N axis differs from the reference store at {n_diff} position(s); "
+            f"first at index {first} "
+            f"(this={int(mine[first])}, reference={int(ref_ids[first])}). "
+            "Both stores must be built from the same land mask; convert "
+            "does not reindex.",
+            context={"n_differing": n_diff, "reference": str(ref_path)},
+        )
 
 
 def write_sparse_dataset_zarr(
@@ -308,9 +668,10 @@ def write_sparse_dataset_zarr(
 
         var_chunks = (min(n_t, VARIABLE_TIME_CHUNK), min(n_p, int(chunk_hint_pixels)))
         for name, arr in values.items():
-            _create_array(root, name, arr, chunks=var_chunks)
+            _create_array(root, name, normalise_data_dtype(arr), chunks=var_chunks)
         if flags:
             for name, arr in flags.items():
+                # Flags keep the source width — NOT normalised.
                 _create_array(root, name, arr, chunks=var_chunks)
 
         # Sidecars: the two always-present + the sparse-only
@@ -373,10 +734,17 @@ def create_coordinate_arrays(
     and only for, the sparse land-pixel form.
     """
     n_p = int(lat.shape[0])
+    # Coordinates and ids are **exempt** from the data dtype rule
+    # (`SPEC-convert.md` rev U #13). `align/writer.py:81` compares
+    # `lat` / `lon` bit-identically between datasets, and SMAP ships
+    # float32 EASE-Grid coordinates — storing those at the source width
+    # would fail every SMAP x NSMC / FY-3 pair's grid check. The casts
+    # are explicit so the exemption is visible here rather than
+    # incidental to whatever the reader produced.
     _create_array(
         root,
         "time",
-        time_ns,
+        np.asarray(time_ns, dtype=np.int64),
         chunks=(time_ns.shape[0],),
         attributes={"units": COORDINATE_UNITS["time"]},
     )
@@ -384,13 +752,31 @@ def create_coordinate_arrays(
         _create_array(
             root,
             "land_pixel_id",
-            land_pixel_ids,
+            np.asarray(land_pixel_ids, dtype=np.int64),
             chunks=(n_p,),
             attributes={"units": COORDINATE_UNITS["land_pixel_id"]},
         )
-    _create_array(root, "lat", lat, chunks=(n_p,), attributes={"units": COORDINATE_UNITS["lat"]})
-    _create_array(root, "lon", lon, chunks=(n_p,), attributes={"units": COORDINATE_UNITS["lon"]})
-    _create_array(root, "gpi", gpi, chunks=(n_p,), attributes={"units": COORDINATE_UNITS["gpi"]})
+    _create_array(
+        root,
+        "lat",
+        np.asarray(lat, dtype=np.float64),
+        chunks=(n_p,),
+        attributes={"units": COORDINATE_UNITS["lat"]},
+    )
+    _create_array(
+        root,
+        "lon",
+        np.asarray(lon, dtype=np.float64),
+        chunks=(n_p,),
+        attributes={"units": COORDINATE_UNITS["lon"]},
+    )
+    _create_array(
+        root,
+        "gpi",
+        np.asarray(gpi, dtype=np.int64),
+        chunks=(n_p,),
+        attributes={"units": COORDINATE_UNITS["gpi"]},
+    )
 
 
 def write_q4r_attrs(root: zarr.Group, n_t: int, n_p: int) -> None:

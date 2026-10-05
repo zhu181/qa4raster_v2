@@ -291,6 +291,7 @@ exhaustively in `tests/test_error_mapping.py`.
 | `ZarrRead { path, .. }` (path not found, malformed zarr, missing array) | `FileNotFoundError` when the path itself is missing on disk; `RuntimeError` for everything else |
 | `ZarrWrite { path, .. }` | `RuntimeError` |
 | `MissingDatasetField { path, field }` (e.g. `time` / `lat` / `lon` missing) | `ValueError` |
+| `UnsupportedDtype { array, declared, buffer_bytes }` (rev per ADR-0046, 2026-09-26) — the data array's dtype is not one the reader accepts. The accepted set is `float32` and `float64`; integer, `float16` and structured arrays are rejected **by name** rather than reinterpreted | `ValueError` — the store is well-formed zarr, it simply does not hold a dtype this kernel reads, which is caller-correctable input rather than an internal failure |
 | `InvalidMetricSpec(_)` (unknown metric name, duplicate selection, empty comparisons, etc.) | `ValueError` |
 | `InvalidBootstrapConfig(_)` (`n_resamples == 0`, etc.) | `ValueError` |
 | `InvalidFilter(_)` (inverted time range, inverted bbox, non-finite bbox, malformed ISO date) | `ValueError` |
