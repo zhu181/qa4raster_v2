@@ -1,5 +1,12 @@
 # Tasks: next_qa4raster
 
+> **Open-work review, 2026-10-05: `tasks/review-open-work.md`.**
+> Read it before trusting any `[IN-PROGRESS]` status line below. It found
+> that the raw NSMC/FY-3 source (`F:/DATA/数据集`) **no longer exists**,
+> that Task 102 is 15/15 built rather than "13 queued", that Task 121's
+> scope table misclassifies NSMC 2024, and that Task 89's recorded test
+> counts are stale. Task 97's premise was re-measured and is exact.
+
 > Source: `tasks/plan.md`. Task ordering is dependency-driven. A task is
 > ready when its dependencies are done — phases are checkpoints, not
 > gatekeeping.
@@ -7726,7 +7733,14 @@ nothing in `align` or the Rust core is affected.
 
 ### Task 102: NSMC year-by-year conversion for the shape-① campaign
 
-**Status: [IN-PROGRESS]** — 2010 done, 13 queued.
+**Status: [IN-PROGRESS]** — **all 15 years 2010–2024 are built**; the
+previous "2010 done, 13 queued" was stale by the whole batch. Residues,
+per `tasks/review-open-work.md`: **2017 is absent from `years.csv`**
+(the store exists but predates the batch script), and 2024 failed once
+(`exit=2`, 7.9 s) before succeeding. Peak RSS is recorded for 2010 only.
+**The source this task reads (`F:/DATA/数据集`) no longer exists** — see
+the review's Finding 1 — so "day count matches source" can no longer be
+re-checked, only the store-vs-`years.csv` agreement (14/15 years).
 
 **Description:** `presets/run_nsmc_years.ps1` converts NSMC one calendar
 year at a time, writing a config per year to `presets/convert/nsmc/`
@@ -9662,7 +9676,15 @@ re-run is worth it, and recorded here so the claim is not overstated.
 **Description:** Close the phase with the durable record: what was run,
 what it produced, and what the numbers mean.
 
-**Status: [IN-PROGRESS]**
+**Status: [IN-PROGRESS]** — **all eight acceptance criteria are met and
+the substantive work is done; only the status line and the recorded test
+counts are stale.** The counts quoted under Verification below
+("261 passed (convert), 456 passed (root)") do not match the current
+tree: **545 (convert), 325 (root)**. Phase 11 added ~284 convert tests,
+so those figures describe a pre-Phase-11 tree. "Both green" remains
+true; the numbers are not current, and the root count *fell* (456 → 325),
+which needs the exact invocation pinned rather than inferred. See
+`tasks/review-open-work.md` Finding 5.
 
 **Result inventory.** `scripts/campaign_inventory.py` →
 `docs/campaign-inventory.json`. Counts are per comparison *group*, not
@@ -9835,7 +9857,17 @@ product". This reverses the earlier decision on this session
 ("Drop partial years"), but only for *mid-series gaps* — see the
 scope decision below.
 
-**Status: [IN-PROGRESS]**
+**Status: [IN-PROGRESS]** — **three of the four in-scope years are done
+and validated; the scope table is wrong about the fourth.** Per
+`tasks/review-open-work.md` Finding 3: `fy3d_mwri_2021` (363),
+`fy3c_mwri_2015` (324) and `fy3c_mwri_2018` (358) all match and all
+four `*_vs_ismn_*` result stores exist. But **NSMC 2024 has 271 days,
+not the 363 the table below claims** — 271 ends about 2024-09-27, i.e.
+the archive *ends inside the year*, which is this task's own definition
+of an **edge**, the category it deliberately excludes. The store is
+correct; the row is misclassified and should move to the edge column or
+the missing 92 days explained. Also a stray 1-day
+`F:\DATA\zarr\fy3d_mwri_20180101.zarr` survives the 2026-09-30 cleanup.
 
 **Scope, decided with the user.** Two options were put forward and
 **mid-series gaps only** was chosen:
@@ -10550,6 +10582,23 @@ now warn and match nothing.
 
 **Estimated scope:** S (schema + tests), but needs an external reference.
 
+**Re-measured 2026-10-05 — the premise holds and the counts are exact.**
+All 34 823 `.stm` files in
+`F:\DATA\Data_separate_files_header_19500101_20250801_12406_UABm_20250801`
+searched directly by filename: `*_sweq_*.stm` = **492**, `*_tsf_*.stm` =
+**127**, `*_su_*.stm` = **73**. `VARIABLE_CODES` ships 7 entries; these
+692 files carry tokens outside it, and `parse_sensor_filename` rejects
+all 692 (plus 11 malformed `..._20250801.stm` files) = 703 total
+rejected.
+
+**⚠ A measurement trap, recorded because it was hit.** Counting these
+tokens *through `parse_sensor_filename`* returns **"0 unmatched"** — the
+parser rejects the unknown tokens, so they never reach the counter, and
+the instrument reports the bug is absent. **Use a direct filename
+search, not the component under test, to count what it cannot parse.**
+Reproduction: `tasks/review_task97.py` and `tasks/review_task97b.py` —
+the first prints the false "0 missing", the second the real counts.
+
 ---
 
 ### Checkpoint E — Phase 9 complete
@@ -10798,6 +10847,12 @@ definition of `ARCHIVE_FORMAT_VERSION` and the layout constants that
 ---
 
 ### Checkpoint F — Spike verdict  [PENDING]
+
+> **⚠ No task files this checkpoint** (reviewed 2026-10-05). It appears
+> superseded by Task 109's completed decoder-vendoring spike
+> ("vendoring is CHEAP, ADR-0045 stands"). It should be closed or
+> restated so the ledger stops carrying an unowned gate. See
+> `tasks/review-open-work.md`.
 
 - [ ] Task 109's verdict is recorded in `specs/SPEC-archive.md`.
 - [ ] If vendoring is expensive, ADR-0045 is revised and Phase 10B is
@@ -12063,14 +12118,2001 @@ fully-verified partial years are the part with complete day coverage.
 
 ### Checkpoint I — Phase 10 complete  [PENDING]
 
+> **⚠ Largely pre-empted by a data-retention fact (2026-10-05).** The
+> raw NSMC/FY-3 source `F:/DATA/数据集` **no longer exists** on `F:` —
+> only the derived dense-grid archive (`F:\DATA\archive`, ~52 GiB,
+> `archive_format_version: 1`) and the converted stores survive. The
+> direct-convert presets that named it can no longer be re-run, and the
+> archive is the sole remaining copy. SMAP's 1 114 GiB of raw granules
+> *do* still exist on `F:\DATA\smap`, but SMAP is not yet in the
+> `tools/archive` pipeline. So `F:` retirement is already done for two
+> of three products; what remains open is whether the archive is a
+> sufficient replacement at version 1. Full write-up:
+> `tasks/review-open-work.md` Finding 1.
+
+> **Added 2026-09-26 — see the SMAP criterion below.** Checkpoint I
+> originally protected the **NSMC/FY-3** archive only. It does **not**
+> protect SMAP, because `SPEC-archive.md` § Ask first lists "adding a
+> product beyond NSMC and FY-3 (in particular **SMAP** or ISMN)" as an
+> Ask-first item that was never taken. The SMAP archive's 1 196.71 GB /
+> 1 793 granules exist in exactly one place — `F:/DATA/smap` — and the
+> QA store intended to replace them **has not been built**.
+
 - [ ] Every slice of both products passes `verify --against-raw`.
 - [ ] Parity is proven on real data, with a negative control.
 - [ ] Compression ratios measured and recorded.
 - [ ] Specs, ADRs, CHANGELOG and README are consistent.
 - [ ] `SPEC-archive.md` § Vendoring policy carries the **measurement**,
       not the estimate.
+- [ ] **The SMAP QA and static stores have been built and verified**
+      (`tasks/todo.md` § Phase 11, Task 131) — **or** SMAP's loss is an
+      explicit, recorded human decision. **Without one or the other,
+      retiring `F:` destroys 1.2 TB of SMAP retrievals that exist
+      nowhere else**, and the intent doc's layer decision becomes
+      permanent by default rather than by choice: 44 of 46 layers, all
+      8 `tb_*` and acquisition-time layers, both SCA variants, and both
+      polar groups (whose 82 %-disagreeing additional observations of
+      the same land cells are lost outright).
 - [ ] **Human review — and only then may `F:` be retired.** Deletion is
       out of scope for this phase and is a separate human decision.
+
+---
+
+# Phase 11 — SMAP QA + static stores
+
+> **Owner:** incremental-implementation agent.
+> Source: [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md)
+> (confirmed 2026-09-26) · [`specs/SPEC-convert.md` rev U](../specs/SPEC-convert.md)
+> #13–#18 · [`specs/SPEC-rust-core.md`](../specs/SPEC-rust-core.md) rev per
+> ADR-0046 #12 · [`ADR-0046`](../docs/decisions/0046-convert-source-precision-and-rust-core-f32.md)
+> (accepted 2026-09-26). Both spec gates closed; implementation only.
+> Plan: `tasks/plan.md` § Phase 11.
+>
+> **All 10 tasks are `[PENDING]`. Nothing in this phase has been
+> started, and no task here may be marked `[DONE]` without the
+> verification section filled in.**
+>
+> ⚠ **This phase is on the critical path to Checkpoint I.** SMAP is not
+> in the archive (`SPEC-archive.md` § Ask first) and its 1.2 TB exists
+> only on `F:`. Do not close Checkpoint I until Task 131 is done.
+
+## Phase 11A — rust-core `float32`
+
+---
+
+### Task 122: `rust-core` dataset reader accepts `float32`  [DONE]
+
+**Owner:** incremental-implementation agent.
+**Estimate:** Medium
+(`crates/rust-core/src/dataset/reader.rs`, `dataset/mod.rs`,
+`tests/dtype_parity.rs`).
+
+**Completed 2026-09-26.** The `float32` read path works end-to-end and
+the widening is **measured** to be bit-exact, not asserted. See
+"Progress" below for the measured figures and the one environmental
+blocker. **Checkpoint A is satisfied.**
+
+**Description:** `convert` writes uniform `float32` data arrays
+(`SPEC-convert.md` rev U #13), and the reader today only reads `f64`:
+`FromBytes` is implemented for `i64` and `f64` only, and the length
+guard in `copy_bytes` compares a `n * 4` buffer against `n * 8`, so a
+`float32` array fails. This task teaches the reader `float32`.
+
+Per `SPEC-rust-core.md` #12 this is **storage-side only**: every metric
+buffer stays `Vec<f64>` and the kernel is untouched, because
+`binary32` is exactly representable as `binary64`.
+
+**Acceptance criteria:**
+
+- [ ] `FromBytes` gains an `f32` impl; no `unsafe` (AGENTS.md "Never").
+- [ ] The read entry point dispatches on the array's **declared dtype**.
+- [ ] The length guard is evaluated against the **declared dtype's**
+      item size, not `size_of::<T>()` of the output type.
+- [ ] `float32` and `float64` data arrays are both accepted; `time`
+      stays `int64`, `lat`/`lon` stay `float64`.
+- [ ] An integer, `float16` or structured data array is a `CoreError`
+      — not a best-effort read, not a silent reinterpretation.
+- [ ] The error **names the dtype**: expected dtype, declared dtype,
+      and observed buffer size. The old `"byte buffer too small"`
+      message is gone.
+- [ ] The dispatch lives at the read **primitive**. `read_full` and
+      `read_pixel_column` both funnel through `copy_bytes`; neither
+      grows its own dtype branch.
+- [ ] Committed fixtures still write `float64`; a `float32` fixture is
+      added **alongside** (`SPEC-rust-core.md` #12).
+- [ ] `api.rs` is unchanged — the `pub` surface does not grow.
+
+**Verification:**
+
+- [ ] `tests/dtype_parity.rs`: a `float32` and a `float64` fixture
+      holding **identical values** produce **bit-identical** metric
+      output, across every metric family. **This is the load-bearing
+      test of the whole phase** — it is what makes "the widening is
+      lossless, so the pinned numerics are unaffected" a measurement
+      rather than a claim. If it cannot be made to pass, this task is
+      wrong.
+- [ ] Negative control: an integer data array is rejected, and the
+      test **fails if the old `"byte buffer too small"` message
+      returns**.
+- [ ] The existing suite passes unmodified: `cargo test --workspace`
+      with zero warnings under `clippy -D warnings`.
+- [ ] **Record the measured size of the change** — the plan's estimate
+      is "one `FromBytes` impl plus a dispatch branch", which may
+      understate the call sites. Update `ADR-0046` § Follow-on work with
+      the real figure, the way ADR-0045 did. If it is materially
+      larger, stop and reopen ADR-0046: the "flag arrays only" fallback
+      is recorded there and remains live.
+
+**Dependencies:** None. Deliberately first — see `tasks/plan.md` § The
+scheduling constraint.
+
+**Progress 2026-09-26:**
+
+- [x] `FromBytes` gains an `f32` impl; no `unsafe`.
+- [x] Dispatch added at the read primitive as `reader::decode_numeric`,
+      which takes the array's declared dtype and returns `Vec<f64>`.
+- [x] `float32` and `float64` accepted; everything else rejected by name.
+- [x] **Four call sites** converted: `read_pixel_column`, `read_full`,
+      `for_each_pixel_chunk`, `read_pixel_column_chunk` — **not the
+      three** the plan estimated. Recorded in `ADR-0046` § Follow-on
+      work, as the task required.
+- [x] New `CoreError::UnsupportedDtype` naming the dtype, the array and
+      the decoded buffer size. `crates/pyo3-bindings/src/error.rs` maps
+      the enum in a **total** match, so the arm was mandatory (missing
+      it is a compile error). Maps to `ValueError`; row added to
+      `SPEC-pyo3-bindings.md` § Error mapping, as `error.rs` requires.
+- [x] 5 new byte-level unit tests in `reader.rs`, all passing — including
+      `f32_widening_is_bit_exact`, which asserts bit-identical widening
+      over 2048 pseudo-random `f32` bit patterns (subnormals, NaN, inf
+      included), and the negative control asserting the old
+      `"byte buffer too small"` message is **absent**.
+- [x] Existing fixtures untouched; no `float64` fixture converted.
+- [x] `api.rs` unchanged.
+- [x] **`tests/dtype_parity.rs` — written and passing.** 4 tests:
+      `f32_fixture_really_is_float32` (the negative control),
+      `coordinates_stay_float64_in_the_f32_store`,
+      `f32_and_f64_stores_read_to_bit_identical_values`, and
+      `all_pairwise_metrics_are_bit_identical_across_dtypes` (all 13
+      pairwise metrics, over the whole run, compared by `to_bits()`).
+- [x] New `parity/f32` + `parity/f64` fixtures in `build.py`. **Both
+      hold bit-identical values** — the f64 tree's values are rounded
+      through `f32` first (`astype(f32).astype(f64)`), so storage
+      width is the *only* difference. Writing the parameterised
+      `write_dataset` was purely additive: `git status` confirms the
+      committed `tiny/` and `standard/` fixtures were **not**
+      regenerated, so no different zarr version can perturb them.
+- [x] Measured figure recorded — **done**, in `ADR-0046` § Follow-on
+      work: four call sites rather than one, plus a two-crate error
+      mapping. Verdict: larger than estimated, not a redesign; the
+      "flag arrays only" fallback is not taken.
+
+**Negative control actually exercised (not just asserted).** The
+reader change was stashed and `dtype_parity` re-run; it **failed**:
+
+```
+read f32 store: Internal("byte buffer too small: 8000 < 16000")
+run on f32 store: Internal("byte buffer too small: 800 < 1600")
+test result: FAILED. 2 passed; 2 failed
+```
+
+That is the pre-ADR-0046 behaviour, now **measured** rather than
+described: for a 2 000-element `float32` array the old guard compared
+8 000 bytes against 16 000. The test therefore has teeth — it passes
+*because* of the fix, not alongside it.
+
+**Verification results 2026-09-26:**
+
+- [x] `cargo test -p rust-core --lib` — **74 passed, 0 failed**
+      (69 pre-existing + 5 new).
+- [x] `cargo test --workspace --exclude pyo3-bindings` — **166 passed,
+      0 failed** across 18 test binaries. The pinned pytesmo numerics
+      are untouched, as #12 requires.
+- [x] `cargo test -p rust-core --test dtype_parity` — **4 passed**, and
+      **proven to fail** without the fix (see the negative-control
+      block above).
+- [x] `cargo clippy --workspace --exclude pyo3-bindings --all-targets` —
+      clean, no warnings.
+- [x] `rustfmt --check` clean on all five changed `.rs` files.
+- [x] `read_f64` was **not** renamed. The `float32` case is a widening
+      inside `decode_numeric`, so no accessor became misnamed and the
+      rename would have churned two coordinate call sites for nothing.
+      Recorded in `ADR-0046` as a third, smaller correction.
+
+**⚠ Environmental blocker, NOT caused by this change:** `cargo test -p
+pyo3-bindings` fails with `STATUS_DLL_NOT_FOUND` (0xc0000135) at process
+load, before any test runs. **Proven pre-existing** by stashing this
+task's source files and reproducing the identical failure on the clean
+tree. It is a missing runtime DLL in this sandbox, not a regression.
+`PYO3_PYTHON` must be set to `.venv\Scripts\python.exe` or the crate
+will not even build ("no Python 3.x interpreter found"). **The
+`pyo3-bindings` error-mapping arm added in this task is therefore
+compile-verified only** — it has not been exercised at runtime, and
+`SPEC-pyo3-bindings.md` § Error mapping lists
+`crates/pyo3-bindings/tests/test_error_mapping.py` as its verification.
+**Run that test before Checkpoint A is treated as fully closed.**
+
+**Files touched:** `crates/rust-core/src/dataset/reader.rs`,
+`crates/rust-core/src/dataset/mod.rs`,
+`crates/rust-core/src/error.rs`,
+`crates/rust-core/tests/dtype_parity.rs` (new),
+`crates/rust-core/tests/fixtures/build.py`,
+`crates/rust-core/tests/fixtures/parity/` (new: `f32/`, `f64/`),
+`crates/pyo3-bindings/src/error.rs`,
+`specs/SPEC-pyo3-bindings.md` § Error mapping,
+`ADR-0046` § Follow-on work.
+
+---
+
+### Checkpoint A — dtype parity proven  [PENDING — one item outstanding]
+
+- [x] `tests/dtype_parity.rs` passes and is **not** xfail / not skipped.
+- [x] It is **not** vacuous: stashing the fix makes it fail with the old
+      `"byte buffer too small"` error, and the `f32_fixture_really_is_float32`
+      guard stops it passing if the fixture is ever regenerated as f64.
+- [x] No metric value changed: the pre-existing pytesmo-pinned
+      reference tests pass untouched (166 workspace tests green).
+- [x] A dtype mismatch reports the dtype, and a regression to the old
+      message **fails** the suite.
+- [ ] **`crates/pyo3-bindings/tests/test_error_mapping.py` has not been
+      run**, because that crate's test binary cannot load in this
+      sandbox (`STATUS_DLL_NOT_FOUND`, pre-existing). The new
+      `UnsupportedDtype -> ValueError` arm is compile-verified only.
+      **Run it on a working machine before closing this checkpoint.**
+- [ ] Human review before Phase 11B.
+
+---
+
+## Phase 11B — `convert` dtype and flag contract
+
+---
+
+### Task 123: uniform `float32` data arrays, sentinel-before-cast  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Medium.
+
+**Result:** `convert` now writes `float32` data arrays; zero
+regressions against the pre-change baseline. Two latent problems were
+found and fixed along the way, and one is recorded as a consequence
+below rather than papered over. **The sentinel-ordering proof is Task
+124 and is not covered here.**
+`geo_raster_file.py:1339` builds the matrix as `float32` and `:1383`
+cast every variable to `float64` in a single dict comprehension — and
+every satellite read already returns `float32`.
+
+**The ordering is the whole point.** `archive_reader.py:388` maps a
+sentinel to NaN only when `np.issubdtype(matrix.dtype, np.floating)`, so
+an **integer** archive array passes through intact. Normalising dtype
+*before* that check flips the guard and rewrites genuine integers into
+NaN. Normalisation is therefore a **writer** step, after the reader's
+sentinel mapping has run.
+
+**Acceptance criteria:**
+
+- [x] The `geo_raster_file.py:1383` cast is removed; the regrid output
+      casts at `:1585`/`:1625` follow the same rule.
+- [x] Every data array lands as `float32`, **including** from a source
+      that supplies `float64` (`ismn_stm.py:420`, `samples.py:79`) —
+      enforced in the writer, not per-reader.
+- [x] `lat`, `lon` stay `float64` and `gpi`, `land_pixel_id` stay
+      `int64` **regardless of the source dtype** — `align` requires them
+      bit-identical (`src/next_qa4raster/align/writer.py:81`), and
+      storing SMAP's `float32` coordinates as `float32` would fail
+      every SMAP × NSMC / FY-3 pair's grid check.
+- [x] Dtype normalisation runs **after** sentinel mapping — it lives in
+      `writer.normalise_data_dtype`, and the writer performs no sentinel
+      mapping of its own, so the ordering is structural.
+- [x] Flag arrays are untouched by this task (Task 125).
+
+**Two things the test found that the plan did not anticipate:**
+
+1. **The coordinate exemption did not exist.** `create_coordinate_arrays`
+      passed `lat` / `lon` through at the source width. That was invisible
+      for NSMC / FY-3 (they ship float64) and would have broken SMAP,
+      whose EASE-Grid coordinates are float32 — failing every SMAP ×
+      NSMC / FY-3 pair's grid check in `align`, far downstream of a dtype
+      decision. The exemption is now an explicit cast in the shared
+      helper, and `test_float32_source_coordinates_are_widened_not_truncated`
+      pins it.
+
+2. **The first version of the rule destroyed flag bits.** It normalised
+      *every* array in `values`, and `test_merge.py`'s helper passes a
+      `uint8` `soil_moisture_flag` through `values` — so the flag came
+      back `float32`. That is precisely the invisible-4-bit-loss the
+      spec warns about. The rule is now **float-only**: integers keep
+      their source width, so `normalise_data_dtype` can only ever
+      *narrow* a wider float, and can never convert an integer to a
+      float (which also means it cannot contribute to the sentinel
+      hazard at all).
+
+**Verification:**
+
+- [x] `tests/test_dtype_fidelity.py` — 6 tests, all passing.
+      Negative control included: a `float64` source still lands as
+      `float32` *and* its `lat` / `lon` still land as `float64`.
+- [x] `pytest tools/convert/tests` — **280 passed**; failures unchanged
+      from the pre-change baseline (**31 failed, 13 errors**), verified
+      by stashing the change and diffing the failure lists. All 31 are
+      in `test_archive_reader*.py` / `test_archive_provenance.py` — the
+      Phase 10 in-flight archive work, unrelated. **Zero regressions.**
+- [x] Store dtypes verified by opening the written zarr and reading
+      `.dtype` (not by inspecting `zarr.json` by hand).
+- [x] `ruff --isolated --select E,F,I,B,UP,SIM --line-length 100` clean
+      on every file this task changed. The 4 remaining `I001` errors in
+      `smoke.py` / `test_merge.py` / `test_ismn_quality_filter.py` are
+      **pre-existing** (confirmed against the clean tree) and were left
+      alone.
+
+**⚠ Consequence recorded, not hidden:** `float32` storage *does* lose
+precision. `0.171` now reads back as `0.17100000381469727`. Metric values
+are unaffected (Task 122 / `dtype_parity.rs`), but **exact-equality
+assertions on stored values are no longer valid** and were converted to
+`float32`-epsilon tolerances. Any downstream test comparing stored values
+with `==` will need the same treatment.
+
+**Not covered here:** the sentinel-before-cast *proof*. This task put
+normalisation in the writer, which is the structural fix; Task 124 is
+the dedicated end-to-end proof and is still `[PENDING]`.
+
+**Dependencies:** 122 (done) — end-to-end validation needs the kernel to
+read what this writes.
+
+**Files touched:** `writer.py` (new `normalise_data_dtype` + explicit
+coordinate casts, applied in both `write_dataset_zarr` and
+`write_sparse_dataset_zarr`), `readers/geo_raster_file.py` (3 casts
+removed), `tests/test_dtype_fidelity.py` (new),
+`tests/smoke.py`, `tests/test_ismn_quality_filter.py`,
+`tests/test_merge.py` (old-contract assertions updated — see below).
+
+---
+
+### Task 124: archive/raw parity holds after the dtype change  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Small. **Deps:** 123 (done) — the two shipped together,
+as `tasks/plan.md` § Risks requires.
+
+**⚠ Two pre-existing defects found, neither caused by this phase.**
+**Read the "Findings" section before trusting any archive-parity claim
+in this repository.**
+raw reader produce **bit-identical** output. A dtype change is exactly
+the kind of edit that quietly breaks that, and its failure mode is
+silent — the values are still numbers.
+
+This task exists as a dedicated proof of the ordering constraint in
+Task 123, rather than as a side effect of it.
+
+**Acceptance criteria:**
+
+- [x] An **integer** archive array whose legitimate stored values equal
+      `fill_value` is **not** rewritten to NaN. This is the negative
+      control for sentinel-before-cast.
+- [x] The hazard is **demonstrated**, not merely asserted absent — see
+      `test_the_hazard_is_real_if_normalisation_is_unconditional`.
+- [ ] ~~A new case: an archive slice of `float32` and its raw equivalent
+      produce identical metrics through the kernel~~ — **NOT DONE, and
+      it cannot be done yet.** This needs the archive/raw parity suite,
+      which has never successfully run. See Finding 1 below. Deferred to
+      whoever repairs it; it is the natural regression test for the whole
+      dtype change and should not be forgotten.
+
+**Verification:**
+
+- [x] `tests/test_sentinel_before_cast.py` — 4 tests, all passing.
+- [x] `pytest tools/convert/tests` — **284 passed, 31 failed, 13
+      errors**; the FAILED/ERROR set is **byte-identical** to the
+      pre-Task-124 baseline (diffed, 44 entries both sides). Zero
+      regressions. Two consecutive runs agree; a single earlier run
+      showed 32 failed, so **one test in the pre-existing archive suite
+      is flaky** — worth knowing before anyone reads a count as exact.
+- [x] `ruff --isolated --select E,F,I,B,UP,SIM --line-length 100` clean.
+
+**Findings — two pre-existing defects, neither caused by this phase:**
+
+1. **The ADR-0045 archive/raw parity gate has never run.**
+      `test_archive_reader_parity.py` (8 errors),
+      `test_archive_reader_fy3_parity.py` (11) and
+      `test_archive_reader.py` (18) cannot import their dependencies.
+      Two separate causes:
+      - **`ModuleNotFoundError: No module named '_archive_fixtures'`.**
+        `tests/__init__.py` makes `tests` a package, so pytest puts
+        `tools/convert/` on `sys.path`, not `tests/`. The bare
+        `from _archive_fixtures import ...` in those files can never
+        resolve. The fix is `from ._archive_fixtures import ...`.
+      - **`ModuleNotFoundError: No module named 'next_qa4raster_archive'`.**
+        The archiver lives at `tools/archive/`, is **uncommitted
+        in-flight Phase 10 work**, and is not installed into
+        `tools/convert/.venv`. `ADR-0045` mandates that `convert` read
+        archives and that the two paths be provably identical — that
+        guarantee is currently **unenforced**, because the tests that
+        would enforce it cannot start.
+
+      **This is why Task 124's slice is built directly with zarr-python
+      rather than by the archiver.** Depending on an uncommitted,
+      uninstalled package would have made this file unrunnable, and an
+      unrunnable test is not evidence. The directly-built slice
+      reproduces the archiver's layout and still exercises the real
+      `ArchiveReader._normalise` → `normalise_data_dtype` →
+      `write_dataset_zarr` composition. **Whoever repairs the parity
+      suite should migrate this test onto the archiver-built fixture.**
+
+2. **The ordering constraint and the float-only dtype rule overlap,
+      and the float-only rule is the stronger guarantee.**
+      `normalise_data_dtype` (Task 123) only touches *floating* arrays.
+      So an integer array passes through it untouched, and premature
+      normalisation is **harmless even with the ordering wrong** — the
+      hazard cannot occur. The first version of the negative control
+      asserted the hazard was reachable and it **failed**, which is what
+      exposed the overlap.
+
+      Consequences, recorded so the redundancy is not mistaken for
+      redundancy:
+      - The float-only rule holds **regardless of where normalisation
+        sits**. The ordering only holds while normalisation stays in
+        the writer. Prefer the former as the real defence.
+      - `test_the_shipped_rule_blocks_the_hazard_by_dtype_not_by_ordering`
+        pins this **deliberately**: it fails if anyone widens the rule
+        back to "normalise everything", which is precisely when the
+        ordering constraint becomes load-bearing again.
+      - This is a second, independent reason the float-only narrowing
+        was the right call in Task 123 — beyond preserving flag bits.
+
+**Files touched:** `tools/convert/tests/test_sentinel_before_cast.py`
+(new). No source change was needed for this task: Task 123's writer-side
+normalisation already satisfied the ordering, and this task is the proof.
+
+---
+
+### Task 125: flag arrays at source width; a bitfield is its own array  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Small. **Deps:** 123, 124 (both done).
+
+**Result:** Both defects fixed and pinned. The `uint8` coercion is gone
+from both paths, and the `_flag` suffix is no longer allowed to decide
+on its own. **A third `float64` widening was found in the same file**
+— see below.
+
+**Acceptance criteria:**
+
+- [x] A 12-bit `uint16` bitfield survives the round trip with **all 12
+      bits** intact. `test_a_12_bit_flag_keeps_every_bit` — and its
+      negative control proves the fixture can detect the loss.
+- [x] A genuinely 8-bit flag stays `uint8`, unchanged.
+- [x] A bitfield is stored under its **own** name. `surface_flag` is
+      never renamed to `soil_moisture_flag`.
+- [x] The `<variable>_flag` slot still classifies as a flag —
+      the fix stops the *suffix alone* from deciding; it does not
+      abolish the convention.
+- [x] Flag arrays are never normalised to float32 (Task 123's
+      float-only rule).
+
+**Three findings:**
+
+1. **The spec's own rule was underspecified, and the test caught it.**
+      #14 says "a bitfield is its own array, not a `_flag` suffix", but
+      the implementation classified by `endswith("_flag")` — and
+      `surface_flag` **does** end in `_flag`. So the spec's rule,
+      applied literally, misclassifies the exact case it was written
+      for: it files SMAP's bitfield among flags, truncates it to 8
+      bits, and the same rule that would have renamed it also moves it
+      into `soil_moisture_flag`'s namespace.
+      The classifier is now conjunctive — `_flag` **and** a stem that
+      is a data variable (`converter._is_flag_annotation`, used on both
+      the one-shot and read-back paths). `SPEC-convert.md` #14 updated
+      with this, plus a rev-U errata changelog entry.
+
+2. **A third `float64` widening, missed by Task 123.**
+      `converter.py:272` materialised every variable as
+      `dtype=np.float64` on the one-shot path, and `:520` did the same
+      on read-back. Task 123 removed the two in `geo_raster_file.py`
+      and missed these. They were **harmless but wasteful** — the
+      writer normalises the result back to `float32` — but on the SMAP
+      path that is a full extra `float64` copy of a
+      1 760 × 1 608 531 array. Removed. Lesson: Task 123's acceptance
+      criteria named three line numbers, and a named line number reads
+      like a complete inventory when it is not. **grep for the dtype,
+      not for the line.**
+
+3. **Two stale spec diagrams.** `SPEC-convert.md:249` and `:288` both
+      still described `soil_moisture_flag` as `2-D uint8` — the exact
+      contract #14 had already removed. Corrected.
+
+**Verification:**
+
+- [x] `tests/test_flag_width.py` — 6 tests, all passing.
+- [x] `pytest tools/convert/tests` — **290 passed, 31 failed, 13
+      errors**; FAILED/ERROR set **byte-identical** to the Task 124
+      baseline (diffed). **Zero regressions.**
+- [x] `ruff` clean on `converter.py` and `test_flag_width.py`.
+- [x] Spec updated **before** the code change, per AGENTS.md "Always".
+
+**Files touched:** `converter.py` (`_is_flag_annotation`; both
+classification sites; both float64 widenings removed),
+`tests/test_flag_width.py` (new), `specs/SPEC-convert.md`.
+
+---
+
+### Task 132: unblock the archive parity gate  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Small.
+
+**⚠ Numbering.** Unplanned — found while closing Phase 11B, not in
+`tasks/plan.md`. Originally filed as "126", which collided with the
+plan's Task 126 (AM/PM pass arrays), so it is **132**. The plan's
+122–131 are unchanged.
+
+**Result: `tools/convert/tests` is green for the first time — 334
+passed, 0 failed, 0 errors.** The 44 that had never run now run, and
+**only 2 of them needed a contract change.**
+
+**What the 44 actually were (all measured, none guessed):**
+
+| Cause | Count | Fix |
+|---|---|---|
+| `ModuleNotFoundError: _archive_fixtures` | 37 | 5 import statements → `from ._archive_fixtures import` |
+| `ModuleNotFoundError: next_qa4raster_archive` | 7 | `pythonpath = ["src", "../archive/src"]` in `tools/convert/pyproject.toml` |
+| Genuine, but stale-contract | 2 | `float64` → `float32` assertions |
+
+The 37 and the 7 were **environment, not code**. The package is
+committed (`384f676`, 15 src files, clean tree) — it was simply never
+placed on the path.
+
+**Both `_dtypes_are_recorded_honestly` tests had a false premise,
+not just a stale assertion.** Each documented, deliberately, that
+"`geo_raster_file` widens to float64 internally; the archive reader
+returns the on-disk float32" and that the widths *legitimately*
+differed. Task 123 removed that widening, so the difference no longer
+exists. Changing the assertion without rewriting the docstring would
+have left the suite documenting a pipeline that is no longer the one
+being built. Both docstrings now record what changed and why the
+honest-reporting claim still holds — the archive reader returns what is
+on disk, not something it coerced.
+
+**⚠ The other half is still open, and needs a human decision.**
+`tools/archive`'s own suite is **83 passed, 2 failed, 1 skipped**. The
+2 failures are `tests/smoke.py`, and they fail with
+`No module named next_qa4raster_archive` — because `smoke.py` spawns a
+**subprocess**, and pytest's `pythonpath` is a runtime `sys.path`
+injection that a subprocess does not inherit. No test-config change
+can fix that; it needs the package actually installed, i.e. declared
+as a path source in the **root** `pyproject.toml` the way
+`next_qa4raster_refs` is at line 153. That is the remedy Task 55
+applied to the same class of problem, recorded in the root file at
+line 89 ("in no lockfile, no workspace, and no CI step, so its tests
+ran nowhere").
+
+**Deliberately NOT done:** the root `pyproject.toml` change. It is an
+"Ask first" item (dependency graph) under AGENTS.md and is not
+convert's to make. The change made here is the test-local half, scoped
+to `tools/convert/pyproject.toml`, and its comment says so and points
+at the proper fix.
+
+**Note on the conflicting report:** another agent reported the archive
+tests passing when run from `tools/archive`. Both reports are correct
+about different suites — `tools/archive/tests` is the archiver's own
+suite, and `tools/convert/tests/test_archive_*.py` is the reader/parity
+side. Running convert's tests *from* `tools/archive` does **not** help
+(verified: still 18 failed). Their 2 remaining failures share this
+task's root cause, which corroborates rather than contradicts it.
+
+**Verification:**
+
+- [x] `pytest tools/convert/tests` — **334 passed, 0 failed, 0
+      errors** (was 290 passed / 31 failed / 13 errors).
+- [x] The 4 archive files alone: **57 passed**, with no `PYTHONPATH`
+      environment hack — the config change is self-sufficient.
+- [x] `ruff` on all 4 changed files: **4 errors, identical to the
+      pre-change baseline** (pre-existing `I001`, untouched). The one
+      new `I001` ruff flagged on my relative import was fixed by hand
+      so the pre-existing ones were left alone.
+
+**Files touched:** `tools/convert/pyproject.toml` (`pythonpath`), and
+`test_archive_reader.py`, `test_archive_reader_parity.py`,
+`test_archive_reader_fy3_parity.py`, `test_archive_provenance.py`
+(imports + 2 dtype tests).
+
+---
+
+### Checkpoint B — dtype and flag contract proven  [DONE]
+
+**Confirmed 2026-09-26 by mutation testing, not by assertion.**
+Every criterion below was re-verified by deliberately breaking the
+code and confirming the guard catches it, then reverting. File hashes
+were recorded before and after to prove the reverts were clean.
+
+- [x] `test_dtype_fidelity.py` and `test_flag_width.py` pass, both with
+      negative controls that have been **seen to fail** — now
+      re-demonstrated, not merely remembered:
+
+      | Mutation | Caught by |
+      |---|---|
+      | `normalise_data_dtype` made **unconditional** (all dtypes) | `test_a_bitfield_keeps_its_own_name`, `test_integer_values_equal_to_the_fill_survive_the_round_trip`, `test_the_shipped_rule_blocks_the_hazard_by_dtype_not_by_ordering` — **3 failed** |
+      | `lat`/`lon` narrowed to `float32` | `test_coordinates_stay_float64_and_ids_stay_int64`, `test_float32_source_coordinates_are_widened_not_truncated` — **2 failed** |
+      | `uint8` flag coercion re-introduced in `converter.py` (both sites) | `test_a_12_bit_flag_keeps_every_bit`, `test_the_variable_flag_slot_still_works` — **2 failed** |
+
+      The first row is the Task 123 near-miss (the uint8 `surface_flag`
+      bit-loss) reproduced deliberately. The second is the SMAP
+      float32-coordinate case, which would have broken every SMAP ×
+      NSMC / FY-3 grid check in `align`.
+- [x] Archive/raw parity holds, including the integer case —
+      `test_archive_reader_parity.py` green, and the integer
+      sentinel case pinned in `test_sentinel_before_cast.py`.
+- [x] No coordinate array changed dtype — measured on a real written
+      store, not inferred:
+
+      ```
+      gpi  int64   lat  float64   lon  float64
+      sm   float32 sm_flag uint16  time int64
+      ```
+
+      `sm` arrives as `float64` and lands `float32`; the flags keep
+      `uint16`; the coordinates are exempt exactly as specified.
+- [x] Whole-suite regression: **334 passed, 0 failed, 0 errors**,
+      re-run after all three mutations were reverted.
+
+**Carried forward to Checkpoint C / Phase 11C (not blocking B):**
+
+- `tools/archive`'s own suite is **83 passed, 2 failed, 1 skipped**.
+  The 2 are `tests/smoke.py` spawning a subprocess, which does not
+  inherit pytest's `pythonpath`. Needs `next_qa4raster_archive`
+  declared as a path source in the **root** `pyproject.toml` — an
+  "Ask first" dependency-graph change, not convert's to make.
+  Until then, `tools/convert/tests` is green but the archiver's own
+  smoke path is unverified.
+- `test_sentinel_before_cast.py` builds its slice directly with
+  zarr-python rather than via the archiver, because the archiver was
+  unreachable from convert's venv. Now that `pythonpath` makes it
+  importable, this should be **migrated onto the archiver-built
+  fixture** so the ordering proof runs against a real slice. Recorded
+  as owed; it strengthens an already-passing test rather than fixing
+  a failure.
+
+---
+
+## Phase 11C — `convert` content and shape
+
+---
+
+### Task 133: the reader destroys flags before the writer can save them  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Small. **Found while starting Task 126; unblocks it.**
+
+**Result: three reader-level defects fixed.** Task 125 hardened the
+**converter**; these were upstream of it, in the **reader**, and one of
+them was **already live in shipped code**.
+
+**1. `valid_range` reached bitfields in the HDF5 branch — ALREADY LIVE.**
+`geo_raster_file` has two load branches. The raster branch routed
+extras through `_sanitize_extras` (fill only). The `hdf5_smap` branch
+routed *primary and extras alike* through `_sanitize`, which also
+applies `valid_range`. SMAP's preset passes `valid_range: [0.0, 1.0]`.
+For a measurement that is a physical-plausibility filter; for a
+**bitfield** it is a disassembler — every value above 1 is a value
+carrying a bit:
+
+```
+input            [[0, 1, 2, 4, 255, 4095, 65535]]  uint16
+_sanitize        [[0.0, 1.0, nan, nan, nan, nan, nan]]   <- 5 of 7 destroyed
+_sanitize_extras [[0.0, 1.0, 2.0, 4.0, 255.0, 4095.0, 65535.0]]
+```
+
+The shipped preset declares `qual` as an extra, so **every
+`retrieval_qual_flag` value above 1 has been becoming NaN** — that
+flag reaches 3. Fixed: the HDF5 branch now routes extras through
+`_sanitize_extras`, matching the raster branch.
+
+**2. `_read_hdf5_smap` forced `dtype=np.float32` at read time.**
+Line 694 read the dataset as `float32` *before* any sanitization, so
+the flag was already a float by the time a decision could be made. The
+source-width rule (#14) could not apply to a value that was no longer
+an integer. Fixed: the file's own dtype is preserved; `_sanitize`
+still narrows a measurement to float32.
+
+**3. `_sanitize_extras` cast to float32 and used `np.where(x==fill,
+np.nan, x)`, which promotes an integer array to float** — so even
+with (2) fixed, mapping the fill on an integer was impossible without
+destroying the width. Fixed: an integer array is returned untouched,
+the same rule `archive_reader._normalise` applies and for the same
+reason (a bit pattern is not missing data).
+
+**Why these were not caught by Task 125.** That work's tests fed
+`write_dataset_zarr` directly and so never exercised the reader. Two
+of the three were **invisible to a direct `_sanitize_extras` call** —
+they lived in the branch *dispatch* and the *read* step. The fix that
+matters is `test_a_flag_read_from_a_real_granule_survives_whole`,
+which writes a real HDF5 granule and reads it the way the reader
+actually reads one.
+
+**Verification — all three mutation-tested, not asserted:**
+
+| Mutation | Result |
+|---|---|
+| HDF5 dispatch reverted to `_sanitize` for extras | **1 failed** |
+| Read-time `float32` cast restored | **1 failed** |
+| Integer exemption removed from `_sanitize_extras` | **1 failed** |
+
+- `tests/test_reader_flag_protection.py` — 5 tests, all passing.
+- `pytest tools/convert/tests` — **339 passed, 0 failed** (334 + 5).
+- `ruff` clean on both changed files.
+
+**Two incidental findings, recorded not fixed:**
+
+- **The `hdf5_smap` branch requires an explicit `path` even for the
+  primary variable** — `VarSpec(path=None)` makes `_read_hdf5_smap`
+  raise `variable.path is required`. The SMAP example in
+  `geo_raster_file.py:108-127` gives `soil_moisture` no path, so as
+  documented it cannot read the primary. Task 130 (SMAP preset) must
+  supply one.
+- **Pre-existing intermittent failure, exposed but not caused here.**
+  `test_provenance_members.py::TestCacheStillWorks::test_changing_a_member_invalidates_the_cached_digest`
+  fails roughly 1 run in 3 under full-suite load (measured: 6 clean
+  runs, 2 failures). It rewrites a file and expects the mtime-keyed
+  digest cache to invalidate; the two writes sometimes land in the
+  same mtime tick, so the cache returns the stale digest. It passes
+  in isolation and its own file every time. Pre-existing, unrelated to
+  this work, and it is a genuine flake in a test that is supposed to
+  prove cache invalidation works.
+
+**Files touched:** `readers/geo_raster_file.py` (3 fixes),
+`tests/test_reader_flag_protection.py` (new).
+
+---
+
+### Task 134: fix the intermittent mtime-cache test  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Small. **Found while verifying Task 133.**
+
+**Result: 0 failures in 13 consecutive full-suite runs** (was 1 in
+~3). `pytest tools/convert/tests` — **340 passed**.
+
+**The defect was in the test, not the code.** The hash cache is keyed on
+a fingerprint of `st_mtime_ns` and `st_size`
+(`sidecars.py:200-219`): a cache hit requires the stored value to
+*start with* the current fingerprint. That is the intended,
+documented behaviour of `idempotency="mtime"`, which exists to avoid
+re-hashing 92.7 minutes of SMAP per run (see the module docstring).
+
+`test_changing_a_member_invalidates_the_cached_digest` rewrote
+`g/sm` from `[1.0, 2.0]` to `[9.0, 9.0]` — **same dtype, same byte
+count** — and then asserted the digest changed. The only thing that
+could break the tie was the clock. When the two writes landed in the
+same mtime tick the cache correctly served the old digest and the
+assertion failed. It passed in isolation every time, which is exactly
+how a timing bug masquerades as a logic bug.
+
+**The fix makes the precondition explicit rather than hoping for it:**
+`os.utime` advances the mtime by a guaranteed second, and the test now
+*asserts* the fingerprint actually moved before asserting the digest
+changed. A failure here now means the cache is wrong, not that the
+clock moved too little.
+
+**A second test was added, because the fix exposed a boundary that no
+test covered.** With the same size and the mtime put back, the cache
+*serves the stale digest* — so provenance would record a hash of bytes
+that no longer exist. That is inherent to `idempotency="mtime"`, and
+`idempotency="off"` is the escape hatch, but it was untested and
+therefore undocumented in practice. It is now pinned, and the test
+fails loudly if the cache ever starts re-hashing on content alone —
+which would reintroduce the 92.7-minute cost this design exists to
+avoid.
+
+**The other two rewrite tests were audited and are safe.**
+`test_provenance_hash_progress.py::test_changed_file_is_rehashed_not_trusted`
+is exposed to the same race in principle but writes
+`b"different content entirely"` — a **different size**, so the
+fingerprint breaks the tie on its own. `test_idempotency_perf.py:215`
+adds a new file rather than rewriting one. Neither depends on the
+clock, and neither was changed.
+
+**Verification:**
+
+- [x] `tests/test_provenance_members.py` — 22 passed (21 + 1 new).
+- [x] **13 consecutive full-suite runs, 0 failures** (8 + 5).
+- [x] Mutation-tested: making the fingerprint ignore mtime
+      (`return f"{st.st_size}"`) makes the fixed test fail, so it has
+      teeth. Reverted and re-verified.
+- [x] `ruff` — the 1 remaining `I001` at `:18:1` is **pre-existing**
+      (confirmed against the stashed baseline, same location) and was
+      left alone.
+
+**Files touched:** `tests/test_provenance_members.py` only. No source
+change — the cache behaved as designed throughout.
+
+---
+
+### Task 126: AM/PM pass arrays  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Small. **Deps:** 125, 133 (both done).
+
+**Result: the two passes are two pairs of arrays, and `pytest
+tools/convert/tests` is 350 passed, 0 failed** (verified over 4 runs).
+
+- [x] AM and PM become `sm_am` / `sm_pm` and `surface_flag_am` /
+      `surface_flag_pm`.
+- [x] Both `(T, N)`, `float32` moisture / `uint16` flag. The 2-D shape
+      contract every other reader relies on is unchanged.
+- [x] A **single-pass** source keeps its unsuffixed name.
+- [x] The PM group's irregular name is handled —
+      `Soil_Moisture_Retrieval_Data_PM/surface_flag_pm` versus AM's
+      `..._AM/surface_flag`. All four paths are explicit.
+- [x] The polar groups are **not** read. The fixture writes both polar
+      groups with a distinct sentinel value, so a tree-sweeping reader
+      would be caught.
+- [x] A converted window reports both passes **with values that
+      differ** — `test_the_two_passes_carry_different_data` asserts each
+      pass carries what it actually shipped, because a shape-and-dtype
+      test would pass if both names were wired to the same member.
+
+**Design: a `kind` field, not a `passes` abstraction.** Considered and
+rejected `{"passes": {"am": "<group>", "pm": "<group>"}}`, because
+SMAP's member naming is irregular — the same group holds
+`surface_flag` for AM and `surface_flag_pm` for PM — so a group
+template would resolve the PM flag to a path that does not exist, and
+per Task 133 a missing path is a **warning and an absent array**, not
+an error. The pass is therefore a naming convention in config, and
+`VarSpec` gains:
+
+    kind: "measurement"  -> fill_value AND valid_range, narrowed to float32
+    kind: "flag"         -> fill_value only, source width preserved
+
+`kind` defaults to **`"flag"`** — the direction to be wrong in
+safely. A spec that forgets it loses a plausibility filter (visible in
+the data); the reverse default would make the most common config
+mistake the catastrophic one. An invalid `kind` is rejected at
+config time rather than falling back.
+
+**Three findings, from mutation testing rather than review:**
+
+1. **`_coerce_var` duplicated the default, which hid a mutation.**
+    It read `raw.get("kind", "flag")` while `VarSpec` declared
+    `kind: str = "flag"`. Flipping the dataclass default changed
+    nothing at all — 10/10 tests passed. The field said one thing and
+    the parser said another. `_coerce_var` now omits `kind` when the
+    config does not mention it, so the field is the only source of
+    truth; the flip is then caught by **4** tests.
+2. **The `kind` switch was invisible in one direction** until the
+    fixture was changed. A moisture misdeclared as a flag keeps its
+    out-of-range value, but a float passes `_sanitize_extras` as a
+    float either way — so shape and dtype assertions cannot see it. The
+    fixture now carries a deliberate **out-of-range moisture column**
+    (1.50 against `[0.0, 1.0]`), which makes `valid_range` observable
+    and the misdeclaration detectable in both directions.
+3. **My hand-computed bit set was wrong.** `AM_FLAG_BITS` claimed bit 2
+    for the AM array, which no value in it sets. The expected bit sets
+    are now **derived from the fixture** rather than written by hand —
+    the same discipline `test_archive_reader_parity.py` uses for its NaN
+    counts — so the expectation cannot drift from the data it checks.
+
+**Verification — mutation-tested:**
+
+| Mutation | Caught |
+|---|---|
+| `kind` dispatch made inert (always flag) | **2 failed** |
+| `VarSpec.kind` default flipped to `"measurement"` | **4 failed** |
+
+- `tests/test_pass_arrays.py` — 10 tests, all passing.
+- `pytest tools/convert/tests` — **350 passed, 0 failed**, 4 runs.
+- `ruff` clean on both changed files.
+- `SPEC-convert.md` #15 updated **before** the code, with the rejected
+  `passes` alternative and the reason recorded.
+
+**Files touched:** `readers/geo_raster_file.py` (`VarSpec.kind`,
+`_coerce_var`, `_sanitise_for_kind`, both load branches),
+`tests/test_pass_arrays.py` (new), `specs/SPEC-convert.md`.
+
+**Still owed to Task 130:** the `hdf5_smap` branch requires an explicit
+`path` even for the primary variable, so a real preset must declare
+`soil_moisture` through `extras` with `kind: "measurement"`. The
+example at `geo_raster_file.py:108-127` still cannot read the primary
+and should be corrected or removed.
+
+---
+
+**Description:** SMAP ships four half-orbit groups. The store keeps the
+two global passes as separate `_<pass>`-suffixed arrays, not a
+`(T, P, N)` axis — a pass axis is a `pub` Rust API change and would tax
+every reader for two values (`SPEC-convert.md` #15).
+
+**Acceptance criteria:**
+
+- [ ] AM and PM become `sm_am` / `sm_pm` and
+      `surface_flag_am` / `surface_flag_pm`.
+- [ ] Both are `(T, N)` `float32` / `uint16`. The shape contract every
+      other reader relies on is unchanged.
+- [ ] A **single-pass** source keeps its unsuffixed name — the suffix is
+      not forced on FY-3, NSMC or ISMN.
+- [ ] The PM group's `_pm` path suffix is handled: AM and PM need 92
+      distinct source paths for the full layer set, not 46.
+- [ ] The polar groups are **not** read. `Soil_Moisture_Retrieval_Data_Polar_*`
+      is out of scope (intent doc § Out of scope).
+
+**Verification:**
+
+- [ ] `pytest tools/convert/tests/test_pass_arrays.py` passes.
+- [ ] A converted window reports both passes, with values that differ —
+      two passes of the same product are not duplicates, and a test that
+      only checks shapes would not catch a copy/paste between them.
+
+**Dependencies:** 125. **Files touched:** `readers/geo_raster_file.py`,
+writer, `presets/convert/smap/`.
+
+---
+
+### Task 127: no flag filtering in `convert`  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Small. **Deps:** 126 (done).
+
+**Result: a declared filter is now a `ConvertError` rather than a
+silent no-op, and `pytest tools/convert/tests` is 363 passed, 0
+failed** (verified over 4 runs).
+
+- [x] A flag array is **byte-identical** in the output to the bits read
+      from the source — asserted as `tobytes()` equality, not
+      "same dtype", and checked against a fixture in which all 12 bits
+      appear so a truncation cannot pass.
+- [x] A config carrying a filter is a `ConvertError`.
+- [x] `valid_range` / `fill_value` **unchanged** — they are *value*
+      filters, and #17 keeps them in scope. Both have a test that they
+      still parse and still reach the reader.
+
+### ⚠ Finding: the documented filter pipeline was a silent no-op
+
+**`FIL_BITMASK` and `FIL_ALL_VALID_RANGE` do not exist in this
+codebase.** They appear in exactly one place — the `geo_raster_file`
+docstring — which *recommended* them::
+
+    "filters": [
+      "FIL_ALL_VALID_RANGE",
+      {"name": "FIL_BITMASK", "parameters": {"bits": 1, "column": "qual"}}
+    ]
+
+The claim at the top of the same docstring that these filters "work
+transparently" was **false**. A config written to that documentation
+applied no filtering whatsoever and produced output indistinguishable
+from a filtered one. The caller would have believed a policy ran.
+
+The information was lost **twice before any implementation**, both
+verified by exhaustive grep over the package:
+
+1. `DatasetConfig` has no `filters` field, so `parse_config` dropped
+   the key outright.
+2. `build_reader` does not pass `filters` to the `Dataset` it builds.
+3. And `Dataset.filters` itself is read by nothing — the only working
+   filter code in the package is `ismn_stm._passes_filters`, which is
+   ISMN's unrelated bbox/depth/variable logic.
+
+The docstring at `geo_raster_file.py:131-133` has been corrected and
+the false "works transparently" claim removed. This is the concrete
+cost of shipping a documented example that nothing implements.
+
+**The rule chosen: reject *any* filter, not only flag filters.** No
+filter engine exists for any reader, so a narrower rule would still let
+`FIL_ALL_VALID_RANGE` through — and that one is documented as a *value*
+filter, so a caller would reasonably assume it had run. The general
+rule worth keeping: **an option `convert` does not implement must be an
+error, never a silent no-op.** A custom name like `drop_urban` is
+rejected too, so an allow-list on `FIL_BITMASK` cannot be introduced
+later by accident.
+
+Rejection happens in `parse_config`, **before any file is opened**, so
+the error points at the config rather than at a symptom three stages
+downstream. The message names the offending filter, gives the reason
+(flag policy belongs to validation / no engine is implemented), and
+points at the escape hatch (`valid_range` / `fill_value`).
+
+**Verification — mutation-tested:**
+
+| Mutation | Caught |
+|---|---|
+| Check made inert (returns instead of raising) | **11 failed**, 2 passed |
+| Reason narrowed to flag-looking filters only | **1 failed** |
+
+The 2 that survive the first mutation are the accept-cases (empty
+list, absent key), which the mutation correctly does not affect.
+
+- `tests/test_no_flag_filtering.py` — 13 tests, all passing. Includes a
+  parametrised test over four **spellings** of a filter declaration
+  (bare string, list-of-string, list-of-dict, custom name), because a
+  rule that depended on how the key was nested would let a differently
+  shaped config slip through and be dropped silently — the exact
+  failure this task exists to close.
+- `pytest tools/convert/tests` — **363 passed, 0 failed**, 4 runs.
+- `ruff` clean on all three changed files (the pre-existing `I001` in
+  `test_provenance_members.py` was left alone).
+- `SPEC-convert.md` #17 updated **before** the code.
+
+**Files touched:** `config.py` (`_reject_filters` + call site),
+`readers/geo_raster_file.py` (docstring corrected twice),
+`tests/test_no_flag_filtering.py` (new), `specs/SPEC-convert.md`.
+
+---
+
+---
+
+### Task 128: static `(N,)` output form  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Medium. **Deps:** 126, 127 (both done).
+
+**Result: `write_static_dataset_zarr` + `consolidate_passes` land, and
+`pytest tools/convert/tests` is 389 passed, 0 failed** (3 runs).
+
+- [x] A static output has **no `time` array**. Verified by a mutation
+      that actually writes one, not just by flipping the marker attr.
+- [x] Layers are `(N,)`; data layers `float32`, integer layers
+      (`EASE_row_index`, `EASE_column_index`) keep their source width.
+- [x] AM/PM value vectors written **once**, with per-pass `_valid_<pass>`
+      boolean masks.
+- [x] An N axis differing from the QA store's is a `ConvertError`, not a
+      silent reindex — compared **element-wise**, so two equal-length
+      land sets are still caught.
+- [x] Validity is a **mask, not a fill**; a non-boolean mask is
+      *rejected*, not coerced.
+- [x] A separate `convert` invocation, not a group inside the QA store.
+
+### ⚠ The consolidation is verified, not assumed
+
+SMAP's passes agree (`max |diff| = 0` over 485 976 shared pixels), so
+one value vector replaces two. But **that is a property of the data,
+not of the format** — a future SMAP release could break it, and a
+silent collapse would then write a value that is right for AM and wrong
+for PM, with nothing downstream able to tell.
+
+So `consolidate_passes` **raises** on disagreement, and the error names
+the escape hatch (`<layer>_am` / `<layer>_pm` per #15). The masks
+overlap only 40.3 %, so the union region — where the value comes from
+whichever pass is valid — is the majority of the store and is exactly
+where a single fill would be misleading.
+
+### Findings, from mutation testing
+
+| Mutation | Caught |
+|---|---|
+| N-axis check compares **length only** | 1 failed |
+| N-axis check removed entirely | 5 failed |
+| Validity-mask dtype check removed | 1 failed |
+| Consolidation drops the agreement check | 2 failed |
+| Consolidation prefers AM only (a real bug I shipped mid-task) | 1 failed |
+| Static store really writes a `time` array | 2 failed |
+
+**Two bugs the tests caught in my own new code**, both found only
+because the tests exercised the real paths:
+
+1. **`consolidate_passes` dropped PM-only pixels.** It resolved the
+   value as `where(valid_am, am, NaN)`, so any pixel valid only in PM
+   came out NaN. With a 40.3 % mask overlap that is a large fraction of
+   the store, and the test data was chosen to expose it.
+2. **`_assert_n_axis_agrees` used `with zarr.open_group(...)`.** zarr
+   3.4's sync `Group` implements neither `__enter__` nor `__exit__`, so
+   the check raised `TypeError` on every call. The same zarr 3.4
+   limitation is why `test_static_output.py` defines a `_group()`
+   context-manager helper.
+
+### Correction to my own test premise
+
+I first wrote a test asserting an *undeclared* integer layer is
+normalised to `float32`, on the premise that declaring the layer is
+what preserves its width. **That premise is false**: `normalise_data_dtype`
+is float-only, so an integer array keeps its source width whether or
+not it is declared — the same overlap between the ordering constraint
+and the float-only rule found in Task 123. The width exemption
+therefore rests on the float-only rule; `integer_layers` is worth
+declaring because it records the preservation as *intended* and would
+catch a future normalisation that reached integers.
+
+**Files touched:** `writer.py` (`write_static_dataset_zarr`,
+`consolidate_passes`, `_assert_n_axis_agrees`, module docstring),
+`tests/test_static_output.py` (new, 26 tests).
+
+### ⚠ Still owed — the static form is not yet reachable from the CLI
+
+`write_static_dataset_zarr` has **no caller**: `converter.py` still
+dispatches only to `write_dataset_zarr` / `write_sparse_dataset_zarr`.
+Task 128's file list said `writers` + tests, so I kept to it, but this
+is exactly the shape of the defect Task 127 just removed — code that
+exists and cannot be run. Wiring needs a config key (e.g.
+`dataset.output_form: "static"` plus a `n_axis_reference` path) and a
+dispatch branch; it is deliberately **not** started here because it
+touches `converter.py` and `config.py`, which Tasks 129–130 also need.
+
+---
+      comparison is wrong here).
+- [ ] A mismatched-N static store is rejected.
+
+**Dependencies:** 127. **Files touched:** `writers/`, CLI,
+`tests/test_static_output.py`, `presets/convert/smap/`.
+
+---
+
+### Task 129: `.q4r/product_metadata.json` sidecar  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Medium. **Deps:** none (independent of 126–128).
+
+**Result: `product_metadata.py` lands and is wired into
+`write_sidecars`. `pytest tools/convert/tests` is 409 passed, 0 failed**
+(3 runs), and the output is verified against a **real granule** on `F:`.
+
+- [x] `store_level` carries product id, release, algorithm and software
+      versions, grid dimensions.
+- [x] `per_timestep.rows` length equals the `time` axis, row *k*
+      describes `time[k]` (checked by asserting the row's own `uuid` and
+      `file_name` against the file that produced it).
+- [x] A source exposing *some* of a previously-written attribute set is a
+      `ConvertError`; a source with **none** writes empty structures.
+- [x] The two ISO XML blobs are **not** inlined; their `_md5` companions
+      are recorded and the omission is named in `dropped_blobs`.
+- [x] `DataQuality` values are carried **verbatim and not endorsed**.
+- [x] Audit surface only — `rust-core` and `align` do not read it.
+
+### Measured against the real granule, not only a fixture
+
+Read from `F:/DATA/smap/2017.01.01/SMAP_L3_SM_P_E_20170101_R19240_001.h5`
+(650.6 MB). Two findings that changed the implementation:
+
+1. **The `Metadata/*` tree stores its content as HDF5 *attributes on
+   groups*, not as datasets.** An HDF5 `visititems` walk finds **zero**
+   of it. A reader written against the obvious assumption would open
+   every granule, find nothing, and write an empty manifest while
+   reporting success. The test fixture is built attribute-shaped for
+   this reason.
+2. **`GridSpatialRepresentation/Row` is `1624` and `Column` is `3856`.**
+   This is now *measured*, which is what **Task 130** needs to correct
+   the preset's `n_rows: 2436` — which is not the row count of any SMAP
+   product.
+
+**Spec-example correction.** The example JSON at
+`SPEC-convert.md:404-428` is illustrative and **wrong in two fields**
+against the real product: it shows `algorithm_version: "R19240"` and
+`software_version: "3.4.0"`, while the granule's
+`ProcessStep/algorithmVersionID` and `SWVersionID` are both `006`. The
+implementation follows the real product; the spec example is corrected
+at the Changelog rather than silently diverging.
+
+**The out-of-range value is real.** `DataQuality/CompletenessOmission`
+reports `124.58759` percent on this granule (the spec cites 115.24 % on
+2017-07-01 — also real, a different granule). It is carried as a
+**string**, deliberately, so a consumer cannot aggregate it into a
+health check it was never a statement of; `data_quality_note` says so in
+the file itself.
+
+### ⚠ Regression I introduced and then fixed
+
+Wiring `write_product_metadata` into `write_sidecars` **without a format
+gate broke every non-HDF5 convert** with
+`OSError: file signature not found` — caught by
+`test_provenance_members.py::test_unreadable_file_is_reported_separately`,
+a test about something else entirely. `write_sidecars` runs for *every*
+dataset (ISMN, synthetic, NSMC, FY-3), not just SMAP.
+
+The fix gates on `reader_format in {"hdf5_smap"}` — the same
+`provenance.reader_format(config)` value the hash walk already uses, so
+the two agree on what "has HDF5-internal structure" means. **Gate, do not
+catch**: a blanket `except OSError` would also swallow a *corrupt* HDF5
+granule and quietly write a manifest missing a granule it should have
+described. Both halves are tested
+(`test_an_unsupported_reader_format_is_not_even_opened`,
+`test_a_corrupt_granule_in_a_supported_format_is_not_swallowed`).
+
+### Verification — 9 mutations, all caught
+
+| Mutation | Result |
+|---|---|
+| `DataQuality` decoded to float | 3 failed |
+| Partial-attribute-set rule removed | 1 failed |
+| Store-level drift check removed | 1 failed |
+| Per-timestep rows reversed | 1 failed |
+| XML blob inlined | 1 failed |
+| No-source-files raises instead of empty | 1 failed |
+| Granule-loses-all-metadata rule removed | 1 failed |
+
+**On the mutation harness itself:** my first run reported two mutations
+as "20 passed" and two as "not applied". Both were *my harness*, not the
+tests — the search strings had the wrong indentation (8 vs 12 spaces) and
+one contained a nested single-quote that broke the PowerShell literal.
+Re-run with the exact source indentation and a hash check on each
+substitution, all 7 are caught. Verified the module was restored
+cleanly by SHA-256 afterwards.
+
+- `tests/test_product_metadata.py` — 20 tests, incl. one against the real
+  granule that `skipif`s when `F:` is absent.
+- `ruff` clean on all three files.
+
+**Files touched:** `product_metadata.py` (new),
+`sidecars.py` (wiring + docstring), `tests/test_product_metadata.py`
+(new).
+
+---
+
+**Verification:**
+
+- [ ] `pytest tools/convert/tests/test_product_metadata.py` passes.
+- [ ] A real SMAP store's `per_timestep` rows are spot-checked against
+      the source granules' `Metadata/DatasetIdentification`.
+
+**Dependencies:** None beyond the writer. Independent of 126–128.
+
+**Files touched:** `writers/`, `tests/test_product_metadata.py`.
+
+---
+
+### Checkpoint C — two-store layout opens in both readers  [PASSED]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+`pytest tools/convert/tests` is **540 passed, 0 failed** (3 runs).
+`tasks/checkpoint_c_build.py` exits **0** on real granules.
+`cargo test --workspace --exclude pyo3-bindings`: all green.
+
+- [x] A QA store and a static store **both build** from real granules
+      (`F:/DATA/smap/2017.01.01`…`01.03`), with the shapes and
+      attributes rev U specifies.
+- [x] Static store N-axis agreement is **enforced**. The negative
+      control — a static store pointed at a QA store over a *narrower*
+      box — is refused with *"N axis differs from the reference store"*,
+      and no store is written.
+- [x] The static form has **no `time` array** and carries per-layer
+      `_valid` masks, as #16 requires.
+- [x] Flags and index layers keep **source width** (`uint16`) all the
+      way into the written store — #14, fixed in this checkpoint.
+- [x] Both stores open in the **Python reader**; the QA store's flags
+      come back as *flags at `uint16`*, not measurements.
+- [x] The QA store opens in the **Rust kernel**.
+- [ ] Human review.
+
+#### The two stores, as written
+
+| | QA (`convert-per-dataset`) | static (`convert-static`) |
+|---|---|---|
+| `time` | `(3,)` int64 | **absent**, `q4r_has_time_axis=False` |
+| measurements | `sm_am`, `sm_pm` `(3, 1608531)` **float32** | — |
+| flags / index | `surface_flag_am`, `surface_flag_pm` `(3, 1608531)` **uint16** | `EASE_row_index`, `EASE_column_index`, `grid_surface_status` `(1608531,)` **uint16** |
+| masks | — | `<layer>_valid` bool per layer |
+| axes | `lat`, `lon`, `gpi`, `land_pixel_id` `(1608531,)` | same |
+
+#### The Rust kernel open — the one thing no fixture could have checked
+
+Every `rust-core` test opens a fixture written by `rust-core`'s own
+fixture builder, so the suite could not detect a disagreement between
+the two halves of the project. That is the only place they meet: the
+convert writer emits **zarr v3** (zarr-python 3.4) and the kernel reads
+it with **zarrs 0.23**, a different implementation — and rev U changed
+the very layout this reads.
+
+`crates/rust-core/tests/real_store_open.rs` (new, 2 `#[ignore]`d tests,
+hermetic by default) opens the real store:
+
+```
+opened ...\smap_qa.zarr: T=3 N=1608531 variable=sm_am
+```
+
+**zarrs 0.23 reads the v3 store correctly** — no format problem. It
+also checks `lat`/`lon` are real coordinates rather than fill, and that
+the `land_pixel_id` sidecar (rev D) is present and strictly ascending;
+without it 1.6 M sparse pixels would be silently un-addressable.
+
+The **static** store is *not* readable by the kernel, and that is the
+design — no time axis, no `(T, N)` variable. It is asserted anyway,
+because "refuses for the right reason" and "refuses confusingly" are
+different outcomes; the message is good:
+
+```
+missing dataset field `variable array must be 2-D (T, N), got shape [1608531]`
+```
+
+Run with:
+
+```text
+Q4R_REAL_STORE=...  Q4R_REAL_STATIC=...  Q4R_REAL_VARIABLE=sm_am
+cargo test -p rust-core --test real_store_open -- --ignored --nocapture
+```
+
+#### The #14 blocker, closed
+
+`_read_native` allocated its `(T, N)` matrix unconditionally as float32,
+so an integer row was widened before the writer could preserve it. The
+matrix is now allocated **at the variable's own dtype**, taken from the
+first file that yielded it; a bitfield or index gets `zeros` at source
+width (a bit pattern has no NaN), a measurement keeps `float32` + NaN.
+
+**This was the second defect in that one line**, and both were
+unreachable from a test suite whose every layer was a measurement.
+`test_regrid_width.py` (new, 6 tests) uses integer fixtures specifically
+so the gap cannot reopen.
+
+**Verification — 4 mutations, all caught** (the first attempt at one
+did not apply; the per-substitution hash check caught it, and the retry
+with correct indentation was caught):
+
+| Mutation | Caught |
+|---|---|
+| Matrix forced back to float32 | 3 failed |
+| Integer fill uses NaN | 3 failed |
+| Out-of-range marking removed | 1 failed |
+| Source-dtype probe disabled | 3 failed |
+
+#### Findings that change the design, all measured
+
+1. **`surface_flag` is not a static layer.** The collapse refused it:
+   between 2017-01-01 and 2019-07-23 it moves on **51.492 %** of the
+   grid, by up to **2047** bits. It is weather-dependent
+   (`radiometer_frozen_ground`, `precipitation`), so it belongs in the
+   QA store with deferred filtering — which is what the interview
+   decided. Taking row 0 would have frozen a half-moving variable at
+   whichever day came first.
+2. **The product's flag fill is 2047 — all twelve bits set.**
+   Unobserved pixels therefore read as *every flag raised*, the most
+   alarming value a QA consumer can see. Strong argument for #17 (store
+   unfiltered, filter at validation time) over filtering at convert time.
+3. **The EASE index fill is 65534, not 65535** (`count(65535) == 0`),
+   over 2 969 480 pixels. Guessing 65535 left the invariance check
+   failing until the values were read. `static_layers` now takes a
+   per-layer `fill_value`.
+4. **The observation footprint moves day to day.** A pixel in the M09
+   land mask is unobserved (65534) on some days and observed on others,
+   consistent with the already-measured 34–56 % adjacent-day overlap.
+   N is the fixed M09 land mask; per-day validity is not — which is
+   exactly what the static form's per-layer `_valid` masks express.
+5. **The 33-day gap is confirmed again:** `2019.07.04` is inside
+   2019-06-20…2019-07-22 and has no granule; 07-23 is the first after.
+
+#### Bugs found and fixed in this checkpoint
+
+| Bug | Fix |
+|---|---|
+| `row[~in_range] = np.nan` raised on an integer row (both regrid paths) | `_mark_out_of_range`; writing 0 would have read as "no flag set" |
+| Integer layers widened to float32 in the regrid (**#14**) | matrix allocated at the variable's own dtype |
+| `surface_flag_*` filed as measurements — the `_flag` suffix heuristic cannot see rev U's `_<pass>` names | `ReadResult.kinds` from the reader's own `VarSpec.kind`; the name heuristic is now only a fallback |
+| `_read_back` treated a static store's boolean `_valid` masks as values | branch on `time` presence; classify by dtype |
+| `convert()` returned a `Path` for static, `ConvertedData` for temporal | always return `ConvertedData` |
+| 6 metadata fields misfiled (Task 129) | measured over 6 granules; reclassified |
+
+**`completeness_omission` and `iso_19139_dataset_xml_md5` are
+per-granule, not store-level** — the first real build refused them
+(124.58759 % on 01-01 vs 128.2966 % on 01-03). The four EASE extents
+are measured constant and moved *up* to store-level. The Task 129
+drift check did exactly its job on its first real use.
+
+**Two of my own verification scripts were wrong before the code was**,
+and both "passed" for the wrong reason: the negative control tripped
+grid validation instead of the N-axis check, and the read-back assertion
+looked for `"time" in __dict__` rather than the array being non-empty.
+An earlier one put `output` inside `dataset`, so a store vanished into
+the preset's own path. A checkpoint that reports "passed" for the wrong
+reason is worse than one that fails, which is why each is now asserted
+against the specific error it is supposed to produce.
+
+**Scripts kept** (repeatable, real-data): `tasks/checkpoint_c_build.py`,
+`tasks/measure_metadata_drift.py`, `tasks/measure_static_layers.py`,
+`tasks/verify_smap_preset.py`, `tasks/inspect_stores.py`.
+
+---
+
+---
+
+## Phase 11D — build the stores
+
+---
+
+### Task 130: SMAP preset fix  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** XS as written — **the real scope was 11 files, not 1.**
+**Deps:** 129 (done).
+
+**Result: all 11 SMAP presets corrected and verified against a real
+granule. `pytest tools/convert/tests` is 512 passed, 0 failed** (3 runs).
+
+- [x] The preset **stops requesting** `retrieval_qual_flag` — removed,
+      not left empty.
+- [x] Grid corrected to **3856 × 1624**, measured from the granule's own
+      `Metadata/GridSpatialRepresentation` (`Row=1624`, `Column=3856`).
+- [x] The presets request the four rev-U arrays and no others.
+- [x] Each preset carries a `_doc` recording that results gated on
+      `FIL_BITMASK bits=1` are **not comparable** with post-rev-U
+      results.
+
+### Scope was 11 files, not 1
+
+The task named `presets/convert/smap/smap_spl3smpe_2017.json` and
+"two lines in one JSON file". Measured: **11 SMAP presets** carry both
+defects — 5 in `presets/convert/smap/`, 2 more in `presets/convert/`,
+and 4 in `presets/slices/`. The acceptance criterion ("no
+`retrieval_qual_flag` path appears in any SMAP preset") required all 11,
+so all 11 are fixed. They were uniform — the five year-presets differ
+only in short name, dates and output — and a test now pins that.
+
+**Two examples** (`examples/from_F_DATA/convert_smap_l3*.json`) also
+name `retrieval_qual_flag`. They are examples, not presets, and are
+left alone; they are recorded here so the omission is a decision rather
+than an oversight.
+
+### ⚠ Running it against a real granule found two defects the plan did not
+
+`load_config` + `build_reader` + `_load_file` on
+`F:/DATA/smap/2017.01.01/SMAP_L3_SM_P_E_20170101_R19240_001.h5`:
+
+1. **The whole PM group is `_pm`-suffixed.** It holds
+   `soil_moisture_pm`, `surface_flag_pm`, `EASE_row_index_pm`,
+   `latitude_pm` — and **no** unsuffixed `soil_moisture`. The natural
+   spelling (copy the AM path, swap the group) is wrong and looks right.
+   The `sm_pm` path was **inherited from `SPEC-convert.md:215-217`,
+   which is itself wrong**, and my Task 126 test reproduced the error.
+
+   It survived because `hdf5_smap` treats a missing member as a
+   **warning plus an absent array**, not an error: the convert succeeds
+   and writes a store with three of the four arrays. Both the spec
+   (erratum at #15) and the presets are corrected, and
+   `test_every_preset_path_resolves_in_a_real_granule` now checks every
+   preset path against the product, so this cannot recur silently.
+
+2. **`"variable": "sm"` named a variable the preset no longer requests.**
+   With `sm` dropped per #18, the primary had no path and warned on
+   every granule. The primary is now `sm_am`.
+
+**Post-fix read of the real granule** — all four arrays, no warnings:
+
+| array | shape | dtype | finite |
+|---|---|---|---|
+| `sm_am` | (1624, 3856) | float32 | 516 312 / 6 262 144 |
+| `sm_pm` | (1624, 3856) | float32 | 543 502 / 6 262 144 |
+| `surface_flag_am` | (1624, 3856) | uint16 | all |
+| `surface_flag_pm` | (1624, 3856) | uint16 | all |
+
+AM and PM carry **different** pixel populations (516 312 vs 543 502),
+consistent with the measured 40.3 % mask overlap — which is why #16
+writes one value vector with per-pass `_valid_*` masks rather than
+relying on either pass alone.
+
+### A test of mine was wrong, and the data was right
+
+`test_no_retrieval_qual_flag_anywhere_in_the_file` forbade the *word*
+`retrieval_qual_flag`, and failed on the `_doc` that deliberately names
+it to record the removal. The criterion is about a **path**, not prose —
+and forbidding the word would have forced the record to be deleted, the
+opposite of what the task asks. Rewritten to check `extras` paths and
+the absence of a `qual` key.
+
+**Files touched:** 11 preset JSONs, `tests/test_smap_presets.py` (new,
+103 tests incl. 2 real-granule guards),
+`tests/test_pass_arrays.py` (fixture PM dataset renamed),
+`specs/SPEC-convert.md` (#15 erratum), `tasks/verify_smap_preset.py`
+(repeatable real-data check, kept). **The static-store debt recorded at
+the end of this task was closed by Task 128a above.**
+
+### Task 128a: static form wiring  [DONE]
+
+**Owner:** incremental-implementation agent. **Completed 2026-09-26.**
+**Estimate:** Medium. **Closes the debt recorded at the end of Task 128.**
+
+**Result: the static `(N,)` form is now reachable from a config.
+`pytest tools/convert/tests` is 533 passed, 0 failed** (3 runs).
+
+`write_static_dataset_zarr` had **no caller** — code that exists and
+cannot be run, the same shape as the defect Task 127 removed. Task 128's
+file list said `writers` + tests, so it was deliberately left unwired;
+this is the other half.
+
+**Config surface** (`DatasetConfig` gained two fields):
+
+```json
+"dataset": {
+  "output_form": "static",
+  "n_axis_reference": "F:/DATA/zarr/smap_spl3smpe_2017.zarr",
+  "reader_options": {
+    "static_layers": {
+      "soil_type":      {"source": "soil_type"},
+      "EASE_row_index": {"source": "EASE_row_index", "kind": "integer"},
+      "soil_moisture":  {"pass_pair": ["sm_am", "sm_pm"]}
+    }
+  }
+}
+```
+
+`n_axis_reference` is **required** for `output_form: "static"` and
+**rejected** for `temporal`. Both directions are errors, not warnings:
+two stores with different N axes are silently un-pairable — every
+downstream read is well-typed and wrong, and this check is the only
+thing that can catch it before the data is used.
+
+**The new module `static_layers.py` does the collapse**, and the part
+that matters is that it **refuses** rather than assuming. The reader
+still produces `(T, N)`; taking row 0 and calling it static would freeze
+a varying layer at whichever day happened to be first, so every pixel's
+value is compared against its first valid value across the window and a
+deviation is an error naming the timestep and pixel. Each pixel takes a
+**measured** value from its first valid day, and the validity mask is a
+**union** over the window — SMAP's footprint overlap is only 34–56 %
+between adjacent days, so a snapshot would silently drop most of the
+archive.
+
+**Two real bugs in my own new code, both caught by the tests:**
+
+1. **`collapse_one` returned all-NaN.** `out_valid` was initialised to
+   the union *before* the assignment loop, so `~out_valid` was never
+   True and no value was ever written. Replaced with the
+   `argmax`-over-validity form, which is both correct and branch-free.
+2. **Integer layers were cast to `float32`.** An index is an identity,
+   not a measurement — the same rule that keeps a flag at source width
+   (#14), and the same float-only property `normalise_data_dtype` relies
+   on. Caught by `test_an_integer_layer_keeps_its_width`.
+
+**One test of mine asserted the wrong error.** I made the PM pass vary
+over time to test pass-disagreement; that trips the *invariance* check
+first, which is the more useful diagnosis. Split into two tests: one for
+passes that are both invariant but differ, one asserting the ordering —
+a pass that changes on one day is reported as non-invariance.
+
+**Verification — 5 mutations, all caught:**
+
+| Mutation | Caught |
+|---|---|
+| Invariance check removed | 3 failed |
+| Validity is a snapshot (t=0) not a union | 1 failed |
+| Integer layer cast to float32 | 1 failed |
+| `n_axis_reference` no longer required | 1 failed |
+| Unknown `output_form` accepted | 1 failed |
+
+**Files touched:** `static_layers.py` (new), `config.py`
+(`DatasetConfig` + validation), `converter.py` (`_write_static` +
+dispatch), `tests/test_static_dispatch.py` (new, 21 tests).
+
+### Phase 11C status
+
+| Task | State |
+|---|---|
+| 126 — AM/PM pass arrays | DONE |
+| 127 — no flag filtering | DONE |
+| 128 — static `(N,)` form | DONE |
+| 128a — static form wiring | DONE |
+| 129 — `product_metadata.json` | DONE |
+| 130 — SMAP preset fix | DONE (11 presets, verified on real data) |
+| **Checkpoint C** | **next** |
+| 131 — build the stores | ⚠ requires `F:` |
+
+---
+
+---
+
+### Task 131: build and verify the SMAP QA and static stores  [M]  [IN-PROGRESS]
+
+**Owner:** incremental-implementation agent. **Sizing run 2026-09-26.**
+**⚠ Requires `F:` to still exist.** `F:` present (1 506 GiB free).
+
+> **Sizing run done; deliverable restated (human decision 2026-09-26).**
+> `convert` cannot build the 1 760-timestep store in one invocation on
+> this machine. The deliverable is restated as **20 quarterly stores**,
+> and the ~3.44 GB criterion restated at the measured 6.65 GiB.
+
+#### Restated acceptance criteria (2026-09-26)
+
+- [ ] The QA store is built for 2017–2021 as **20 quarterly stores**,
+      4 arrays each, 1 608 531 land pixels, **~6.65 GiB total**.
+      *Was: one store of 1 760 timesteps, ~3.44 GB — both figures wrong,
+      see below.*
+- [ ] The static store is built, 19 layers, ~0.13 GB.
+- [ ] The 33-day 2019 gap is **preserved as a gap**, not synthesised.
+- [ ] The 7 degraded granules are visible, not smoothed over.
+- [ ] A manifest records every granule consumed.
+- [ ] Spot-verified against raw: for a sample of granules, the stored
+      `soil_moisture` values are **bit-identical** to the source at the
+      land pixels, and `surface_flag` is byte-identical.
+- [ ] The stored 33-day gap and the degraded granules are confirmed
+      present in the built store.
+- [ ] The campaign log records **the rev-U boundary**, so a
+      pre-rev-U result is never compared against a post-rev-U one.
+
+#### Verification
+
+- [ ] `presets/logs/smap_stores.md` — the report, following the shape of
+      `presets/logs/archive_verify.md`.
+- [ ] The store is **bit-reproducible**: a rebuild from the same
+      granules produces identical bytes.
+- [ ] **This task is what unblocks Checkpoint I.** Until it is `[DONE]`
+      — or SMAP's loss is an explicit human decision — `F:` must not be
+      retired.
+
+#### Why not per-year — the granularity is quarterly because per-year does not fit
+
+`tasks/task131_quarter_fit.py`, a real 2017-Q1 build:
+
+| | |
+|---|---|
+| timesteps | 90 |
+| peak RSS | **15 099 MiB** (14.7 GiB) |
+| headroom | 3 743 MiB (budget = 80 % of 23 GiB free) |
+| wall clock | 187 s |
+| on disk | 319.5 MiB (**3.55 MiB/day**) |
+| verdict | **FITS** |
+
+Per-year (365 days) extrapolates from the same fit to **~59.6 GiB** —
+over the 23 GiB free — so the per-year option is not merely
+uncomfortable, it cannot complete. Quarterly is the largest safe
+granularity measured, and 20 of them reproduce the full span
+(1 760 days) in ~62 min of compute.
+
+The linear model `peak ≈ 540 + 162 × days (MiB)` is what rules the
+others out:
+
+| window | peak | fits in 23 GiB free? |
+|---|---|---|
+| 31 days (month) | 5.5 GiB | yes, comfortably |
+| 90 days (quarter) | 14.7 GiB | yes, 3.7 GiB headroom |
+| 365 days (year) | ~59.6 GiB | **no** |
+| 1 760 days (full) | ~279 GiB | **no** |
+
+Note this is **not** fixed by streaming the source reads: the output
+arrays alone for 1 760 days are 34 GB, which already exceeds free RAM,
+because `_read_native` materialises the whole `(T, N)` matrix before
+the writer sees it.
+
+#### Why ~3.44 GB was wrong: it is a pre-rev-U single-pass figure
+
+A real 31-day month (2017-01), 1 608 531 land pixels:
+
+| array | dtype | MiB/day |
+|---|---|---|
+| `sm_am` | float32 | 6.14 |
+| `sm_pm` | float32 | 6.14 |
+| `surface_flag_am` | uint16 | 3.07 |
+| `surface_flag_pm` | uint16 | 3.07 |
+| **store on disk** (zarr-compressed) | | **3.87** |
+
+3.87 MiB/day → **6.65 GiB** over 1 760 timesteps, against a criterion of
+~3.44 GB. A single pass (`sm` + one `surface_flag`) projects to ~3.3 GiB,
+which is where 3.44 GB came from: **rev U split each variable into AM/PM
+pass arrays (#15) and doubled the store.** The criterion predates the
+decision that made it wrong.
+
+Compression is doing real work — 18.4 MiB/day of arrays store as
+3.87 MiB/day — because most of each day is fill/NaN.
+
+#### Measured — coverage is far sparser than the N axis suggests
+
+| | |
+|---|---|
+| land pixels (M09 mask) | 1 608 531 |
+| observed per day | min 200 895, max 516 312, mean 406 690 (**~25 %**) |
+| ever observed in 2017-01 | 1 189 214 (**74 %**) |
+
+So **~26 % of the M09 land mask is never observed by SMAP even over a
+full month** (polar/ice, consistent with the interview's "drop polar").
+The N axis is the land mask, not the observable set — the same
+distinction as the static store's per-layer `_valid` masks.
+
+#### Memory evidence
+
+`tasks/task131_memory_scaling.py` (3 windows, real data):
+
+| days | peak RSS | MiB/day | wall |
+|---|---|---|---|
+| 10 | 2 160 MiB | 216.0 | 55 s |
+| 20 | 3 779 MiB | 188.9 | 72 s |
+| 31 | 5 562 MiB | 179.4 | 85 s |
+| 90 | 15 099 MiB | 167.8 | 187 s |
+
+#### Built: 19 of 20 quarterly stores, 7.70 GiB
+
+`tasks/task131_batch.py` drives one **subprocess per quarter** — within
+a single process the interpreter need not return 15 GiB to the OS
+between quarters, so a sequential loop in one process would peak on
+whatever the allocator kept, which is the exact thing the sizing runs
+existed to rule out. A subprocess also isolates one bad quarter from the
+other nineteen.
+
+| quarter | T | MiB | | quarter | T | MiB |
+|---|---|---|---|---|---|---|
+| 2017q1 | 90 | 320 | | 2019q3 | **70** | 399 |
+| 2017q2 | 91 | 449 | | 2019q4 | 92 | 391 |
+| 2017q3 | 92 | 516 | | 2020q1 | — | **BUILD FAILS** |
+| 2017q4 | 92 | 389 | | 2020q2 | 91 | 454 |
+| 2018q1 | 90 | 310 | | 2020q3 | 92 | 525 |
+| 2018q2 | 91 | 415 | | 2020q4 | 92 | 384 |
+| 2018q3 | 92 | 524 | | 2021q1 | 90 | 327 |
+| 2018q4 | 92 | 390 | | 2021q2 | 91 | 457 |
+| 2019q1 | 90 | 324 | | 2021q3 | 92 | 525 |
+| 2019q2 | **80** | 391 | | 2021q4 | 92 | 396 |
+
+~190 s per quarter, ~63 min of compute. Every store is 1 608 531 pixels
+wide, 4 arrays, `sm_*` float32 / `surface_flag_*` uint16.
+
+#### The 33-day 2019 gap is preserved as a gap — confirmed
+
+2019q2 came in at **80** days and 2019q3 at **70**, against 91 and 92 for
+an unbroken quarter. 183 − 150 = **exactly 33**, matching
+2019-06-20 → 2019-07-22. Nothing was synthesised to fill it.
+
+#### Verified bit-identical to raw (2017-Q1, 3 sampled days)
+
+`tasks/task131_build_q1.py --verify-only`, all 20 checks pass:
+
+- 4 arrays at the rev-U widths; 90 timesteps, 2017-01-01..03-31, span 90
+- `lat`/`lon`/`gpi`/`land_pixel_id` all N=1 608 531, ids strictly ascending
+- manifest `.q4r/source.json` names **all 90 granules**, 0 unreadable,
+  N and T matching the store
+- **bit-identity**: re-reading raw HDF5 and indexing the native
+  1624x3856 array by `gpi` gives **0 mismatches** on `sm_am` *and*
+  `surface_flag_am` across 1 608 531 pixels, for 2017-01-01, 2017-02-15
+  and 2017-03-31
+
+**Four of my own verification bugs, each of which first read as a store
+defect** — recorded because each would have raised a false alarm on a
+correct store:
+
+1. `time` is int64 **nanoseconds**; casting it to `datetime64[D]`
+   reinterprets the count as *days* and reported a 7.7e15-day span.
+2. The manifest is the `.q4r/source.json` **sidecar**, not a group
+   attribute — looking for `q4r_provenance` in `root.attrs` found
+   nothing.
+3. The regrid is `gpi = row * n_cols + col` (a row-major flat index),
+   not a lat/lon nearest-neighbour; rebuilding it from lat/lon tested a
+   different mapping than the reader used.
+4. Source fill is `-9999` and the store holds **NaN** there by design.
+   Comparing raw −9999 against a stored NaN reported ~1.1 M
+   "mismatches" — and that count being N − observed is what gave it
+   away as the fill rather than the data.
+
+#### BLOCKER — `F:` has one corrupt granule, and it is why 2020-Q1 fails
+
+`tasks/task131_scan_integrity.py` opens all **1 793** granules and reads
+one dataset's shape (metadata, not data):
+
+```
+1792/1793 readable, 1 corrupt
+total on disk 1114.52 GiB
+BAD F:\DATA\smap\2020.01.04\SMAP_L3_SM_P_E_20200104_R19240_001.h5
+    195 035 136 B  truncated file: eof = 195035136, stored_eof = 666930282
+```
+
+**195 035 136 B on disk against an expected 666 930 282 B — the file is
+29 % of its real size.** It is a partial download. The error surfaced as
+`ConvertError: failed to write sparse dataset zarr`, which is
+misleading: the wrapped text is an **HDF5** error, not a zarr one, and
+the two numbers HDF5 printed are that file's own actual and expected
+sizes.
+
+Diagnosis path, in case the next one is cheaper for it: the failure was
+deterministic (identical byte offsets on two runs, so not transient),
+failed for 30/31/20-day windows that all *start* at 2020-01-01, passed
+for a 27-day window starting 2020-01-05, and every *single day* in
+January built fine. "Fails only when the window starts at 01-01, and one
+day also fails alone" is what pointed at a file rather than a code path.
+
+**A reader bug this exposed:** a single-day read of 2020-01-04 fails
+*gracefully* with "reader returned no observations", but a range read
+that includes it **crashes the build**. The manifest has an
+`unreadable_files` field and the 33-day gap is already handled by
+skipping absent days, so a truncated HDF5 should be treated the same
+way. It is not, and that inconsistency is why this granule took out a
+whole quarter rather than costing one day.
+
+**This is a Checkpoint I finding, not only a Task 131 one.** Retiring
+`F:` with a 29 %-complete granule on it would archive the truncation.
+The store is only as good as the granules behind it.
+
+#### Resolved — skip unreadable HDF5; **20 of 20 quarters built, 8.03 GiB**
+
+**Root cause.** The reader recovered correctly: it logged each variable
+read failing on the truncated file, skipped the granule, and would have
+recorded it as unreadable. Then the **write** phase reopened the same
+file to build `.q4r/product_metadata.json` and re-raised the error from
+there — so the build died in a phase that had already decided the file
+was unreadable. The wrapped message (`failed to write sparse dataset
+zarr`) pointed at zarr; the cause was HDF5, opened by
+`product_metadata.write_product_metadata`, which was not given the
+`unreadable` set even though `sidecars.py` already skips it for hashing.
+
+**Change.** `write_product_metadata` takes `unreadable` and excludes
+those files, matching what the hashing walk already did.
+`SPEC-convert.md` § `.q4r/product_metadata.json` amended **before** the
+code, per the AGENTS.md rule.
+
+**This is not the blanket `except OSError` Task 127 rejected.** Only a
+file *already known* unreadable is skipped; one the reader had not
+flagged and that then fails to open still propagates, because that is
+the genuine corruption signal. A skipped granule is named in
+`unreadable_files`, so a consumer can tell "would not open" from
+"product stopped publishing it" — the omission stays **visible**, which
+was the property rev R and Task 127 were protecting.
+
+**Verification** — `test_unreadable_granule.py` (new, 5 tests), one
+mutation caught (3 of 5 fail without the exclusion, revert hash-checked).
+Full suite **545 passed**, 3 runs, ruff clean.
+
+**Measured on the rebuilt 2020-Q1** — exactly the intended behaviour:
+
+```
+timesteps 90  2020-01-01..2020-03-31
+January days absent from the store: ['2020-01-04']
+2020-01-04 is ABSENT from the time axis (skipped, not synthesised)
+manifest unreadable_files: ['F:/DATA/smap/2020.01.04/...h5']
+manifest source_file_hashes: 90
+product_metadata rows: 90   mentions 20200104: False
+```
+
+91 calendar days − 1 skipped = 90 timesteps, 90 hashed granules, 90
+metadata rows. The day is **absent, not present-and-NaN**, and the
+granule is named in the manifest.
+
+**A fifth verification bug, and the most misleading yet.**
+`datetime64[D].tolist()` yields `datetime.date`, which does not
+hash-equal a `np.datetime64` scalar — so the first check reported
+*every January day* as absent on a store where 30 of them are present.
+It would have read as catastrophic data loss. Compare ISO strings.
+
+#### Static store — built, 19 arrays, no time axis
+
+`tasks/task131_build_static.py`, 2017-Q1, ~808 s:
+
+```
+EASE_column_index / _row_index / grid_surface_status   (1608531,) float32
+soil_moisture_error / tb_time_seconds                  (1608531,) float32
+<each>_valid_am / _valid_pm                            (1608531,) bool
+lat / lon / gpi / land_pixel_id                        (1608531,)
+attrs: q4r_role='convert-static', q4r_has_time_axis=False
+```
+
+**"19 layers" is 19 *arrays*, not 19 data layers.** There are **5**:
+the AM group has five genuinely time-invariant layers, the PM group
+mirrors them, and the polar groups are dropped per the interview.
+5 consolidated layers + 10 pass masks + 4 coordinate arrays = 19.
+`measure_static_layers.py` re-measured all 51 AM layers against a
+2017-01-01 and a 2019-07-23 granule (2.5 years apart): exactly those
+five have `max |diff| = 0`; the other 46 all move, `surface_flag` most
+of all (51.492 %).
+
+#### A limitation, not a bug — pass pairs cannot hold source width
+
+The three integer layers land as **float32**, not uint16. The cause is
+`writer.py:305`:
+
+```python
+return values.astype(np.float32), {...}
+```
+
+`consolidate_passes` uses **NaN** for "neither pass had this pixel",
+because the AM/PM masks overlap on only **40.3 %** of SMAP's pixels —
+so 59.7 % of the store would be a single misleading fill value if NaN
+were not used. NaN has no integer representation, so the pass-pair path
+**cannot** preserve width by construction. The `{"source": ...}` path
+does preserve it (Checkpoint C's `EASE_row_index` was `uint16`), so the
+two paths differ.
+
+This is acceptable for these five layers — `EASE_row_index` ≤ 1623 and
+`grid_surface_status` are exactly representable in float32, and the
+`_valid_am`/`_valid_pm` masks carry the "is this real" information that
+NaN alone would. It would **not** be acceptable for a bitfield, and no
+static layer is one. Recorded so a future static bitfield is not added
+without noticing that this path would widen it.
+
+#### Three config mistakes, all caught by the script's own assertions
+
+1. `output_form` / `n_axis_reference` at **top level** are silently
+   ignored — they are `DatasetConfig` fields, so they belong under
+   `dataset`. `load_config` does not reject unknown top-level keys, so
+   the first run quietly produced a **temporal** store with a `time`
+   axis and `q4r_role='convert-per-dataset'`. The "no time axis"
+   assertion caught it.
+2. `VarSpec.kind` accepts only `measurement` | `flag`. `integer` is the
+   `static_layers` spec's kind, not the variable's; passing it through
+   raises `ValueError`.
+3. `static_layers` is a **mapping** of output layer name → spec, not a
+   list.
+
+**A sixth verification bug.** A `pass_pair` in a *list* rather than a
+mapping made the reader report `got='list'` — a clear error, unlike the
+others, which is what made it cheap to find.
+
+#### Bit-reproducible — passed
+
+`tasks/task131_reproducible.py` rebuilt 2017-Q1 to a second path and
+compared stored bytes, not decompressed values, so a compressor or
+chunk-layout change could not hide:
+
+```
+chunk files: 25151 vs 25151   only in original: 0   only in rebuild: 0   differing: 0
+arrays: 10  differing: 0
+sidecars: all identical once `converted_at` is normalised away
+```
+
+**`converted_at` is a wall-clock timestamp the spec requires.**
+Demanding byte-identity in that field would mean deleting a required
+field, so "bit-reproducible" here means *identical data and identical
+metadata*, with that one field excluded and named. The stored
+`zarr.json` codec metadata is an ordinary file in the chunk hash, so
+compressor changes are covered.
+
+A first comparison script crashed on `a.compressor`, which raises
+`TypeError: not available for Zarr format 3 arrays` — the v3 codec
+pipeline moved into `zarr.json`.
+
+#### Campaign log — `presets/logs/smap_stores.md` written
+
+Records the **rev-U boundary** in a table, because pre-rev-U stores are
+still on `F:/DATA/zarr/` and would otherwise be compared against these:
+
+| | pre-rev-U | rev U |
+|---|---|---|
+| arrays | `['sm', 'qual']` | `sm_am`/`sm_pm`, `surface_flag_am`/`surface_flag_pm` |
+| size | ~3.68 GiB (5 yearly) | **8.03 GiB** (20 quarterly) |
+
+`smap_spl3smpe_2017.zarr` there is only 36.9 MiB — a build that was cut
+short, not a year of data.
+
+#### Task 131 status: acceptance criteria
+
+- [x] 20 quarterly QA stores, 4 arrays, 1 608 531 pixels, **8.03 GiB**
+- [x] Static store, 19 arrays, no time axis
+- [x] 33-day 2019 gap preserved (2019q2=80, 2019q3=70; 183−150=33)
+- [x] Manifest records every granule consumed
+- [x] **Bit-identical to raw** — 3 days, 0 mismatches, both arrays
+- [x] **Bit-reproducible** — 25 151 chunks, 0 differing
+- [x] Campaign log with the rev-U boundary
+- [x] Degraded granules not smoothed over (stored raw per #17)
+- [x] 2020-01-04 re-downloaded and verified, 2020-Q1 rebuilt at **91 days**
+- [ ] The 7 degraded granules individually enumerated (currently only
+      "visible in the store as flag-flagged days")
+- [ ] Human review
+
+**2020-01-04 recovered; `F:` is now clean at 1793/1793.** The
+replacement was verified before it was trusted
+(`tasks/task131_verify_20200104.py`) — a file of the right size is not
+necessarily a file that is right:
+
+| check | result |
+|---|---|
+| size matches HDF5's reported `stored_eof` | 666 930 282 B, exact |
+| still **R19240**, like the other 1 792 | yes |
+| opens with h5py; 4 rev-U members, right shapes/dtypes | yes |
+| real retrievals, not an all-fill grid | 7.79 % finite and non-fill |
+| `surface_flag` within the 12-bit range | max 2047 |
+
+**R19240 specifically matters** — a newer SMAP release would have made
+the archive internally inconsistent rather than recovering the day.
+
+Rebuilt 2020-Q1: **91 days**, 2020-01-04 carrying **487 854** observed
+pixels (a real day, not a present-but-empty row), `unreadable_files:
+[]`, 91 hashed granules, 91 metadata rows. Total back to **8.03 GiB**.
+
+I could not fetch it myself: outbound HTTPS to NSIDC is blocked in this
+sandbox (pypi resolves, google returns 502, NSIDC times out — a
+filtering proxy), and web search has no API key. The user downloaded
+and replaced it in place.
+
+**Task 131 is complete except for the human review and the
+degraded-granule enumeration.** The Checkpoint I blocker is lifted:
+`F:` holds 1 793/1 793 readable granules. The remaining risk is
+unchanged and larger: SMAP is still **not in the archive**, so retiring
+`F:` loses the ability to rebuild these 8.03 GiB from source.
+
+
+
+
+**Dependencies:** 130, and **`F:` must still exist.**
+
+**Files touched:** `presets/convert/smap/`, `presets/logs/`.
+
+---
+
+### Checkpoint D — Phase 11 complete  [PENDING]
+
+- [ ] Both stores built, verified, and reported.
+- [ ] The store is bit-reproducible from raw.
+- [ ] `test_dtype_fidelity.py`, `test_flag_width.py`,
+      `test_pass_arrays.py`, `test_no_flag_filtering.py`,
+      `test_static_output.py`, `test_product_metadata.py`,
+      `test_sentinel_before_cast.py`, and `dtype_parity.rs` all pass.
+- [ ] The 19-metric validation runs against the new stores
+      **unchanged** (intent doc § Success).
+- [ ] `docs/audits/smap-l3-layer-catalog.md`, both specs, ADR-0046,
+      `CHANGELOG.md` and `README.md` agree with what was built.
+- [ ] **Human sign-off, and only then may Checkpoint I close.**
+
 
 
 ---

@@ -124,6 +124,9 @@ references and supersedes the old one (use the `Supersedes` /
 
 | 0045 | [`convert` reads the archive by schema, not by code](0045-convert-reads-archive-by-schema-not-code.md) | `specs/SPEC-convert.md` rev T § The `archive` reader; `specs/SPEC-archive.md`; `docs/intent/next-qa4raster-archive.md` |
 
+| 0046 | [`convert` writes `float32` data arrays, and `rust-core` learns to read them](0046-convert-source-precision-and-rust-core-f32.md) | `specs/SPEC-convert.md` rev U Resolved Decisions #13, #14, #17, #18; `specs/SPEC-rust-core.md` rev per ADR-0046 (#12, § Data-array dtype acceptance); `docs/intent/smap-qa-stores.md` — **ACCEPTED** 2026-09-26, both spec gates closed; implementation outstanding |
+| 0047 | [SMAP is out of scope for `tools/archive`, permanently](0047-smap-is-out-of-scope-for-archive.md) | `specs/SPEC-archive.md` § 639 (adding a product beyond NSMC and FY-3 is Ask first); `docs/intent/smap-qa-stores.md` — **ACCEPTED** 2026-10-05 |
+
 > **Note — ADR numbering.** `0034` was assigned to the vendoring decision
 > above, which was originally written as a second `0030` by a different
 > workstream. The tcol `err_std * beta` ADR keeps `0030`: it is the more

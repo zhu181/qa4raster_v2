@@ -148,9 +148,12 @@ Three layers, one-way dependencies, on-disk zarr contracts at
 the boundaries:
 
 1. **`next_qa4raster_convert`** (Layer 1, `tools/convert/`) —
-   reads SMAP HDF5 / NSMC / ISMN via `neo_qa4raster`'s reader
-   plugins; writes per-dataset zarr v3 stores. One-off per
-   dataset, reusable across many validation runs.
+   reads SMAP HDF5 / NSMC / ISMN via its **vendored** reader
+   modules (`readers/geo_raster_file.py`, `readers/ismn_stm.py`,
+   per [ADR-0034](docs/decisions/0034-vendoring-geo-raster-and-ismn-readers.md))
+   — no `neo_qa4raster` dependency; writes per-dataset zarr v3
+   stores. One-off per dataset, reusable across many validation
+   runs.
 
 2. **`next_qa4raster.align`** (Layer 2 setup,
    `src/next_qa4raster/align/`) — takes one reference zarr +

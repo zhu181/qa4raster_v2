@@ -5,30 +5,34 @@
 > notes, see `CHANGELOG.md`. For design rationale, see
 > `docs/decisions/`.
 
-**Snapshot:** v1 is ready to ship. All **58** implementation tasks in
-`tasks/todo.md` Phases 1–7 are `[DONE]` — including the last two (Tasks
-55 and 56), which were filed by the 2026-09-25 Phase 6 records
-reconciliation and closed the same day. Test suites pass locally on
-Windows; the Linux CI row is owned by the GitHub Actions matrix. The
-release workflow (`.github/workflows/release.yml`) is in place; the only
-manual owner-side step before the first tag is the PyPI trusted-publisher
-configuration.
+**Snapshot (updated 2026-10-05):** v1 is ready to ship. All **118**
+implementation tasks in `tasks/todo.md` are `[DONE]` across Phases 1–11;
+four remain open (Tasks 89, 97, 102, 121 — see § Open work) and Task 131
+(SMAP store build) is complete pending human review. Test suites pass
+locally on Windows; the Linux CI row is owned by the GitHub Actions
+matrix. The release workflow (`.github/workflows/release.yml`) is in
+place; the only manual owner-side step before the first tag is the PyPI
+trusted-publisher configuration.
 
-> **In flight — `tasks/todo.md` § Phase 8 (Tasks 57–67, `[PENDING]`).**
-> Not part of the v1 release; v1 is unaffected and still ready to ship.
-> `align` rev C adds **spatial identity resolution** so an ISMN point
-> reference (N = 56 stations) can pair with a satellite raster comparison
-> (N = 1 608 531 M09 land pixels) by exact `land_pixel_id` match. Today
-> all four `examples/from_F_DATA` validate presets fail at the first pair
-> with `ValueError: Reference and comparison must share the same lat
-> grid`; Phase 8 unblocks them, so the satellite × ISMN and
-> satellite × satellite triple-collocation workflow shapes can run on one
-> overlapping window (2017-01-01..07). Satellite × satellite pairwise
-> already works and is required to stay **bit-identical** (Task 60 is the
-> adversarial regression test). Design:
-> `specs/SPEC-align.md` rev C +
-> `docs/decisions/0036-align-spatial-identity-resolution.md`; intent:
-> `docs/intent/from-data-workflow.md`. Test counts below are pre-Phase-8.
+> **Phase 8 is DONE, not "in flight".** `align` rev C (spatial identity
+> resolution, ADR-0036) landed and **all four
+> `examples/from_F_DATA` validate presets now run** — the
+> `ValueError: Reference and comparison must share the same lat grid`
+> that previously blocked every ISMN point-reference pairing is gone.
+> Satellite × ISMN, satellite × satellite pairwise, and triple
+> collocation all produce real metrics. The 2026-09-25 note saying these
+> presets "fail at the first pair" is **obsolete**; this line supersedes
+> it. Design: `specs/SPEC-align.md` rev C +
+> `docs/decisions/0036-align-spatial-identity-resolution.md`.
+
+> **SMAP is converted and in the campaign's corner.** 20 quarterly QA
+> stores (8.03 GiB) + a static store were built from the real 1 114 GiB
+> of SMAP granules and validated end-to-end (NSMC vs SMAP AM/PM, 2017
+> W01). The raw granules live only on `F:\DATA\smap`; SMAP is **not yet
+> in the `tools/archive` pipeline** (adding it needs a `hdf5_ease`
+> decoder, a `smap.py` product module, and a second grid kind — an
+> "ask first" item per `SPEC-archive.md` § 639, and out of scope this
+> session). See `tasks/review-open-work.md`.
 
 **Read this before trusting any test count below:** the per-metric
 reference package `crates/ref-tests/references/` (import name
@@ -39,7 +43,8 @@ those tests were in fact *failing* until 2026-09-25, having been broken
 since they were written. **That is now fixed** (Task 55): the package is
 a `dev`-extra dependency with a path source, its suite is in `testpaths`
 and in an explicit CI step, and the root `uv run pytest` therefore
-collects **381** tests rather than 316. The package had never actually
+collects it (**465** today; 381 at the time of Task 55, 316 before).
+The package had never actually
 been installable — its `build-backend` named `hatchling` instead of
 `hatchling.build` — which is why it had only ever existed as a
 hand-copied tree.
@@ -66,6 +71,44 @@ the architectural decisions are in
 [`docs/decisions/`](decisions/README.md); the contracts are in
 [`specs/SPEC.md`](../specs/SPEC.md).
 
+## Open work (tracked in `tasks/todo.md`, reviewed 2026-10-05)
+
+Four tasks remain open. The full review, with measurements, is in
+[`tasks/review-open-work.md`](../tasks/review-open-work.md).
+
+- **Task 89** (campaign summary) — all eight criteria met; only the
+  status line and the recorded test counts (261/456) are stale — today
+  they are 545/325.
+- **Task 97** (`VARIABLE_CODES`) — PENDING, blocked on an external
+  reference for `sweq`/`tsf`/`su`. Premise re-measured and exact
+  (492/127/73 files).
+- **Task 102** (NSMC year-by-year) — actually 15/15 built; 2017 is
+  missing from `years.csv`, 2024 failed once before succeeding, and
+  peak RSS is recorded for 2010 only.
+- **Task 121** (mid-series gap years) — three of four done and
+  validated; **NSMC 2024 is 271 days, not 363**, which makes it an
+  *edge* by the task's own definition, not a gap.
+
+**Data-retention decisions (owner-confirmed 2026-10-05).** Two standing
+decisions, recorded so they are not re-litigated:
+
+1. **The raw NSMC/FY-3 source (`F:\DATA\数据集`) was retired
+   deliberately and the loss is accepted.** Only the derived dense-grid
+   archive (~52 GiB, `archive_format_version: 1`) and the converted
+   stores survive; the direct-convert presets that named the source are
+   permanently dead. **Task 102's "day count matches source" criterion
+   can no longer be re-checked** — only store-vs-`years.csv`
+   agreement remains.
+2. **SMAP will never enter `tools/archive`** — a scope decision, not a
+   deferral. The 8.03 GiB of SMAP stores are a **terminal derived
+   artefact**: the 1 114 GiB of raw granules on `F:\DATA\smap` is their
+   only source, and there is no regeneration path once it is removed.
+
+These are **not symmetric**, and a future `F:` retirement must not treat
+them as such: NSMC/FY-3 lost its raw *with* an archive as successor;
+SMAP retains its raw with *no* successor by design. Full write-up:
+`tasks/review-open-work.md` Finding 1.
+
 ## What ships in v1
 
 All **eight** modules in the capability map are implemented and
@@ -91,23 +134,25 @@ notes.
 
 ## Test posture
 
-Counts measured 2026-09-25 on Windows against the then-current tree.
-Note that `pytest tests/` **includes** `tests/analysis_reader/` and
-`tests/scripts/`, so those rows are subsets, not additions.
+**Re-measured 2026-10-05 on Windows** against the current tree. The
+previous table (2026-09-25) is superseded. `pytest tests/` **includes**
+`tests/analysis_reader/` and `tests/scripts/`, so those rows are
+subsets, not additions. The root `testpaths` set is
+`tests/ + pyo3 + ref-tests/python + ref-tests/references`
+(325 + 43 + 27 + 70 = 465) — it is what CI's pytest steps sum to.
 
 | Suite                                                | Tests  | Note |
 |------------------------------------------------------|--------|------|
-| `cargo test -p rust-core`                            | ~9 smoke + property tests | Streaming RSS bounded on the standard fixture (not re-measured 2026-09-25) |
-| `cargo test -p ref-tests`                            | 32     | 9 schema/streaming + 1 fixture smoke + 3 cross-format + 19 `metric_equivalence` (one per `PAIRWISE_METRICS` / `TCOL_METRICS` / `STABILITY_METRICS` entry) |
-| `pytest tests/`                                      | 249    | align + nearest_indices + analysis_reader + scripts + preprocess (was listed as 130) |
-| `pytest crates/pyo3-bindings/tests/`                 | 43     | One test per public surface element + concurrency smoke + error mapping |
-| `pytest crates/ref-tests/python/`                    | 24, 0 skips | Matching equivalence + schema compat + sparse e2e + pipeline e2e. **No skips**: the 12 `neo_qa4raster`-gated skips are gone (Tasks 28/29 dropped the gates) — the old "7 + 12 skips" row was stale |
-| `pytest tests/analysis_reader/`                      | 122    | Config + deprecation adapter + ResultReader + CLI + ISMN aggregates (subset of the 249 above; was listed as 29) |
-| `pytest tests/scripts/`                              | 5      | Subset of the 249 above |
-| `pytest tools/convert/tests/`                        | 88     | Runs locally: `uv run --directory tools/convert --no-sync pytest tests/`. No longer "CI-only" — the readers are vendored (ADR-0034) so no `neo_qa4raster` is needed |
-| `pytest crates/ref-tests/references/tests/`          | 65     | The per-metric simpler-Python references. **Wired in by Task 55**: installed from a `[tool.uv.sources]` path source and listed in `testpaths`, so the root `uv run pytest` collects them. They were previously collected by nothing, and two were failing |
-| `scripts/check_env_contract.py`                      | 5 tests | Enforces the env-var contract in `SPEC-dist.md` |
-| **`uv run pytest` (root, `testpaths`)**              | **381** | 249 + 43 + 24 + 65. This is what CI's four pytest steps sum to |
+| `cargo test --workspace --exclude pyo3-bindings`      | ~160 across binaries | Streaming RSS bounded; `pyo3-bindings` needs the Python DLL on `PATH` (see note below) |
+| `pytest tests/`                                       | 325    | align + nearest_indices + analysis_reader + scripts + preprocess |
+| `pytest tests/align/`                                 | 123    | Includes the rev-C spatial-identity suite |
+| `pytest tests/analysis_reader/`                       | 127    | Subset of the 325 above |
+| `pytest tests/scripts/`                               | 5      | Subset of the 325 above |
+| `pytest crates/pyo3-bindings/tests/`                  | 43     | One test per public surface element + concurrency smoke + error mapping |
+| `pytest crates/ref-tests/python/`                     | 27, no skips | Matching equivalence + schema compat + sparse e2e + pipeline e2e |
+| `pytest crates/ref-tests/references/tests/`           | 70     | Per-metric simpler-Python references, wired in by Task 55 |
+| `pytest tools/convert/tests/`                         | **545**| Runs locally: `uv run --directory tools/convert --no-sync pytest tests/`. Grew from 88 through the Phase 11 dtype/flag/pass/static/unreadable work |
+| **`uv run pytest` (root, `testpaths`)**               | **465**| 325 + 43 + 27 + 70. This is what CI's pytest steps sum to |
 
 Local reproducer commands (Windows):
 
@@ -118,29 +163,28 @@ cargo clippy --workspace --exclude pyo3-bindings -D warnings
 cargo fmt --all --check
 
 # Python
-uv run pytest                                     # 381 tests (CI's set)
-uv run pytest tests/                              # 249 tests
-uv run pytest crates/pyo3-bindings/tests/         # 43 tests
-uv run pytest crates/ref-tests/python/            # 24 tests, no skips
-uv run pytest crates/ref-tests/references/tests/  # 65 tests
-uv run pytest tests/analysis_reader/              # 122 tests
-uv run pytest tests/scripts/                      # 5 tests
+uv run pytest                                     # 465 tests (CI's set)
+uv run pytest tests/                              # 325
+uv run pytest tests/align/                        # 123
+uv run pytest crates/pyo3-bindings/tests/         # 43
+uv run pytest crates/ref-tests/python/            # 27
+uv run pytest crates/ref-tests/references/tests/  # 70
+uv run pytest tests/analysis_reader/              # 127
+uv run pytest tests/scripts/                      # 5
 
 # Separate tool with its own venv
-uv run --directory tools/convert --no-sync pytest tests/   # 88 tests
+uv run --directory tools/convert --no-sync pytest tests/   # 545
 
 # Env-var contract
 python scripts/check_env_contract.py
 ```
 
-`cargo test --workspace` runs `pyo3-bindings` too. On Windows the
-lib test binary loads the CPython runtime DLL at start-up and
-fails with `STATUS_DLL_NOT_FOUND` unless a directory containing
-`python311.dll` is on `PATH`; put the workspace interpreter's own
-directory there (e.g.
-`<repo>/.uv-python/cpython-3.11.16-windows-x86_64-none`) and the
-whole workspace goes green. CI also covers the pyo3 surface
-end-to-end via `maturin-develop` + `python-test`.
+`cargo test --workspace` (including `pyo3-bindings`) needs the CPython
+runtime DLL on `PATH` on Windows or the lib test binary fails with
+`STATUS_DLL_NOT_FOUND`; point `PYO3_PYTHON` and `PATH` at a real
+interpreter (the workspace `.venv` is a shim without `python3.dll`
+beside it). `--exclude pyo3-bindings` sidesteps it. CI covers the pyo3
+surface end-to-end via `maturin-develop` + `python-test`.
 
 ## What's pending (manual, owner-side)
 
@@ -174,7 +218,7 @@ listing it under "requires a human with credentials" was wrong. It is
 `registry.py` raises a friendly error naming
 `docs/intent/deprecate-neo_qa4raster.md` for any reader that
 was *not* vendored, the end-to-end convert run succeeds with
-no `neo_qa4raster` installed, and all 88 tests in that suite
+no `neo_qa4raster` installed, and all **545** tests in that suite
 pass locally. (The two CWD-relative example-path failures once
 recorded here were fixed by `tasks/todo.md` Task 50.)
 

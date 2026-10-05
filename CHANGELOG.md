@@ -6,6 +6,26 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Phase 8 complete — `align` spatial identity (ADR-0036)
+
+`align` rev C landed. The satellite × ISMN point-reference path now
+resolves spatial **identity** by exact `land_pixel_id` match, so a 56-
+station ISMN reference pairs with a 1 608 531-pixel M09 raster
+comparison. **All four `examples/from_F_DATA` validate presets now
+run**; the `ValueError: Reference and comparison must share the same
+lat grid` that previously blocked every ISMN pairing is gone. The
+satellite × satellite path is **bit-identical** (Task 60 pins it).
+
+### SMAP QA campaign
+
+SMAP's 1 114 GiB of real granules (1 793 files, 2017–2021) converted to
+**20 quarterly stores (8.03 GiB)** on the 1 608 531-pixel M09 land mask
+plus a static `(N,)` store, then validated against NSMC for 2017-W01.
+Per-pass AM/PM arrays (`sm_am`/`sm_pm`, `surface_flag_am`/
+`surface_flag_pm`) are the store's real content. Integrity scan: **1793/
+1793 readable** after one truncated granule was replaced. SMAP is
+**not yet in the `tools/archive` pipeline** — out of scope this round.
+
 ### Campaign (Phase 9)
 
 The four-shape validation campaign is complete: **37 planned
@@ -40,6 +60,17 @@ station-keyed counts describe a different population.
 
 ### Added
 
+- **`align.AlignedPair` / `write_aligned_pair` — per-side variable
+  names.** `reference_variable` and `comparison_variable` replace the
+  single shared `variable`, so the two inputs need not name the value
+  array the same way (SMAP's `sm_am` vs NSMC's `sm`). The legacy
+  `variable` field is retained as the fallback for any unset side.
+  `SPEC-align.md` § Resolved Decisions 3 updated first. The `validate`
+  pipeline now honours the reference's own `variable`, which it
+  previously parsed and ignored.
+- **`convert` product metadata** — `.q4r/product_metadata.json` sidecar
+  per store, with `unreadable_files`; an unreadable granule is excluded
+  and named rather than crashing the write phase.
 - **`rust-core`** — compiled library that owns the zarr streaming
   loop and the metric kernel. Implements every metric in
   `PAIRWISE_METRICS`, `TCOL_METRICS`, `STABILITY_METRICS`
@@ -113,6 +144,15 @@ station-keyed counts describe a different population.
 
 ### Changed
 
+- **Records refresh (2026-10-05).** `docs/STATUS.md` re-measured: the
+  test posture table now reflects the current tree (root `testpaths`
+  381 → **465**, `tools/convert` 88 → **545**, `tests/` 249 → **325**),
+  and the obsolete "the four `from_F_DATA` presets fail at the first
+  pair" note is corrected — Phase 8 unblocked them. An open-work review
+  (`tasks/review-open-work.md`) corrected three stale `[IN-PROGRESS]`
+  status lines: Task 102 is 15/15 built (not "13 queued"), Task 121's
+  scope table misclassifies NSMC 2024, and Task 89's test counts were
+  stale.
 - **`convert`: the `ismn_stm` reader now keeps only ISMN quality-`G`
   observations by default (ADR-0042, `SPEC-convert.md` rev H).** The
   reader has always parsed the per-observation quality flag on every
