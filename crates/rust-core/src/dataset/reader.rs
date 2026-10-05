@@ -270,3 +270,180 @@ impl FromBytes for f64 {
         f64::from_ne_bytes(buf)
     }
 }
+
+impl FromBytes for f32 {
+    fn from_ne_chunk(chunk: &[u8]) -> Self {
+        let buf: [u8; 4] = chunk[..4].try_into().expect("f32 chunk");
+        f32::from_ne_bytes(buf)
+    }
+}
+
+/// Decode `n` elements of a **data** array into `Vec<f64>`,
+/// dispatching on the array's declared dtype.
+///
+/// Per `SPEC-rust-core.md` rev per ADR-0046, `convert` writes data
+/// arrays as `float32`; this function accepts `float32` and `float64`
+/// and widens the former. The widening is **exact** — every IEEE-754
+/// `binary32` is exactly representable as `binary64` — so a metric
+/// cannot tell the two apart. That is what leaves the pytesmo-pinned
+/// numerics untouched, and it is measured by
+/// `tests/dtype_parity.rs`, not assumed.
+///
+/// Every other dtype is a [`CoreError::UnsupportedDtype`] naming the
+/// offending dtype, rather than a best-effort read.
+///
+/// The dispatch lives here, at the read primitive, so that every caller
+/// inherits it. `read_full`, `read_pixel_column`,
+/// `for_each_pixel_chunk` and `read_pixel_column_chunk` all allocate
+/// `Vec<f64>` and funnel through this function; none of them carries a
+/// dtype branch of its own.
+pub(crate) fn decode_numeric(
+    dtype: Option<&zarrs::array::DataType>,
+    bytes: &ArrayBytes,
+    n: usize,
+    array_path: PathBuf,
+) -> CoreResult<Vec<f64>> {
+    let declared = match dtype {
+        Some(d) if *d == zarrs::array::data_type::float32() => {
+            let mut out32 = vec![0.0_f32; n];
+            copy_bytes(bytes, &mut out32)?;
+            return Ok(out32.into_iter().map(f64::from).collect());
+        }
+        Some(d) if *d == zarrs::array::data_type::float64() => {
+            let mut out = vec![0.0_f64; n];
+            copy_bytes(bytes, &mut out)?;
+            return Ok(out);
+        }
+        Some(d) => d.to_string(),
+        None => "<none>".to_string(),
+    };
+    Err(CoreError::UnsupportedDtype {
+        array: array_path,
+        declared,
+        buffer_bytes: bytes.size(),
+    })
+}
+
+#[cfg(test)]
+mod dtype_tests {
+    //! Byte-level tests for the `float32` read path
+    //! (`SPEC-rust-core.md` rev per ADR-0046, § Data-array dtype
+    //! acceptance). The end-to-end parity proof lives in
+    //! `tests/dtype_parity.rs`; these pin the byte layer in isolation so
+    //! a failure points at the conversion rather than at a metric.
+
+    use super::*;
+    use std::borrow::Cow;
+    use zarrs::array::DataType;
+    use zarrs::array::data_type::{float32, float64, uint32};
+
+    fn fixed(v: Vec<u8>) -> ArrayBytes<'static> {
+        ArrayBytes::new_flen(Cow::Owned(v))
+    }
+
+    fn raw32(vals: &[f32]) -> Vec<u8> {
+        vals.iter()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect::<Vec<u8>>()
+    }
+
+    fn raw64(vals: &[f64]) -> Vec<u8> {
+        vals.iter()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect::<Vec<u8>>()
+    }
+
+    #[test]
+    fn f32_buffer_decodes_to_the_exact_f64_values() {
+        let vals = [0.25f32, -1.5, 0.0, 1234.5678, f32::MIN_POSITIVE];
+        let out = decode_numeric(
+            Some(&float32()),
+            &fixed(raw32(&vals)),
+            vals.len(),
+            PathBuf::from("var"),
+        )
+        .expect("f32 decodes");
+        let want: Vec<f64> = vals.iter().map(|v| f64::from(*v)).collect();
+        assert_eq!(out, want);
+    }
+
+    /// The load-bearing property: widening `f32 -> f64` is **exact**, not
+    /// rounded. This is the premise that lets a `float32` store leave
+    /// the pinned pytesmo numerics untouched; if this test ever fails,
+    /// ADR-0046's safety argument is void.
+    #[test]
+    fn f32_widening_is_bit_exact() {
+        let mut seed = 0x5eed_1234_u32;
+        let mut vals: Vec<f32> = Vec::with_capacity(2048);
+        for _ in 0..2048 {
+            // xorshift32 -> a wide spread of magnitudes and signs,
+            // including subnormals and NaN/inf bit patterns.
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            vals.push(f32::from_bits(seed));
+        }
+        let out = decode_numeric(
+            Some(&float32()),
+            &fixed(raw32(&vals)),
+            vals.len(),
+            PathBuf::from("var"),
+        )
+        .expect("f32 decodes");
+        for (i, (got, src)) in out.iter().zip(&vals).enumerate() {
+            assert_eq!(
+                got.to_bits(),
+                f64::from(*src).to_bits(),
+                "element {i}: {src} widened to {got} is not exact"
+            );
+        }
+    }
+
+    #[test]
+    fn f64_path_is_unchanged() {
+        let vals = [0.25f64, -1.5, 1e-9, f64::MAX];
+        let out = decode_numeric(
+            Some(&float64()),
+            &fixed(raw64(&vals)),
+            vals.len(),
+            PathBuf::from("var"),
+        )
+        .expect("f64 decodes");
+        assert_eq!(out, vals.to_vec());
+    }
+
+    /// The negative control from `SPEC-rust-core.md` #12: a dtype the
+    /// reader does not accept must be a `CoreError` that **names the
+    /// dtype**, and the error must not be the old misleading
+    /// "byte buffer too small" message. Without that third assertion
+    /// the test would pass against the pre-ADR-0046 behaviour, which
+    /// rejected the array but misdescribed why.
+    #[test]
+    fn integer_dtype_is_rejected_naming_the_dtype() {
+        let dtype: DataType = uint32();
+        let err = decode_numeric(Some(&dtype), &fixed(vec![0u8; 16]), 4, PathBuf::from("var"))
+            .expect_err("uint32 must be rejected");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("float32") && msg.contains("float64"),
+            "error must name both accepted dtypes, got: {msg}"
+        );
+        assert!(
+            msg.contains("uint32"),
+            "error must name the offending dtype, got: {msg}"
+        );
+        assert!(
+            !msg.contains("byte buffer too small"),
+            "error regressed to the old misleading size message: {msg}"
+        );
+    }
+
+    #[test]
+    fn null_dtype_is_rejected_naming_the_dtype() {
+        let err = decode_numeric(None, &fixed(vec![0u8; 16]), 4, PathBuf::from("var"))
+            .expect_err("null dtype must be rejected");
+        let msg = err.to_string();
+        assert!(!msg.contains("byte buffer too small"), "got: {msg}");
+        assert!(msg.contains("float32"), "got: {msg}");
+    }
+}

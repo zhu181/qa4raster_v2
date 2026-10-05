@@ -71,6 +71,20 @@ impl MapToPyErr for CoreError {
                 "missing dataset field `{field}` in {}",
                 path.display()
             )),
+            // A dtype the reader does not accept is a `ValueError`: the
+            // store is well-formed zarr, it just does not hold a dtype
+            // this kernel reads. Per `SPEC-rust-core.md` rev per
+            // ADR-0046 the accepted set is `float32` and `float64`.
+            CoreError::UnsupportedDtype {
+                array,
+                declared,
+                buffer_bytes,
+            } => PyValueError::new_err(format!(
+                "unsupported dtype `{declared}` for data array `{}` \
+                 (this reader accepts: float32, float64); decoded \
+                 buffer is {buffer_bytes} bytes",
+                array.display()
+            )),
             CoreError::InvalidMetricSpec(msg) => PyValueError::new_err(msg),
             CoreError::InvalidBootstrapConfig(msg) => PyValueError::new_err(msg),
             CoreError::InvalidFilter(msg) => PyValueError::new_err(msg),
@@ -85,7 +99,11 @@ impl MapToPyErr for CoreError {
             // summary. This arm exists to make the match
             // exhaustive; calling `to_py_err` on `Numerical` is a
             // programming error.
-            CoreError::Numerical { metric, pixel, detail } => PyRuntimeError::new_err(format!(
+            CoreError::Numerical {
+                metric,
+                pixel,
+                detail,
+            } => PyRuntimeError::new_err(format!(
                 "internal: Numerical variant (metric={metric}, pixel={pixel}) leaked across the FFI boundary; detail={detail}. \
                  This is a bug — Numerical errors should be absorbed into the run summary by `rust_core::api::run`."
             )),

@@ -53,6 +53,30 @@ pub enum CoreError {
     #[error("missing dataset field `{field}` in {path}")]
     MissingDatasetField { path: PathBuf, field: String },
 
+    /// A data array's dtype is not one the dataset reader accepts.
+    ///
+    /// Per `SPEC-rust-core.md` rev per ADR-0046, data arrays are read
+    /// as `float32` or `float64` and widened to `f64` at the read
+    /// boundary. Every other dtype — integer, `float16`, structured —
+    /// is rejected **by name** rather than reinterpreted.
+    ///
+    /// This variant exists because the previous behaviour reported a
+    /// dtype mismatch as `"byte buffer too small: …"`, which sends a
+    /// reader to debug buffer sizing when the real cause is a 32-bit
+    /// dtype. Reusing `Internal` for a user-input problem, or
+    /// `MissingDatasetField` for a dtype that is present, would both
+    /// misdescribe it.
+    #[error(
+        "unsupported dtype `{declared}` for data array `{array}` \
+         (this reader accepts: float32, float64); decoded buffer is \
+         {buffer_bytes} bytes"
+    )]
+    UnsupportedDtype {
+        array: PathBuf,
+        declared: String,
+        buffer_bytes: usize,
+    },
+
     /// The bootstrap configuration is invalid — e.g. zero resamples,
     /// unknown method, or seed value that overflows `u64`.
     #[error("invalid bootstrap configuration: {0}")]

@@ -193,9 +193,12 @@ impl DatasetStore {
         })?;
 
         let n = row_indices.len();
-        let mut out = vec![0.0_f64; n];
-        reader::copy_bytes(&bytes, &mut out)?;
-        Ok(out)
+        reader::decode_numeric(
+            Some(self.var_array.data_type()),
+            &bytes,
+            n,
+            path_to_buf(self.var_array.path()),
+        )
     }
 
     /// Read the full `(T, N)` variable array as a `Vec<f64>` of length
@@ -209,9 +212,12 @@ impl DatasetStore {
             }
         })?;
         let n = (self.n_timesteps * self.n_pixels) as usize;
-        let mut out = vec![0.0_f64; n];
-        reader::copy_bytes(&bytes, &mut out)?;
-        Ok(out)
+        reader::decode_numeric(
+            Some(self.var_array.data_type()),
+            &bytes,
+            n,
+            path_to_buf(self.var_array.path()),
+        )
     }
 
     /// Per-chunk pixel iteration. Yields `(chunk_t_start, chunk_data)`
@@ -262,8 +268,12 @@ impl DatasetStore {
                 let row_count = (t_end - t_start) as usize;
                 let col_count = (n_end - n_start) as usize;
                 let n_elements = row_count * col_count;
-                let mut buf = vec![0.0_f64; n_elements];
-                reader::copy_bytes(&bytes, &mut buf)?;
+                let buf = reader::decode_numeric(
+                    Some(self.var_array.data_type()),
+                    &bytes,
+                    n_elements,
+                    path_to_buf(self.var_array.path()),
+                )?;
                 f(t_start, &buf)?;
             }
         }
@@ -299,8 +309,11 @@ impl DatasetStore {
             }
         })?;
         let n_elements = chunk_rows * self.n_pixels as usize;
-        let mut buf = vec![0.0_f64; n_elements];
-        reader::copy_bytes(&bytes, &mut buf)?;
-        Ok(buf)
+        reader::decode_numeric(
+            Some(self.var_array.data_type()),
+            &bytes,
+            n_elements,
+            path_to_buf(self.var_array.path()),
+        )
     }
 }

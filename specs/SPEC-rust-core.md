@@ -3,7 +3,7 @@
 > Module id: `rust-core`
 > Build order position: 1 of 6
 > Parent capability map: `specs/SPEC.md`
-> Status: approved (OQ1=C, OQ2=B; OQ3 revised v2: alignment lives in `align` module; Phase 3 added decisions #8 time-range wiring and #9 int64-ns time axis; rev per ADR-0031 adds decisions #10 land-pixel iteration and #11 uniform (T, N) shape)
+> Status: approved (OQ1=C, OQ2=B; OQ3 revised v2: alignment lives in `align` module; Phase 3 added decisions #8 time-range wiring and #9 int64-ns time axis; rev per ADR-0031 adds decisions #10 land-pixel iteration and #11 uniform (T, N) shape; rev per ADR-0046 adds decision #12 — the dataset reader accepts `float32` and widens at the read boundary)
 
 ## Objective
 
@@ -318,6 +318,89 @@ result-store writer (`crates/rust-core/src/output/writer.rs`,
 per ADR-0027) can emit the per-pixel full-grid coordinates in
 its auxiliary arrays when the sidecar is present.
 
+### Data-array dtype acceptance (rev per ADR-0046)
+
+> **Ask first — satisfied.** The `pub` Rust surface is unchanged by
+> this revision: `api.rs` gains nothing, and `DatasetStore` is internal.
+> The gate is
+> [`ADR-0046`](../docs/decisions/0046-convert-source-precision-and-rust-core-f32.md),
+> **accepted 2026-09-26**. What *is* covered by the gate is the
+> internal reader contract below.
+
+`convert` writes data arrays as **`float32`** uniformly
+(`SPEC-convert.md` rev U #13). The dataset reader therefore accepts
+both `float32` and `float64` data arrays and widens `f32 → f64` **at the
+read boundary only**. This is the entire change: every metric buffer
+stays `Vec<f64>`, and the kernel is untouched.
+
+**Why this cannot change a metric value.** Every IEEE-754 `binary32` is
+exactly representable as `binary64`. The widening is exact, not
+rounded, so a `float32` store and a `float64` store holding the same
+numbers produce bit-identical metric output. This is stated as a claim
+to be **verified by test**, not assumed — see § Testing strategy.
+
+#### Contract
+
+- **Accepted data dtypes: `float32` and `float64`.** Anything else —
+  integer, `float16`, structured — is a `CoreError`, not a best-effort
+  read and not a silent reinterpretation.
+- **Coordinate and id arrays are unaffected.** `time` stays `int64`
+  and `lat` / `lon` stay `float64`, because `align` requires them
+  bit-identical and because they are not measurements.
+- **Flag arrays are out of scope for this module.** `rust-core` reads
+  no flag array, and this revision does not add one. A future reader
+  for flag data is its own decision, and it should not assume the
+  `FromBytes` machinery here is sufficient — a bit pattern is not a
+  number and must not go through an `f64` conversion.
+- **The dtype dispatch happens at the read primitive**, not in each
+  caller. `DatasetStore::read_full` and `read_pixel_column` both
+  allocate `f64` buffers and funnel through `copy_bytes`, so fixing the
+  primitive fixes every caller. Callers must not grow their own dtype
+  branches.
+- **A dtype mismatch names the dtype.** The current failure
+  (`CoreError::Internal("byte buffer too small: …")` from the length
+  guard in `copy_bytes`) describes a buffer problem when the real cause
+  is a 32-bit dtype, and sends a reader to debug the wrong thing. The
+  error must state the expected dtype, the array's declared dtype, and
+  the observed buffer size.
+
+#### Implementation shape
+
+`FromBytes` gains an `f32` impl alongside the existing `i64` / `f64`,
+and the read entry point dispatches on the array's declared dtype
+before copying. No `unsafe`: the existing stack-buffer approach carries
+over, and `f32::from_ne_bytes` is the same safe conversion the `f64`
+path already uses.
+
+The length guard must be evaluated against **the declared dtype's**
+item size, not `size_of::<T>()` for the output type. That is the
+precise reason a `float32` array fails today: the guard compares a
+`n * 4` buffer against `n * 8` and reports the mismatch as a size
+error.
+
+#### Why the fixtures keep writing `float64`
+
+Deliberately settled, because it is the lower-risk option. The reader
+accepts both dtypes, so the committed fixtures need not change — and
+leaving them at `float64` means the pre-existing test suite keeps
+testing the `float64` path with no rewrite. A dedicated `float32`
+fixture is added **alongside**, not in place of, the existing ones.
+
+The alternative — switching the fixtures to `float32` — would test the
+new path more broadly but would rewrite the suite that currently pins
+the pytesmo numerics, in the same change that touches the reader. That
+is two variables moving at once in a correctness-pinned core. If the
+`float32` fixtures turn out to be cheap to add for every case, that is
+an improvement to make afterwards, not now.
+
+#### Consequence for the pinned numerics
+
+None, and the claim is load-bearing. `specs/SCHEMA.md`'s per-metric
+reference targets, the pytesmo comparisons, and every tolerance in
+§ Acceptance criteria are unaffected, because the widening is exact and
+happens before any metric sees a value. **The adversarial test is what
+makes this true rather than asserted** — see § Testing strategy.
+
 ## Code Style
 
 Show, don't tell.
@@ -388,6 +471,8 @@ Three test levels, mapped to test locations:
 | Unit | One metric, one fixture pair | `tests/<scope>_smoke.rs` | `cargo test` |
 | Property | Invariants (e.g. `pearson_r(a,a) == 1.0`, output zarr has expected shape) | `tests/streaming_smoke.rs`, `tests/schema_smoke.rs` | `cargo test` |
 | Integration | End-to-end run on a multi-pixel fixture, compare against pytesmo (default) or per-metric simpler-Python reference (for documented divergences) | `crates/ref-tests/` (cross-crate) | CI |
+| **dtype parity (rev per ADR-0046)** | The **load-bearing test of this revision.** A `float32` fixture and a `float64` fixture carrying *identical values* must produce **bit-identical** metric output, for every metric family. This is what makes "the widening is lossless, so the pinned numerics are unaffected" a measurement rather than a claim. Without it, that sentence is an assumption the whole correctness story rests on | `crates/rust-core/tests/dtype_parity.rs` | `cargo test` |
+| **dtype rejection (rev per ADR-0046)** | An integer or `float16` data array is a `CoreError` whose message **names the dtype** — not "byte buffer too small". Negative control: the message must not be the old one, so a regression to a size-shaped error fails the test | `crates/rust-core/tests/dtype_parity.rs` | `cargo test` |
 
 Coverage expectations for v1: every metric in `schema.rs` has at
 least one smoke test. Streaming has a bounded-memory property test
@@ -434,6 +519,15 @@ consistent and matches the documented schema.
   with a reference-of-record (pytesmo default, or per-metric
   simpler-Python ref for documented divergences from pytesmo, per
   ADR-0029).
+- **Accepting a data-array dtype the reader does not currently accept**
+  (rev per ADR-0046). **Gate discharged** for `float32` by ADR-0046
+  (accepted 2026-09-26), and only for `float32`. `float16`, `bfloat16`,
+  integer, and every other dtype need a fresh decision — each one is a
+  claim about precision and losslessness, not a mechanical addition.
+- **Reading a flag or bit-pattern array through the `FromBytes`
+  machinery** (rev per ADR-0046). A bit pattern is not a number; the
+  `f64` path would reinterpret it. This module reads no flag array and
+  this revision does not add one.
 
 ### Never
 
@@ -678,6 +772,56 @@ resolved by user confirmation:
       This rejection stands unchanged under the amendment — the
       compaction is explicitly *not* per-metric.
 
+12. **The dataset reader accepts `float32` and `float64` data arrays,
+    and widens at the read boundary (rev per
+    [ADR-0046](../docs/decisions/0046-convert-source-precision-and-rust-core-f32.md),
+    accepted 2026-09-26).** `convert` writes uniform `float32` data
+    arrays (`SPEC-convert.md` rev U #13), so the reader must accept
+    them. `FromBytes` gains an `f32` impl; the read entry point
+    dispatches on the array's declared dtype; the length guard is
+    evaluated against the declared dtype's item size.
+
+    **The `pub` surface does not change.** `api.rs` gains nothing and
+    `DatasetStore` is internal, which is why this was a gate on the
+    internal contract rather than an API break.
+
+    **No metric value changes, and that is the load-bearing claim.**
+    Every `binary32` is exactly representable as `binary64`, so the
+    widening is exact rather than rounded. The pinned pytesmo
+    comparisons, the per-metric reference targets, and every tolerance
+    in § Acceptance criteria are unaffected. This decision is only
+    credible because `tests/dtype_parity.rs` measures it — a `float32`
+    and a `float64` fixture with identical values must produce
+    bit-identical metrics. **Without that test the argument is an
+    assumption, and the assumption is doing all the work.**
+
+    **The old error was actively misleading and that is a second,
+    independent reason for this revision.** The length guard reports a
+    dtype mismatch as `"byte buffer too small: 6_434_124 < 12_868_248"`,
+    which sends a reader to debug buffer sizing when the cause is a
+    32-bit dtype. The error must name the expected dtype, the declared
+    dtype, and the observed size. The rejection test pins the *absence*
+    of the old message, so a regression fails rather than passing
+    quietly.
+
+    **Fixing the primitive, not the callers.** `read_full` and
+    `read_pixel_column` both allocate `f64` buffers through the same
+    `copy_bytes`, so the change belongs there. Per-caller dtype
+    branches are a regression risk, not a convenience.
+
+    **Fixtures stay `float64` and the reader accepts both.** Leaving
+    the committed fixtures alone keeps the suite that pins the pytesmo
+    numerics testing the path it already tests, with no rewrite in the
+    same change that touches the reader. A `float32` fixture is added
+    *alongside*, not instead. Switching the suite over wholesale would
+    move two variables at once in a correctness-pinned core; if it
+    proves cheap afterwards, that is a follow-on, not this change.
+
+    **Flag arrays remain unread here.** This module reads no flag
+    array and this decision does not add one. A bit pattern is not a
+    number, and routing one through the `f64` path would reinterpret
+    it.
+
 ## Handoff
 
 Downstream specs that consume this module's contract:
@@ -701,6 +845,34 @@ follows its own spec approval.
 
 ## Changelog
 
+- rev per ADR-0046 (2026-09-26, accepted): **the dataset reader accepts
+  `float32` and `float64` data arrays**, widening `f32 → f64` at the
+  read boundary so `convert` can write uniform `float32` data arrays
+  (`SPEC-convert.md` rev U #13). Adds Resolved Decision #12 and §
+  Data-array dtype acceptance; `FromBytes` gains an `f32` impl, the
+  read entry point dispatches on the array's declared dtype, and the
+  length guard is evaluated against the declared dtype's item size —
+  which is precisely why a `float32` array used to fail, comparing an
+  `n * 4` buffer against `n * 8`.
+
+  **No metric value changes.** The widening is exact (`binary32` is
+  exactly representable as `binary64`), so the pinned pytesmo
+  comparisons and every tolerance are unaffected — a claim made
+  testable by `tests/dtype_parity.rs`, which requires `float32` and
+  `float64` fixtures with identical values to produce bit-identical
+  metrics. **The `pub` surface is unchanged**: `api.rs` gains nothing
+  and `DatasetStore` is internal.
+
+  Also fixes an independent defect: a dtype mismatch was reported as
+  `"byte buffer too small"`, which sends a reader to debug buffer
+  sizing when the cause is a 32-bit dtype. The error must now name the
+  expected dtype, the declared dtype, and the observed size, and the
+  rejection test pins the absence of the old message.
+
+  Committed fixtures stay `float64` and the reader accepts both; a
+  `float32` fixture is added alongside rather than replacing the suite
+  that pins the numerics, so this change does not move two variables at
+  once in a correctness-pinned core.
 - v1 (initial, OQ1=C, OQ2=B): initial approved spec.
 - v2 (OQ3 revised): temporal matching moved out of `rust-core`
   into the `align` module; `rust-core` operates on pre-aligned
