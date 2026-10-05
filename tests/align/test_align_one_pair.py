@@ -70,6 +70,8 @@ def test_aligned_pair_is_frozen_dataclass():
         "comparison",
         "output",
         "variable",
+        "reference_variable",
+        "comparison_variable",
         "window_hours",
     }
 

@@ -151,7 +151,7 @@ class TestGatheredPairIsCorrect:
 
         ref, cmp, _t = _pair(write_zarr, open_group, tmp_path, ref_ids, cmp_ids)
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(ref, cmp, out, "soil_moisture", 24.0)
+        write_aligned_pair(ref, cmp, out, "soil_moisture", "soil_moisture", 24.0)
 
         got = np.asarray(zarr.open_group(out, mode="r")["comparison"][:])
         expect = _col_marks(N_CMP)[:, wanted_cols]
@@ -196,7 +196,7 @@ class TestGatheredPairIsCorrect:
 
         ref, cmp, _t = _pair(write_zarr, open_group, tmp_path, ref_ids, cmp_ids)
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(ref, cmp, out, "soil_moisture", 24.0)
+        write_aligned_pair(ref, cmp, out, "soil_moisture", "soil_moisture", 24.0)
 
         got = np.asarray(zarr.open_group(out, mode="r")["comparison"][:])
         marks = _col_marks(N_CMP)
@@ -239,7 +239,7 @@ class TestGatheredPairIsCorrect:
         )
         ref_g, cmp_g = open_group(ref), open_group(cmp_path)
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(ref_g, cmp_g, out, "soil_moisture", 24.0)
+        write_aligned_pair(ref_g, cmp_g, out, "soil_moisture", "soil_moisture", 24.0)
         got = np.asarray(zarr.open_group(out, mode="r")["comparison"][:])
         assert got.tobytes() == values.tobytes()
 
@@ -259,7 +259,7 @@ def test_clustered_and_spread_neighbours_agree(write_zarr, open_group, tmp_path,
 
     ref, cmp, _t = _pair(write_zarr, open_group, tmp_path, ref_ids, cmp_ids)
     out = tmp_path / f"aligned_{n_ref}.zarr"
-    write_aligned_pair(ref, cmp, out, "soil_moisture", 24.0)
+    write_aligned_pair(ref, cmp, out, "soil_moisture", "soil_moisture", 24.0)
 
     got = np.asarray(zarr.open_group(out, mode="r")["comparison"][:])
     assert got.tobytes() == _col_marks(N_CMP)[:, wanted].tobytes()

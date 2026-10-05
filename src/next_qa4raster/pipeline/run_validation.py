@@ -175,12 +175,21 @@ def run_validation(
     # in ``align.writer.write_aligned_pair`` — the aligned store always
     # carries the reference value under ``reference`` and each
     # comparison's value under ``comparison``).
+    #
+    # The reference's own ``variable`` is passed through. It used to be
+    # dropped, which meant a config could not align a reference calling
+    # its array ``sm`` against a comparison calling its passes
+    # ``sm_am`` / ``sm_pm`` -- see SPEC-align.md § Resolved Decisions
+    # item 3. Every preset so far named both sides identically, so the
+    # gap was unreachable.
+    ref_var = cfg.reference.variable
     pairs: list[AlignedPair] = [
         AlignedPair(
             reference=Path(cfg.reference.dataset_zarr),
             comparison=Path(c.dataset_zarr),
             output=aligned_dir / f"{cfg.reference.short_name}_vs_{c.short_name}.zarr",
-            variable=c.variable,
+            reference_variable=ref_var,
+            comparison_variable=c.variable,
             window_hours=c.window_hours,
         )
         for c in cfg.comparisons

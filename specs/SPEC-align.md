@@ -179,7 +179,9 @@ class AlignedPair:
     reference: Path                       # zarr produced by convert
     comparison: Path                      # zarr produced by convert
     output: Path                          # where to write the pair-aligned zarr
-    variable: str = "soil_moisture"       # variable name in both input zarr
+    variable: str = "soil_moisture"       # variable name in BOTH inputs (legacy)
+    reference_variable: str | None = None    # overrides `variable` for the reference side
+    comparison_variable: str | None = None   # overrides `variable` for the comparison side
     window_hours: float = 12.0
 
 
@@ -774,14 +776,41 @@ Decisions resolved by user confirmation during draft review:
 
 3. **Variable-name / unit / fill-value mismatch handling:
    out of scope for v1.** v1 relies on the per-pair
-   `AlignedPair.variable` field for variable name selection.
-   Different units, different fill-value conventions, and
+   `AlignedPair.reference_variable` / `comparison_variable`
+   fields for variable name selection. **These may name
+   different arrays in the two inputs** (rev C, amended
+   2026-10-05) — `align` looks each one up in its own group.
+   Different *units*, different fill-value conventions, and
    cross-dataset coordinate transforms are explicitly NOT
    handled by `align`. These belong in a future v2 either as
    pre-processing steps in `convert` or as a new
    `harmonize` module. `align` does what it says on the tin:
    reference-driven temporal alignment of already-similar
    datasets.
+
+   The legacy single `variable` field remains, and is the
+   fallback for whichever side has no explicit name. It is
+   **not** deprecated-and-removed: it is the whole of the
+   pre-rev-C calling convention and is still what most callers
+   pass. Resolution is `reference_variable or variable` and
+   `comparison_variable or variable`, so a pair that names
+   only one side behaves as if `variable` were set for the
+   other.
+
+   **Why this exists.** `align` previously read
+   `reference_zarr[variable]` and `comparison_zarr[variable]`
+   with one name, so a pair could only align when both sides
+   called the array the same thing. That stopped rev-U
+   `convert` output from being usable: SMAP's pass-split
+   arrays are `sm_am` / `sm_pm` (SPEC-convert.md rev U #15)
+   while NSMC and FY-3 call theirs `sm`, so
+   `reference_driven` raised `KeyError: 'sm_am'` on the
+   reference store. A pipeline defect rode along with it —
+   `run_validation` built each `AlignedPair` from
+   `comparisons[].variable` alone and never read
+   `reference.variable`, which the config schema has always
+   accepted. Every preset so far had the same name on both
+   sides, so neither flaw was reachable.
 
 4. **(rev C) Spatial identity resolution lives in `align`, keyed on
    `land_pixel_id`.** What was asked: which module should make an

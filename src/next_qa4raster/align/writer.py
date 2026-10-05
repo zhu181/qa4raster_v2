@@ -198,7 +198,8 @@ def _write_alignment_sidecar(
     comparison_path: Path,
     reference_shape: tuple[int, int],
     comparison_shape: tuple[int, int],
-    variable: str,
+    reference_variable: str,
+    comparison_variable: str,
     window_hours: float,
     n_ref: int,
     n_cmp: int,
@@ -235,7 +236,16 @@ def _write_alignment_sidecar(
         # underneath it. Additive, so `version` stays 2.
         "reference_shape": [int(reference_shape[0]), int(reference_shape[1])],
         "comparison_shape": [int(comparison_shape[0]), int(comparison_shape[1])],
-        "variable": variable,
+        # `variable` is retained verbatim for a same-name pair. When the
+        # two sides name their array differently there is no single
+        # honest value for it, so it records the comparison's name —
+        # the one that varies per product — and the per-side names are
+        # added alongside. A consumer that read only `variable` before
+        # still gets the comparison's array, which is what it was
+        # getting when both sides agreed.
+        "variable": comparison_variable,
+        "reference_variable": reference_variable,
+        "comparison_variable": comparison_variable,
         "window_hours": float(window_hours),
         "n_reference_timesteps": int(n_ref),
         "n_comparison_timesteps": int(n_cmp),
@@ -311,7 +321,8 @@ def write_aligned_pair(
     reference_zarr: zarr.Group,
     comparison_zarr: zarr.Group,
     output: Path,
-    variable: str,
+    reference_variable: str,
+    comparison_variable: str,
     window_hours: float,
 ) -> dict:
     """Align one (reference, comparison) pair and write the result.
@@ -323,8 +334,15 @@ def write_aligned_pair(
         output: filesystem path where the pair-aligned zarr is
             written. Created if missing; existing directories at
             this path cause a ``FileExistsError``.
-        variable: name of the value array in both inputs (e.g.
-            ``"soil_moisture"``).
+        reference_variable: name of the value array in the
+            *reference* input (e.g. ``"sm"``).
+        comparison_variable: name of the value array in the
+            *comparison* input. This may differ from
+            ``reference_variable`` — rev-U `convert` output names
+            its passes ``sm_am`` / ``sm_pm`` while NSMC and FY-3
+            name theirs ``sm``. The comparison's flag array, when
+            present, is looked up as
+            ``f"{comparison_variable}_flag"``.
         window_hours: ±tolerance in hours. ``0.0`` is allowed and
             selects exact timestamp matches only (SPEC-align.md
             Resolved Decisions OQ2).
@@ -367,7 +385,7 @@ def write_aligned_pair(
     # strictly touches fewer chunks than a full read; the identical-grid
     # path needs every column, so it still reads in one call rather than
     # looping over 6 283 chunks.
-    cmp_arr = comparison_zarr[variable]
+    cmp_arr = comparison_zarr[comparison_variable]
     need_cols = np.unique(cmp_col[cmp_col >= 0])
     use_gather = (
         spatial_mode == SPATIAL_MODE_LAND_PIXEL_ID
@@ -389,8 +407,8 @@ def write_aligned_pair(
     else:
         cmp_values = np.asarray(cmp_arr[:])  # (T_cmp, N_cmp)
 
-    if f"{variable}_flag" in comparison_zarr.array_keys():
-        flag_arr = comparison_zarr[f"{variable}_flag"]
+    if f"{comparison_variable}_flag" in comparison_zarr.array_keys():
+        flag_arr = comparison_zarr[f"{comparison_variable}_flag"]
         cmp_flag = _gather_columns(flag_arr, need_cols) if use_gather else np.asarray(flag_arr[:])
     else:
         cmp_flag = None
@@ -447,7 +465,7 @@ def write_aligned_pair(
         )
         root.create_array(
             "reference",
-            data=reference_zarr[variable][:],
+            data=reference_zarr[reference_variable][:],
             chunks=var_chunks,
         )
         root.create_array(
@@ -472,7 +490,8 @@ def write_aligned_pair(
             comparison_path=_group_store_path(comparison_zarr),
             reference_shape=(n_ref, n_pix),
             comparison_shape=(int(cmp_time_ns.shape[0]), int(cmp_arr.shape[1])),
-            variable=variable,
+            reference_variable=reference_variable,
+            comparison_variable=comparison_variable,
             window_hours=window_hours,
             n_ref=n_ref,
             n_cmp=cmp_time_ns.shape[0],

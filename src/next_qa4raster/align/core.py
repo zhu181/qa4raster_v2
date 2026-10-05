@@ -56,13 +56,33 @@ class AlignedPair:
     partial-success path needs to surface the written outputs
     alongside the failure; mutability in the input would make
     that ambiguous).
+
+    ``reference_variable`` and ``comparison_variable`` name the
+    value array in *their own* input, so the two sides need not
+    agree. ``variable`` is the legacy single-name field and is
+    the fallback for any side with no explicit name — see
+    ``SPEC-align.md`` § Resolved Decisions item 3.
     """
 
     reference: Path  # zarr produced by convert
     comparison: Path  # zarr produced by convert
     output: Path  # where to write the pair-aligned zarr
-    variable: str = "soil_moisture"  # variable name in both input zarr
+    variable: str = "soil_moisture"  # legacy: variable name in BOTH inputs
+    reference_variable: str | None = None  # overrides `variable` on the reference side
+    comparison_variable: str | None = None  # overrides `variable` on the comparison side
     window_hours: float = 12.0  # ±window_hours tolerance for matching
+
+    def variable_names(self) -> tuple[str, str]:
+        """Resolve the ``(reference, comparison)`` array names.
+
+        Each side falls back to the legacy ``variable`` field, so a
+        pair that sets neither resolves to ``variable`` on both
+        sides exactly as it did before these fields existed.
+        """
+        return (
+            self.reference_variable or self.variable,
+            self.comparison_variable or self.variable,
+        )
 
 
 def _open_zarr_pair(pair: AlignedPair) -> tuple[zarr.Group, zarr.Group]:
@@ -97,12 +117,19 @@ def align_one_pair(
     Preserved for backward compatibility with Task 12's public surface
     (and the existing ``test_align_one_pair.py`` suite). New code
     should call ``writer.write_aligned_pair`` directly.
+
+    ``variable`` is the single shared name, kept as-is because this
+    wrapper *is* the pre-rev-C signature. Callers that need the two
+    sides to differ should use ``write_aligned_pair`` directly or
+    ``reference_driven`` with ``reference_variable`` /
+    ``comparison_variable``.
     """
     return write_aligned_pair(
         reference_zarr=reference_zarr,
         comparison_zarr=comparison_zarr,
         output=output,
-        variable=variable,
+        reference_variable=variable,
+        comparison_variable=variable,
         window_hours=window_hours,
     )
 
@@ -151,9 +178,10 @@ def _check_aligned_freshness(out: Path, pair: AlignedPair) -> None:
                 f"Delete the aligned store, or pass overwrite=True."
             )
 
-    for key, path in (
-        ("reference_shape", Path(pair.reference)),
-        ("comparison_shape", Path(pair.comparison)),
+    ref_var, cmp_var = pair.variable_names()
+    for key, path, var in (
+        ("reference_shape", Path(pair.reference), ref_var),
+        ("comparison_shape", Path(pair.comparison), cmp_var),
     ):
         if key not in recorded:
             _LOGGER.warning(
@@ -162,7 +190,7 @@ def _check_aligned_freshness(out: Path, pair: AlignedPair) -> None:
                 out,
             )
             continue
-        now = _current_shape(path, pair.variable)
+        now = _current_shape(path, var)
         if now is None:
             continue
         if list(now) != list(recorded[key]):
@@ -231,11 +259,13 @@ def reference_driven(
             continue
         try:
             ref_g, cmp_g = _open_zarr_pair(pair)
+            ref_var, cmp_var = pair.variable_names()
             write_aligned_pair(
                 reference_zarr=ref_g,
                 comparison_zarr=cmp_g,
                 output=out,
-                variable=pair.variable,
+                reference_variable=ref_var,
+                comparison_variable=cmp_var,
                 window_hours=pair.window_hours,
             )
         except (FileNotFoundError, ValueError) as primary:

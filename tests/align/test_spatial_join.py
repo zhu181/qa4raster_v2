@@ -353,7 +353,7 @@ class TestPositionalPathIsNotPerturbed:
         )
         out = tmp_path / "aligned.zarr"
 
-        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", 12.0)
+        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", "soil_moisture", 12.0)
 
         got = np.asarray(zarr.open_group(str(out), mode="r")["comparison"][:])
         expected = np.array([[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]])
@@ -380,7 +380,7 @@ class TestPositionalPathIsNotPerturbed:
             land_pixel_id=[999, 999, 999],
         )
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", 12.0)
+        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", "soil_moisture", 12.0)
 
         payload = read_alignment_json(out)
         assert payload["spatial_mapping"] == "identical-grid"
@@ -410,7 +410,7 @@ class TestPositionalPathIsNotPerturbed:
             values=np.full((1, 3), 7.0),
         )
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", 12.0)
+        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", "soil_moisture", 12.0)
 
         got = np.asarray(zarr.open_group(str(out), mode="r")["comparison"][:])
         assert np.array_equal(got, np.full((1, 3), 7.0), equal_nan=True)
@@ -468,7 +468,7 @@ class TestPointVsRasterIntegration:
             write_zarr, ref_ids=[300, 100, 200], cmp_ids=[100, 200, 300, 999]
         )
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", 12.0)
+        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", "soil_moisture", 12.0)
 
         grp = zarr.open_group(str(out), mode="r")
         got = np.asarray(grp["comparison"][:])
@@ -485,7 +485,7 @@ class TestPointVsRasterIntegration:
             write_zarr, ref_ids=[100, 200, 300], cmp_ids=[100, 200, 300, 999]
         )
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", 12.0)
+        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", "soil_moisture", 12.0)
         grp = zarr.open_group(str(out), mode="r")
         assert grp["comparison"].shape[1] == 3  # N_ref, not N_cmp (4)
         assert grp["reference"].shape[1] == 3
@@ -500,7 +500,7 @@ class TestPointVsRasterIntegration:
             write_zarr, ref_ids=[300, 300, 100], cmp_ids=[100, 200, 300, 999]
         )
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", 12.0)
+        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", "soil_moisture", 12.0)
         got = np.asarray(zarr.open_group(str(out), mode="r")["comparison"][:])
         assert got.shape == (1, 3), "duplicate stations must not be collapsed"
         np.testing.assert_allclose(got[0], [300.0, 300.0, 100.0])
@@ -511,7 +511,7 @@ class TestPointVsRasterIntegration:
             write_zarr, ref_ids=[300, 555, 200], cmp_ids=[100, 200, 300, 999]
         )
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", 12.0)
+        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", "soil_moisture", 12.0)
 
         grp = zarr.open_group(str(out), mode="r")
         got = np.asarray(grp["comparison"][:])
@@ -535,7 +535,7 @@ class TestPointVsRasterIntegration:
             with_flags=True,
         )
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", 12.0)
+        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", "soil_moisture", 12.0)
         got = np.asarray(zarr.open_group(str(out), mode="r")["comparison_flag"][:])
         # Flags are 1,2,3,4 by comparison column; station 0 -> col 2 -> 3,
         # station 1 missing -> 0 (not another pixel's flag), station 2 -> col 1 -> 2.
@@ -555,7 +555,7 @@ class TestPointVsRasterIntegration:
             cmp_time=cmp_ts,
         )
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", 12.0)
+        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", "soil_moisture", 12.0)
         got = np.asarray(zarr.open_group(str(out), mode="r")["comparison"][:])
         assert got.shape == (2, 3)
         # ids [300,200,100] -> cmp cols [2,1,0] -> constants [300,200,100]
@@ -580,7 +580,7 @@ class TestPointVsRasterIntegration:
             cmp_time=cmp_ts,
         )
         out = tmp_path / "aligned.zarr"
-        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", 12.0)
+        write_aligned_pair(open_group(ref), open_group(cmp_path), out, "soil_moisture", "soil_moisture", 12.0)
         got = np.asarray(zarr.open_group(str(out), mode="r")["comparison"][:])
         assert np.isnan(got[:, 0]).all()
 
