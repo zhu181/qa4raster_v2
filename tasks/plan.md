@@ -1248,3 +1248,186 @@ unchanged throughout.
    `verify --against-raw` are the only things standing between the
    archive and an irreversible loss.
 
+---
+
+# Phase 11 — SMAP QA + static stores
+
+> Source: [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md)
+> (confirmed 2026-09-26), [`specs/SPEC-convert.md` rev U](../specs/SPEC-convert.md)
+> Resolved Decisions #13–#18, [`specs/SPEC-rust-core.md` rev per
+> ADR-0046](../specs/SPEC-rust-core.md) #12, and
+> [`ADR-0046`](../docs/decisions/0046-convert-source-precision-and-rust-core-f32.md)
+> (accepted 2026-09-26). Both spec gates are closed; this is the
+> implementation phase.
+
+## Overview
+
+`convert` currently produces one SMAP store holding two `float64` arrays
+for the AM pass only, filtered on a bit that is set over ~93 % of the
+globe. Phase 11 replaces that with a QA store (DCA `soil_moisture` +
+`surface_flag`, AM + PM, uniform `float32`, unfiltered) and a companion
+static store (19 time-invariant layers as `(N,)` vectors), plus the
+`rust-core` reader change that makes `float32` readable at all. The
+layer catalogue at `docs/audits/smap-l3-layer-catalog.md` is the
+measurement record for every claim made here.
+
+## The scheduling constraint that shapes this phase
+
+**SMAP is not in the archive.** `SPEC-archive.md` § Ask first lists
+"adding a product beyond NSMC and FY-3 (in particular **SMAP** or
+ISMN, both of which would need their own layout)" as an Ask-first item
+that was never taken. The archive therefore covers **NSMC and FY-3
+only**, and the SMAP archive's 1 196.71 GB / 1 793 granules exist in
+exactly one place: `F:/DATA/smap`.
+
+`Checkpoint I` — currently **PENDING** — is the gate before `F:` may be
+retired, and its own last line says *"Do not delete `F:` before
+Checkpoint I. Tasks 118–120 and `verify --against-raw` are the only
+things standing between the archive and an irreversible loss."*
+
+Those tasks protected the **NSMC/FY-3** archive. **Nothing in the
+current ordering protects SMAP.** The SMAP QA store is intended to be
+the last copy of the retrievals — and it has not been built. If `F:` is
+retired at Checkpoint I, the layer decision recorded in the intent doc
+(44 of 46 layers dropped, every `tb_*`, both SCA variants, both polar
+groups) becomes permanent by default rather than by choice, and the
+polar half-orbits — 82 %-disagreeing additional observations of the same
+land cells — are lost outright.
+
+**Therefore: Phase 11 is on the critical path to Checkpoint I, and
+Checkpoint I gains an explicit SMAP criterion.** This is recorded as a
+new checkbox in `tasks/todo.md` § Checkpoint I rather than left as
+implicit sequencing.
+
+## Architecture Decisions
+
+- **`rust-core` lands first (Task 122).** It is the only task in the
+  phase whose failure invalidates work done after it, it is independent
+  of every `convert` change, and it is the one touching a core whose
+  numerics are pinned to pytesmo. Sequencing it first means the
+  `convert` work can be validated end-to-end the moment it lands.
+- **The `float32` widening is exact, and that is the whole safety
+  argument.** `binary32` is exactly representable as `binary64`, so no
+  metric value can change. This is why the change is acceptable in a
+  correctness-pinned core — and why `tests/dtype_parity.rs` is a
+  *blocking* deliverable of Task 122 rather than a nice-to-have. If the
+  parity test cannot be written to pass, the change is wrong.
+- **Dtype normalisation is a writer step, after sentinel mapping.**
+  `archive_reader.py:388` skips integer arrays, so casting one to
+  `float32` first would flip the guard and rewrite genuine integers
+  into NaN — the destruction `SPEC-archive.md` exists to prevent. This
+  is the single most likely silent failure in the phase, and Task 124
+  exists solely to prove it did not happen.
+- **The preset fix is its own XS task (Task 130), not a footnote in
+  Task 123.** It is two lines in a JSON file that a longer list would
+  bury, and it carries the stale `n_rows: 2436` bug for a 3856 × 1624
+  product.
+- **Fixtures keep writing `float64`.** Per `SPEC-rust-core.md` #12, the
+  reader accepts both and a `float32` fixture is added *alongside* the
+  existing suite. Switching wholesale would move two variables at once
+  in the tests that pin the pytesmo numerics.
+
+## Dependency Graph
+
+```
+Task 122  rust-core f32 reader          ← independent, fail-fast
+    │
+    ├──► Task 123  convert float32 ──► Task 124  archive parity
+    │                                    │
+    │                                    └──► Task 130  preset fix
+    │                                             │
+    ├─► Task 125  flag width                      │
+    ├─► Task 126  pass arrays                     │
+    ├─► Task 127  no filtering                    │
+    ├─► Task 128  static (N,) form                │
+    └─► Task 129  product metadata                │
+                                                      │
+                                            Task 131  build + verify stores
+                                                      │
+                                            Checkpoint I may close
+```
+
+Tasks 125–129 are **independent of each other** and of 123's internals;
+they share only the writer. They are the parallel fan-out if multiple
+agents are available.
+
+## Task List
+
+### Phase 11A — rust-core `float32`
+
+- [ ] Task 122: `rust-core` dataset reader accepts `float32`  [M]
+- [ ] **Checkpoint A** — dtype parity proven; error names the dtype
+
+### Phase 11B — `convert` dtype and flag contract
+
+- [ ] Task 123: uniform `float32` data arrays, sentinel-before-cast  [M]
+- [ ] Task 124: archive/raw parity holds after the dtype change  [S]
+- [ ] Task 125: flag arrays at source width; bitfield is its own array  [S]
+- [ ] **Checkpoint B** — dtype fidelity + archive parity + flag width
+
+### Phase 11C — `convert` content and shape
+
+- [ ] Task 126: AM/PM pass arrays  [S]
+- [ ] Task 127: no flag filtering in `convert`  [S]
+- [ ] Task 128: static `(N,)` output form  [M]
+- [ ] Task 129: `.q4r/product_metadata.json` sidecar  [M]
+- [ ] **Checkpoint C** — two-store layout opens in both readers
+
+### Phase 11D — build the stores
+
+- [ ] Task 130: SMAP preset fix  [XS]
+- [ ] Task 131: build + verify the SMAP QA and static stores  [M]
+- [ ] **Checkpoint D** — **gated on `F:` still existing**
+
+## Risks and Mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| **`F:` retired at Checkpoint I before Task 131** | **Irreversible loss of 1.2 TB of SMAP.** The layer drops become permanent by default, not by decision; the polar groups are gone outright. SMAP is not in the archive and never will be under the current `SPEC-archive.md` scope | New explicit checkbox on **Checkpoint I** requiring the SMAP stores to be built (or SMAP's abandonment explicitly authorised) before `F:` retirement. Phase 11 is on the critical path to that gate |
+| The `float32` widening turns out to be lossy | Every pinned pytesmo number would be invalid | Cannot happen mathematically — `binary32` → `binary64` is exact. `tests/dtype_parity.rs` is the *proof*, and it is a blocking deliverable, not a follow-up |
+| Dtype normalisation lands **before** sentinel mapping | Genuine integers equal to the sentinel are rewritten as NaN. **Reads as plausible output, not as a crash** | Task 123's acceptance criteria name the ordering; Task 124 is a dedicated parity proof with a negative control |
+| The `byte buffer too small` error survives | A dtype mismatch is reported as a buffer-size problem, sending a reader to debug the wrong thing | Task 122's negative control asserts the *absence* of the old message, so a regression fails rather than passes quietly |
+| `surface_flag` truncated to `uint8` | 4 of 12 bits silently lost — and the loss is invisible, because the remaining bits still look like plausible flags | Task 125 asserts all 12 bits survive a round trip |
+| SMAP results are compared across the rev-U boundary | A pre-rev-U result (gated on a no-op bit) is compared against a post-rev-U one and found "different" for no reason a reader can see | Task 131 records the boundary in the campaign log. Stated in `SPEC-convert.md` #18 and the intent doc; repeated here so the task that builds the store also marks the line |
+| The `n_rows: 2436` grid bug is left unfixed | The preset declares a 3856 × 1624 product as 2436 rows; it has been carried since the `geo_raster_file` docstring | Deliberately its own XS task (130) rather than a line inside 123 |
+
+## Parallelization Opportunities
+
+- **Safe to fan out:** Tasks 125–129 are independent of each other and
+  of 123's internals, sharing only the writer. With five agents this
+  is the obvious fan-out — and the reason the writer contract in
+  `SPEC-convert.md` rev U is written down first.
+- **Must be serial:** 122 before anything that validates end-to-end;
+  130 before 131; all of 11A–11C before 131.
+- **Needs coordination:** 123 and 124 must land together — 123 without
+  124 ships a dtype change whose main failure mode is silent.
+
+## Open Questions
+
+- Does the `rust-core` change stay as small as the code suggests? The
+  "one `FromBytes` impl plus a dispatch branch" expectation covers
+  `read_f64`, but `read_full` and `read_pixel_column` allocate `f64`
+  buffers through the same `copy_bytes`. **Measure the real figure and
+  record it**, the way ADR-0045 did with its vendoring cost. If it is
+  materially larger, reopen ADR-0046 — the "fix the flag arrays only"
+  alternative is recorded there and remains live.
+- Should the `float32` fixtures eventually replace the `float64` ones
+  rather than sit alongside them? Settled as "alongside" for this phase
+  (`SPEC-rust-core.md` #12); revisit only if it proves cheap.
+
+## Handoff
+
+1. `tasks/todo.md` § Phase 11 is the canonical task list.
+2. Start at **Task 122**. It is first because it can invalidate the
+   plan and because every later task's end-to-end validation depends
+   on it.
+3. **Read `SPEC-convert.md` rev U Resolved Decisions #13–#18 and
+   `SPEC-rust-core.md` #12 before writing any code** (AGENTS.md
+   "Always"). Both spec gates are closed; implementation is the only
+   thing left.
+4. Every commit references a spec section or ADR, per AGENTS.md
+   "Always".
+5. **Do not close Checkpoint I until Task 131 is done.** That is now a
+   checkbox, not a convention.
+
+

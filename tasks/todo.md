@@ -7742,6 +7742,15 @@ per `tasks/review-open-work.md`: **2017 is absent from `years.csv`**
 the review's Finding 1 — so "day count matches source" can no longer be
 re-checked, only the store-vs-`years.csv` agreement (14/15 years).
 
+**→ 2017 row added 2026-10-05** to `presets/convert/nsmc/years.csv`,
+measured from the store itself (`tasks/measure_nsmc2017.py`): T=365,
+2017-01-01..2017-12-31, **0 internal day gaps**, 1.934 GiB. Its
+`wall_s` is **deliberately blank** — the store was built 2026-09-28 as a
+campaign store, before the batch script that records wall time, so
+there is no honest figure to write. Do not fill it in without a re-run.
+`source_days=365` is likewise the store's own count, not a
+source-derived one, because the `.img` sources are retired.
+
 **Description:** `presets/run_nsmc_years.ps1` converts NSMC one calendar
 year at a time, writing a config per year to `presets/convert/nsmc/`
 and a row per year to `years.csv`. Sequential, resumable, and it stops
@@ -9857,17 +9866,16 @@ product". This reverses the earlier decision on this session
 ("Drop partial years"), but only for *mid-series gaps* — see the
 scope decision below.
 
-**Status: [IN-PROGRESS]** — **three of the four in-scope years are done
-and validated; the scope table is wrong about the fourth.** Per
-`tasks/review-open-work.md` Finding 3: `fy3d_mwri_2021` (363),
-`fy3c_mwri_2015` (324) and `fy3c_mwri_2018` (358) all match and all
-four `*_vs_ismn_*` result stores exist. But **NSMC 2024 has 271 days,
-not the 363 the table below claims** — 271 ends about 2024-09-27, i.e.
-the archive *ends inside the year*, which is this task's own definition
-of an **edge**, the category it deliberately excludes. The store is
-correct; the row is misclassified and should move to the edge column or
-the missing 92 days explained. Also a stray 1-day
-`F:\DATA\zarr\fy3d_mwri_20180101.zarr` survives the 2026-09-30 cleanup.
+**Status: [IN-PROGRESS]** — **all three in-scope years are done and
+validated.** Per `tasks/review-open-work.md` Finding 3: `fy3d_mwri_2021`
+(363), `fy3c_mwri_2015` (324) and `fy3c_mwri_2018` (358) all match the
+scope table and all four `*_vs_ismn_*` result stores exist. The task was
+previously scored 3/4 only because the scope table listed **NSMC 2024**
+as a 4th in-scope gap; that row was **wrong** and is now reclassified as
+an archive **edge** (the source ends 2024-09-27 — see the table below),
+so the remaining work is the acceptance checkboxes, not a conversion.
+The stray 1-day `F:\DATA\zarr\fy3d_mwri_20180101.zarr` was confirmed as
+smoke residue and **deleted 2026-10-05**.
 
 **Scope, decided with the user.** Two options were put forward and
 **mid-series gaps only** was chosen:
@@ -9877,11 +9885,22 @@ the missing 92 days explained. Also a stray 1-day
 | FY-3D | 2021 | 363/365 | missing 2 days (20211117–18), archive spans the year | **yes** |
 | FY-3C | 2015 | 324/365 | missing 41 contiguous days (May 31 – Jul 10) | **yes** |
 | FY-3C | 2018 | 358/365 | missing 7 contiguous days (Mar 25–31) | **yes** |
-| NSMC | 2024 | 363/365 | archive spans the year | **yes** |
 | FY-3B | 2010 | 51 | archive *starts* 2010-11-11 | no — edge |
 | FY-3B | 2019 | 230 | archive *ends* 2019-08-19 | no — edge |
 | FY-3C | 2013 | 94 | archive starts 2013-09-29 | no — edge |
 | FY-3C | 2020 | 35 | archive ends 2020-02-04 | no — edge |
+| NSMC | 2024 | 271/365 | archive *ends* 2024-09-27 | no — edge |
+
+**→ NSMC 2024 reclassified 2026-10-05, gap → edge.** It was listed
+above as "363/365, archive spans the year, **yes**". Measured against
+the archive itself (`tasks/probe_nsmc2024.py`): both the archive store
+and the converted store hold **T=271, 2024-01-01 .. 2024-09-27**, so
+the *source* ends inside the year and there are no 92 missing days to
+recover — this is an archive edge, the same category as the four rows
+above it, not a mid-series gap. The converted store is correct as built;
+only this table row was wrong. NSMC 2024 therefore stays **out of scope**,
+and the task's three in-scope years (FY-3D 2021, FY-3C 2015, FY-3C 2018)
+are all done and validated.
 | FY-3D | 2024 | 309 | archive ends 2024-11-04 | no — edge |
 
 **The distinction is `gap` vs `edge`, and it is the whole content of

@@ -79,3 +79,12 @@ presets/*
 # the file that points readers at docs/performance-envelope.md, so it is
 # the one thing in this tree that must not be able to rot unnoticed.
 !presets/README.md
+
+# Session scratch under tasks/: one-off measurement output, intermediate
+# stores and diagnostics from a build/probe run. The durable record is
+# the committed analysis scripts and the write-ups under docs/ and
+# tasks/*.md, not the raw JSON these runs emitted. (The zarr trees
+# inside are already covered by *.zarr/; this catches the .json beside
+# them.) Also excludes the throwaway commit-message staging files.
+tasks/_*/
+tasks/_*.txt

@@ -108,20 +108,27 @@ Three of the four in-scope gap years are correct and validated:
 All four `*_vs_ismn_*` result stores exist, so the conversions and
 validations did run. The checkboxes are simply unticked.
 
-**NSMC 2024 is not a gap.** The task's own table lists it as
-"363/365, archive spans the year" and therefore in scope. The store has
-**271** days, and the archive store agrees (271). 271 days ends about
-**2024-09-27** — the archive *ends inside the year*, which is the
-task's own definition of an **edge**, the category it explicitly
-excludes ("there is nothing to fill"). The task exists to keep `gap`
-and `edge` apart, and its own scope table conflates them.
+**NSMC 2024 is not a gap.** The task's own table listed it as
+"363/365, archive spans the year" and therefore in scope. Measured
+(`tasks/probe_nsmc2024.py`): the store has **271** days ending
+**2024-09-27**, and the archive store agrees (271) — the *source* ends
+inside the year, which is the task's own definition of an **edge**, the
+category it explicitly excludes ("there is nothing to fill"). The task
+exists to keep `gap` and `edge` apart, and its own scope table
+conflated them.
 
-The store is fine; **the scope table is wrong**, and either the row
+**→ Corrected 2026-10-05:** the row moved from the gap table to the
+edge table. NSMC 2024 is out of scope, and the three in-scope years are
+all done and validated.
+
+The store is fine; **the scope table was wrong**, and either the row
 should move to the edge column or the 92 missing days need explaining.
 
-**Also: a stray store.** `F:\DATA\zarr\fy3d_mwri_20180101.zarr` holds
-**1 day**. It is the same class of smoke-test residue the 2026-09-30
-cleanup deleted, and should go.
+**Also: a stray store.** `F:\DATA\zarr\fy3d_mwri_20180101.zarr` held
+**1 day** (2018-01-01, full 1 608 531-pixel grid, `sm` float64,
+`q4r_role='convert-per-dataset'`) — smoke-test residue of the same class
+the 2026-09-30 cleanup deleted, and redundant against the real 365-day
+`fy3d_mwri_2018.zarr`. **Deleted 2026-10-05** after inspection.
 
 ## Finding 4 — Task 97 is correct, and its numbers are exact
 
