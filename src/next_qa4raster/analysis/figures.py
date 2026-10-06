@@ -33,6 +33,7 @@ __all__ = [
     "DEFAULT_FIGSIZE",
     "apply_style",
     "attribution_panel",
+    "finish",
     "grouped_metric_bars",
     "paired_scatter",
     "state_the_window",
@@ -211,46 +212,65 @@ def grouped_metric_bars(
     title: str,
     ylabel: str,
     figsize: tuple[float, float] = (9.0, 4.0),
-) -> plt.Figure:
+    labels: dict[str, str] | None = None,
+    show_iqr: bool = False,
+    ax: plt.Axes | None = None,
+) -> plt.Axes:
     """One panel, many groups, several metrics side by side.
 
     The group order is the frame's, not sorted: an ISMN land-cover or
     soil-type grouping has a meaningful order (by sample size, or by the
     categorical order the metadata defines), and alphabetical is neither.
+
+    ``show_iqr`` draws the 25th-75th percentile as whiskers. A median
+    alone hides the thing that usually decides whether a validation result
+    is publishable -- whether a year is uniformly good or bimodal with
+    most stations unusable.
+
+    ``labels`` renames the series on the legend, so the figure says
+    "NSMC vs ISMN" where the column says ``pairwise_cmp0_pearson_r``.
+    Returns the axes, not a figure, so a caller can build a multi-panel
+    figure from several calls.
     """
     if group_col not in frame.columns:
         raise KeyError(f"grouped_metric_bars: no column {group_col!r}")
     missing = [c for c in value_cols if c not in frame.columns]
     if missing:
         raise KeyError(f"grouped_metric_bars: missing value columns {missing}")
+    labels = labels or {}
 
     groups = list(dict.fromkeys(frame[group_col]))
     width = 0.8 / max(len(value_cols), 1)
-    fig, ax = plt.subplots(figsize=figsize)
+    if ax is None:
+        _, ax = plt.subplots(figsize=figsize)
     x = np.arange(len(groups), dtype=np.float64)
 
     for i, col in enumerate(value_cols):
-        vals = frame.groupby(group_col, sort=False)[col].median()
+        values = [vals for vals in (frame.loc[frame[group_col] == g, col] for g in groups)]
+        medians = [float(np.nanmedian(v)) if len(v) else np.nan for v in values]
+        heights = [0.0 if not np.isfinite(m) else m for m in medians]
         ax.bar(
             x + i * width,
-            [vals.get(g, np.nan) for g in groups],
+            heights,
             width,
-            label=col,
+            label=labels.get(col, col),
             color=_SERIES_COLOURS[i % len(_SERIES_COLOURS)],
         )
-        # n per group, because a median over 3 stations and one over 300
-        # do not deserve the same visual weight and the figure cannot say so.
-        counts = frame.groupby(group_col, sort=False)[col].count()
-        for g, val in zip(groups, [vals.get(g, np.nan) for g in groups], strict=True):
-            if np.isfinite(val):
-                ax.annotate(
-                    f"n={int(counts.get(g, 0))}",
-                    xy=(groups.index(g) + i * width, val),
-                    xytext=(0, 2),
-                    textcoords="offset points",
-                    ha="center",
-                    fontsize=6,
-                    color="#555555",
+        if show_iqr:
+            for g, vals_in_group, height in zip(groups, values, heights, strict=True):
+                clean = vals_in_group[np.isfinite(vals_in_group)]
+                if clean.size < 4:
+                    continue
+                q1, q3 = np.percentile(clean, [25, 75])
+                ax.errorbar(
+                    groups.index(g) + i * width,
+                    height,
+                    yerr=[[max(height - q1, 0.0)], [max(q3 - height, 0.0)]],
+                    fmt="none",
+                    ecolor="#333333",
+                    elinewidth=1.0,
+                    capsize=2,
+                    zorder=3,
                 )
 
     ax.set_xticks(x + 0.4 - width / 2)
@@ -258,6 +278,29 @@ def grouped_metric_bars(
     ax.set_ylabel(ylabel)
     ax.set_title(title)
     ax.legend(ncols=min(len(value_cols), 3), fontsize=8)
+    return ax
+
+
+def finish(
+    ax: plt.Axes,
+    *,
+    suptitle: str = "",
+    ncols: int = 1,
+    bottom: float = 0.11,
+) -> plt.Figure:
+    """Lay out a multi-panel figure made from several primitive calls.
+
+    ``grouped_metric_bars`` returns axes so panels can share a figure;
+    this is the other half of that contract, and it keeps the margins in
+    one place instead of every panel script guessing at them.
+    """
+    fig = ax.get_figure()
+    if suptitle:
+        fig.suptitle(suptitle, y=0.995, va="top")
+    fig.subplots_adjust(
+        left=0.08, right=0.98, top=0.90 if suptitle else 0.96, bottom=bottom, wspace=0.28
+    )
+    _ = ncols  # kept for call-site symmetry; margins are uniform today
     return fig
 
 

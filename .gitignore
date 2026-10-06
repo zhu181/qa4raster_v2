@@ -11,6 +11,12 @@ target/
 .cargo-home/
 .rustup-tmp/
 
+# Job logs and generated per-run configs. Long validation runs write a
+# rolling log plus one generated config per year here; both are derived
+# output, and committing them would put multi-gigabyte run transcripts in
+# history. The script that writes them is committed; the output is not.
+logs/
+
 # Python
 .venv/
 venv/
