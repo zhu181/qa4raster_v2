@@ -260,12 +260,45 @@ The FY-3B `beta` column being exactly 1.00000 for every pixel is the
 intended convention — the reference's regression against itself is the
 identity.
 
+### `validate_sat_tcol_2017w01.zarr` was stale until 2026-10-05
+
+The Task 108 kernel fix above landed in commit `43bbd3c` (2026-09-30)
+and was verified against `smap_fy3b_vs_ismn.zarr`. The **sat × sat**
+tcol store was built on 2026-09-29, a day *before* that commit, and was
+never re-run — so it still carried exactly the defect the fix removed:
+
+| `sat_tcol_2017w01.zarr` | before (stale) | after (re-run) |
+|---|---|---|
+| `tcol_snr` minima | **−49.41 / −60.49 / −55.72** | +0.0003 / +0.0000 / +0.0002 |
+| `tcol_err_std` minima | +0.0000 / **−236.38** / **−222.32** | 0.0000 / 0.0000 / 0.0000 |
+| fully-scorable pixels | 76 891 | 20 431 / 1 608 531 (1.27 %) |
+
+Re-running the preset dropped the scorable count by ~4×. That is the
+**same honest-reporting change** described above, not a regression: a
+triple whose estimated error is at least as large as the whole signal is
+not well posed, and the kernel now returns NaN for it instead of a
+negative dB figure presented as an answer. After the re-run the store has
+**zero** negative `snr` values and **zero** negative `err_std` values,
+which is the invariant the fix exists to guarantee.
+
+> ⚠️ **Do not flag a negative `tcol_beta` when auditing these stores.**
+> `beta` is deliberately left as estimated even when the emitted
+> `err_std * beta` is NaN (`crates/rust-core/src/metrics/tcol.rs`,
+> the "beta is left as estimated" comment). Both stores here carry
+> `beta` minima around −2.2e5, and that is correct — only the *scaled*
+> error is NaN-ised.
+
+**Result stores are only as current as their last run.** A kernel fix
+applies to the code, not to already-written zarrs. Re-run a preset
+whenever the kernel changes; the mtime on the store is the only record
+of which build produced it.
+
 ## Expected output zarr paths
 
 | Config | Output zarr |
 |---|---|
-| `convert_smap_l3.json` | `F:/DATA/zarr/smap_spl3smpe_2017_w01.zarr` |
-| `convert_smap_l3_summer.json` | `F:/DATA/zarr/smap_spl3smpe_2017_s27.zarr` |
+| `convert_smap_l3.json` | `F:/DATA/zarr/smap_spl3smpe_2017_w01.zarr` ⚠ dead — see below |
+| `convert_smap_l3_summer.json` | `F:/DATA/zarr/smap_spl3smpe_2017_s27.zarr` ⚠ dead — see below |
 | `convert_fy3b_2010.json` | `F:/DATA/zarr/fy3b_mwri_2017_w01.zarr` |
 | `convert_fy3c_2017.json` | `F:/DATA/zarr/fy3c_mwri_2017_w01.zarr` |
 | `convert_fy3d_2018.json` | `F:/DATA/zarr/fy3d_mwri_20180101.zarr` |
@@ -280,7 +313,33 @@ identity.
 | `presets/convert/fy3b_2017_s27.json` | `F:/DATA/zarr/fy3b_mwri_2017_s27.zarr` |
 | `presets/convert/fy3c_2017_s27.json` | `F:/DATA/zarr/fy3c_mwri_2017_s27.zarr` |
 | `presets/convert/fy3b_2017q3.json` | `F:/DATA/zarr/fy3b_mwri_2017q3.zarr` |
-| `presets/convert/smap_2017q3.json` | `F:/DATA/zarr/smap_spl3smpe_2017q3.zarr` |
+| `presets/convert/smap_2017q3.json` | `tasks/_task131_stores/smap_spl3smpe_2017q3_qa.zarr` ⚠ repointed 2026-10-05 — see below |
+
+> ⚠️ **The SMAP convert step is dead; the SMAP validate step moved
+> (2026-10-06, Task 138).** The two are no longer a pair.
+>
+> *Convert side.* `convert_smap_l3.json` and
+> `convert_smap_l3_summer.json` read `F:/DATA/smap`, the raw granule
+> directory, which **no longer exists** (removed 2026-10-05). Their
+> outputs `smap_spl3smpe_2017_w01.zarr` and `..._s27.zarr` therefore
+> cannot be regenerated. Both stores still exist on disk, and the
+> repointed `smap_2017q3.json` output carries a `_qa` suffix, so
+> nothing clobbers them — but no preset in this directory produces them
+> any more.
+>
+> *Validate side.* All four SMAP-reading validate presets here
+> (`validate_sat_pairwise_2017w01`, `validate_sat_tcol_2017w01`,
+> `validate_smap_ismn`, `validate_smap_fy3b_ismn`) now read
+> `F:/DATA/smap_qa_stores/smap_qa_2017.zarr` with `variable: "sm_am"`,
+> not the `_w01` / `_s27` / `2017q3` stores with `variable: "sm"`.
+> Their `time_range` is unchanged — the yearly merge covers every
+> window they use.
+>
+> The QA store is the per-pass layout and has no `sm` array. That is why
+> the variable changed, and why asking the old preset for `sm` against
+> it is the mismatch class that destroyed
+> `smap_spl3smpe_2017.zarr` on 2026-10-05 — the same trap, stated once
+> here rather than three times per preset.
 
 ## Notes
 

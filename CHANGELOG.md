@@ -6,6 +6,186 @@ and the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed — validate presets read the SMAP QA store, and 2017 is unfrozen
+
+All thirteen validate presets that read a SMAP comparison now read
+`F:/DATA/smap_qa_stores/smap_qa_<year>.zarr` with `variable: "sm_am"`,
+replacing `F:/DATA/zarr/smap_spl3smpe_<year>.zarr` with `variable: "sm"`.
+Those yearly stores were built from raw granules that no longer exist, so
+they were a second source of truth that could be neither rebuilt nor
+re-checked.
+
+`scripts/merge_smap_qa_yearly.py` produces the yearly stores by
+concatenating each year's four QA quarters. It is a concatenation, not a
+conversion: same grid, same arrays, source dtypes kept. It refuses to
+write unless `lat`, `lon`, `gpi` and `land_pixel_id` are **bit-identical**
+across the four quarters, because `align` joins a point reference to a
+raster positionally and only on bit-identical `lat`/`lon`
+(`align/writer.py:81`) — a merge that reordered one pixel would still run
+and still print numbers, paired with the wrong ISMN station. Codec and
+chunk layout are inherited from the sources rather than restated, which
+is the difference between 1.5 GB and 7 GB a year.
+
+AM only, deliberately: it keeps shape ② a **three**-dataset triple
+(ISMN reference, NSMC, SMAP), which is the shape `tcol` is defined over.
+A second `sm_pm` comparison would make it four datasets and silently
+change which pair `tcol` decomposes.
+
+**2017 is no longer frozen.** The QA quarters for 2017 exist, so the
+yearly store destroyed by the 2026-10-05 clobber is rebuildable and
+`ismn_vs_nsmc_smap_2017.json` can be re-run with `scope: "all"` to gain
+the tcol metrics the other four years have. The recorded SMAP medians
+shift — different source, different pixel population — so the existing
+tcol table in `presets/validate/shape2/README.md` is kept as a labelled
+pre-migration baseline, not as current numbers.
+
+`examples/minimal_pairwise.json` and three siblings are deliberately
+untouched: they name `F:/DATA/zarr/smap.zarr`, `ismn.zarr`,
+`soil_moisture` and `F:/DATA/runs/` — schema illustrations for the docs,
+not runnable campaign configs.
+
+### Added — the archive reader is blocked from validation, and why
+
+`F:\DATA\archive` holds 48 published NSMC/FY-3 slices covering every year
+the campaign uses, and none of them can feed a validate run yet. Two
+independent defects, filed as Task 137 rather than fixed here:
+
+- `ArchiveReader.grid` returns `gpis` over the full row-major cross
+  product (6 480 000) but `lons`/`lats` over one axis each (3 600 /
+  1 800); `select_gpis` zips them with `strict=True` and raises
+  `ValueError`. Never caught, because the parity script calls
+  `reader.coordinates()` instead.
+- More fundamentally, `regrid_target_grid` is implemented **only** in
+  `geo_raster_file`. Neither `ArchiveReader` nor the converter regrids,
+  so even with the first defect fixed an archive convert emits a 0.1°
+  global 6 480 000-pixel store rather than the 1 608 531-pixel M09 grid
+  every validate preset needs. `SPEC-archive.md:404` says the regrid
+  remains `convert`'s work; the code does not match the spec, which is
+  flagged rather than silently resolved.
+
+NSMC/FY-3 presets therefore stay on their existing stores.
+
+### Fixed — the convert test step failed in CI on 20 phantom presets
+
+`test_smap_presets.py` is tracked but `presets/*` is git-ignored, so in a
+fresh clone the preset list was non-empty while every file in it was
+absent — two entries were literal paths rather than globs, and
+`sorted([Path(...)])` yields a path whether or not it exists. 20 tests
+failed on files that were never there. The list is now filtered to what
+exists and skips when there is nothing, so a clone skips 26 instead of
+failing 20 and the real tree still runs them. The underlying policy —
+whether CI should be able to check untracked, machine-local presets at
+all — is filed as a follow-up rather than decided here.
+
+### Added — the SMAP QA store family gets tracked presets
+
+The 21 convert configs that built the 8.03 GiB of SMAP QA stores were
+untracked loose JSON on `F:\DATA\smap_qa_stores` plus a git-ignored
+working copy — the only record of a two-day build, and invisible to CI.
+`scripts/gen_smap_qa_quarters.py` now generates 20 quarterly + 1 static
+preset into `presets/convert/smap_qa/`, field for field what actually
+built them, mirroring how `gen_fy3_quarters.py` handles the FY-3
+quarters. `F:/DATA/smap` is gone, so these document the build; they
+cannot currently re-run it.
+
+### Fixed — a convert preset could destroy a store a validate preset reads
+
+Seven SMAP convert presets wrote a path that eleven validate-preset
+reads use, while providing none of the variable those readers ask for.
+The QA per-pass layout (`sm_am` / `sm_pm`) has no `sm` array, and the
+yearly `sm` namespace is read with `variable: "sm"`. This is how
+`smap_spl3smpe_2017.zarr` was destroyed on 2026-10-05; 2018–2021 were one
+run away. All seven now write `_qa` names outside the yearly namespace
+and carry a note explaining the trap.
+
+Two new tests guard the defect class rather than the instance:
+`test_preset_path_collisions.py` fails if any convert preset breaks a
+validate reader, or if two convert presets write one path with
+disagreeing content; `test_smap_presets.py` now covers the new family.
+
+### Fixed — the duplicate 2017 SMAP pair
+
+`presets/convert/smap_2017.json` and
+`presets/convert/smap/smap_spl3smpe_2017.json` were the same preset
+except for `chunk_hint_pixels` (4096 against 256) and both wrote
+`smap_spl3smpe_2017.zarr`, so run order decided the store's chunking.
+The top-level one is marked `[SUPERSEDED]` and writes a distinct name.
+The same shape exists in three FY-3 pairs; filed as a follow-up rather
+than fixed here, since those describe already-built stores.
+
+### Added — triple colocation to the shape ② campaign (ISMN vs NSMC + SMAP)
+
+The five `presets/validate/shape2/` presets (2017–2021) were
+pairwise-only and now request `scope: "all"`, adding **tcol** and
+stability to a three-dataset triple: ISMN as the point reference, NSMC
+and SMAP as the two raster comparisons. 2018–2021 re-run and verified —
+zero negative `tcol_snr`, zero negative `tcol_err_std`, `err_std`
+minimum `0.0000`, and `beta[0]` (the reference) exactly `1.0` or `NaN`.
+
+SNR ranks **smap > nsmc > ismn** in all four years. Most of the 8 079
+sensor rows cannot support a well-posed three-way decomposition
+(1–32 fully scorable per year), which was invisible while the scope was
+pairwise-only; pairwise coverage is unchanged at ~2 100–2 800 rows.
+
+`scope: "all"` is the only value that yields tcol alongside pairwise —
+`scope: "tcol"` drops the pairwise family entirely. The five previously
+documented pairwise medians reproduce to 4 decimal places in the
+re-run stores, so the widening is a lossless superset. The now-inert
+`pairwise` lists were removed from these configs rather than left to
+mislead.
+
+### Fixed — shape ② 2017 is frozen; its SMAP input no longer exists
+
+`ismn_vs_nsmc_smap_2017.json` requests variable `sm` from
+`smap_spl3smpe_2017.zarr`. `presets/convert/smap_2017.json` was rewritten
+for the Task 131 QA work to emit the per-pass AM/PM layout
+(`sm_am` / `sm_pm`) **and writes to that same path**, so the rebuild
+overwrote the yearly store the validate preset depends on. The store is
+now 3 timesteps with no `sm` array, and the raw granule directory
+`F:\DATA\smap` has been removed, so it cannot be rebuilt. The 2017
+result store is left untouched — it is the only surviving record of
+that year. New `presets/validate/shape2/README.md` documents the
+collision; fixing it properly means giving the QA store its own name.
+
+### Removed — probe and regenerable caches from the results directory
+
+Deleted 2.28 GiB from `F:\DATA\zarr\results`: the 30 `*_aligned` align
+caches, `probe_sat_pairwise.zarr` (a probe with no repo reference), and
+two stores superseded by later runs. All 50 real result stores were
+kept, including `smap_qa_2017w01.zarr`, which
+`tasks/task_135_report.py` reads as an in-flight Task 135 result. The
+`smap_qa_2017w01_aligned` cache it also reads is regenerable by
+re-running `examples/from_F_DATA/validate_smap_qa_2017w01.json`.
+
+### Fixed — `ResultReader` could not open a tcol + bootstrap result
+
+`ResultReader.as_xarray()` raised `ValueError: different number of
+dimensions on data and dims: 3 vs 2` on **every** result store carrying
+bootstrap CIs alongside tcol metrics — including
+`smap_fy3b_vs_ismn.zarr`. The `pairwise_cmp` branch filtered
+`*_ci` arrays out of the xarray view; the `tcol_` and `stability_`
+branches did not, so the rank-3 `(pixel, dataset_idx, 2)` CI arrays were
+handed to `xarray.DataArray` with two dims. Both branches now filter
+identically, pinned as **Resolved Decision #7** in
+`SPEC-analysis-reader.md`. CI arrays stay reachable through
+`as_numpy("<full array name>")`, as documented. No public API change.
+
+The gap survived because the suite covered bootstrap *config* mapping
+but never a read-back of a store that actually contains CI arrays;
+`tests/analysis_reader/build_fixtures.py` now builds one
+(`build_tiny_result_with_bootstrap`) and four regression tests cover it.
+
+### Fixed — `sat_tcol_2017w01.zarr` predated the Task 108 tcol fix
+
+The satellite × satellite tcol result store was written 2026-09-29, a
+day before the Task 108 kernel fix (`43bbd3c`, 2026-09-30), and was
+never re-run — so it still carried the exact defect that fix removed:
+negative `tcol_snr` (to −60.5) and negative `tcol_err_std` (to −236.4).
+Re-running the preset drops fully-scorable pixels from 76 891 to
+**20 431 / 1 608 531**; the store now has zero negative `snr` and zero
+negative `err_std` values. A kernel fix applies to code, not to
+already-written zarrs.
+
 ### Phase 8 complete — `align` spatial identity (ADR-0036)
 
 `align` rev C landed. The satellite × ISMN point-reference path now

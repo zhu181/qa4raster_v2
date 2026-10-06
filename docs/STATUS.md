@@ -28,11 +28,19 @@ trusted-publisher configuration.
 > **SMAP is converted and in the campaign's corner.** 20 quarterly QA
 > stores (8.03 GiB) + a static store were built from the real 1 114 GiB
 > of SMAP granules and validated end-to-end (NSMC vs SMAP AM/PM, 2017
-> W01). The raw granules live only on `F:\DATA\smap`; SMAP is **not yet
-> in the `tools/archive` pipeline** (adding it needs a `hdf5_ease`
-> decoder, a `smap.py` product module, and a second grid kind — an
-> "ask first" item per `SPEC-archive.md` § 639, and out of scope this
-> session). See `tasks/review-open-work.md`.
+> W01). SMAP is **not yet in the `tools/archive` pipeline** (adding it
+> needs a `hdf5_ease` decoder, a `smap.py` product module, and a second
+> grid kind — an "ask first" item per `SPEC-archive.md` § 639). See
+> `tasks/review-open-work.md`.
+>
+> ⚠️ **The SMAP raw is gone (observed 2026-10-05).** `F:\DATA\smap` no
+> longer exists. The 8.03 GiB of QA stores under `F:\DATA\smap_qa_stores`
+> (and the 49 quarterly copies in `tasks/_task131_stores/`) are
+> therefore **unregenerable today** — not "unregenerable once the raw is
+> removed", which is what the retention note below used to say. This
+> also cost the shape ② 2017 campaign year; see
+> `presets/validate/shape2/README.md` § "2017 cannot be re-run".
+
 
 **Read this before trusting any test count below:** the per-metric
 reference package `crates/ref-tests/references/` (import name
@@ -43,7 +51,8 @@ those tests were in fact *failing* until 2026-09-25, having been broken
 since they were written. **That is now fixed** (Task 55): the package is
 a `dev`-extra dependency with a path source, its suite is in `testpaths`
 and in an explicit CI step, and the root `uv run pytest` therefore
-collects it (**465** today; 381 at the time of Task 55, 316 before).
+collects it (**469** today; 465 before Task 132; 381 at the time of
+Task 55, 316 before).
 The package had never actually
 been installable — its `build-backend` named `hatchling` instead of
 `hatchling.build` — which is why it had only ever existed as a
@@ -78,7 +87,7 @@ Full review with measurements in
 closing dispositions are in its § "Dispositions after the closing pass".
 
 - **Task 89** (campaign summary) — **`[DONE]`**. All eight criteria met;
-  suites re-verified green (465 root / 545 convert).
+  suites re-verified green (469 root / 545 convert).
 - **Task 97** (`VARIABLE_CODES`) — still `[PENDING]`, genuinely blocked
   on an external reference for `sweq`/`tsf`/`su`. Premise re-measured
   and exact (492/127/73 files).
@@ -110,13 +119,144 @@ decisions, recorded so they are not re-litigated:
    agreement remains.
 2. **SMAP will never enter `tools/archive`** — a scope decision, not a
    deferral. The 8.03 GiB of SMAP stores are a **terminal derived
-   artefact**: the 1 114 GiB of raw granules on `F:\DATA\smap` is their
-   only source, and there is no regeneration path once it is removed.
+   artefact**. As of 2026-10-05 this is no longer hypothetical: the raw
+   granule directory `F:\DATA\smap` **has been removed**, so the stores
+   have no source and no regeneration path *today*. The surviving NSMC
+   / FY-3 raw (`F:\DATA\Data_separate_files_header_…`, 41.38 GiB) is a
+   different matter — see #1.
 
-These are **not symmetric**, and a future `F:` retirement must not treat
-them as such: NSMC/FY-3 lost its raw *with* an archive as successor;
-SMAP retains its raw with *no* successor by design. Full write-up:
-`tasks/review-open-work.md` Finding 1.
+These were **not symmetric** while both raws existed, and the asymmetry
+has now partly resolved against SMAP: NSMC/FY-3 lost its raw *with* an
+archive as successor, whereas SMAP's raw is gone with **no** successor.
+Full write-up: `tasks/review-open-work.md` Finding 1.
+
+## Validation results: shape ② now carries tcol (2026-10-05)
+
+The five `presets/validate/shape2/` presets (ISMN reference vs NSMC +
+SMAP, 2017–2021) were pairwise-only. They now run `scope: "all"`, which
+adds **triple colocation** and stability alongside the pairwise family.
+2018–2021 were re-run and verified: zero negative `tcol_snr`, zero
+negative `tcol_err_std`, `beta[0]` exactly `1.0` or `NaN`. The five
+previously-documented pairwise medians reproduce to 4 dp, so the
+widening is a lossless superset.
+
+**2017 could not be re-run** and is frozen pairwise-only: its SMAP
+input, `smap_spl3smpe_2017.zarr`, was overwritten by the Task 131 QA
+rebuild into the per-pass AM/PM layout and no longer has an `sm`
+variable, and the raw is gone. Details and the path-collision that
+caused it: `presets/validate/shape2/README.md`.
+
+> **Superseded 2026-10-06.** The 2017 freeze is **lifted**. The convert
+> presets no longer write the yearly namespace, and the 2017 *quarterly*
+> QA stores exist, so the yearly store is rebuildable from them. See
+> "Validate presets migrated to the SMAP QA store" below.
+
+## Validate presets migrated to the SMAP QA store (2026-10-06)
+
+All thirteen validate presets reading a SMAP comparison now read
+`F:/DATA/smap_qa_stores/smap_qa_<year>.zarr` with `variable: "sm_am"`.
+The stores they left — `F:/DATA/zarr/smap_spl3smpe_<year>.zarr` — were
+built from raw granules that no longer exist, so they could be neither
+rebuilt nor re-checked: a second source of truth with no way to audit
+it.
+
+`scripts/merge_smap_qa_yearly.py` produces the yearly face of the
+quarterly QA family by concatenating each year's four quarters, so the
+campaign keeps its annual shape. Five stores built: 2017 T=365, 2018
+T=365, 2019 T=332, 2020 T=366, 2021 T=365, ~1.5 GB each. It is a
+concatenation, not a conversion — same grid, same arrays, source dtypes
+kept.
+
+**Two properties are not negotiable**, and both are tested:
+
+- The pixel axis is verified **bit-for-bit** across quarters. `align`
+  joins a point reference to a raster *positionally*, and only on
+  bit-identical `lat`/`lon` (`align/writer.py:81`). A merge that
+  reordered one pixel would still run and still print numbers, paired
+  with the wrong ISMN station.
+- Codec and chunk layout are **inherited** from the sources, not
+  restated. Restating them wrong cost one build: an uncompressed first
+  attempt produced 264 218 chunk files and 7 GB a year against the
+  25 158 files and 1.5 GB the sources use.
+
+**AM only**, by decision: it keeps shape ② a three-dataset triple
+(ISMN reference, NSMC, SMAP), the shape `tcol` is defined over. A second
+`sm_pm` comparison would make it four datasets and silently change which
+pair `tcol` decomposes.
+
+**Every recorded SMAP median is now stale** and will move — different
+source, different pixel population. The shape ② tcol table is kept as a
+labelled pre-migration baseline; the five shape ② years have not been
+re-run yet.
+
+## The NSMC/FY-3 half of the migration is blocked (2026-10-06)
+
+`F:\DATA\archive` holds 48 published slices covering every NSMC and FY-3
+year the campaign uses, and **none can feed a validate run yet**. Filed
+as Task 137 rather than fixed here.
+
+- `ArchiveReader.grid` builds `gpis` over the full 6 480 000-pixel cross
+  product but `lons`/`lats` over one axis each, and `select_gpis` zips
+  them with `strict=True` → `ValueError`. Reproduced by driving the real
+  convert CLI. Never caught: the parity script calls
+  `reader.coordinates()`, which is correct, and nothing else has run the
+  archive through `convert`.
+- More fundamentally, `regrid_target_grid` is implemented **only** in
+  `geo_raster_file`. Neither `ArchiveReader` nor the converter regrids.
+  Even with the first defect fixed, an archive convert emits a 0.1°
+  global 6 480 000-pixel store rather than the 1 608 531-pixel M09 land
+  grid every validate preset requires. `SPEC-archive.md:404` states the
+  regrid remains `convert`'s work and "the archive changes nothing about
+  it" — **the code does not match the spec.** Flagged rather than
+  silently resolved, per AGENTS.md.
+
+NSMC/FY-3 presets therefore stay on `F:/DATA/zarr/<prod>_<year>.zarr`.
+Those stores work; they are simply not yet rebuildable from the archive.
+Fixing this is a `pub` surface change either way (Option A extends one
+reader, Option B moves shared code and must keep existing outputs
+bit-identical), so it needs an owner decision.
+
+> **A result zarr records only which build wrote it.** A kernel fix
+> changes code, not stores already on disk, and nothing in the pipeline
+> enforced re-running the affected presets — `sat_tcol_2017w01.zarr`
+> sat for a day holding the exact negative-SNR defect Task 108 had
+> fixed. Check a store's mtime against the fix date before trusting it.
+
+## Presets: SMAP QA tracked, and the yearly-namespace trap closed (2026-10-05)
+
+Two things about the SMAP presets were true and were not written down
+anywhere.
+
+**The QA store family's definition was untracked.** The 21 convert
+configs that built the 8.03 GiB of SMAP QA stores lived as loose JSON on
+`F:\DATA\smap_qa_stores` plus a git-ignored working copy — the only
+record of the build, invisible to CI. They are now generated by
+`scripts/gen_smap_qa_quarters.py` into `presets/convert/smap_qa/` and
+covered by tests.
+
+**Seven convert presets could destroy a store a validate preset reads.**
+They wrote the yearly `sm` namespace (`smap_spl3smpe_<year>.zarr`,
+eleven validate-preset reads) while providing only the per-pass QA
+layout, which has no `sm` array. That is what destroyed 2017; 2018–2021
+were one run away. All seven now write `_qa` names outside the yearly
+namespace. `tools/convert/tests/test_preset_path_collisions.py` fails if
+the pattern returns, for any dataset. The same test found **three
+content-conflicting pairs in the FY-3 family** — filed as Task 135, not
+fixed, because they describe already-built stores.
+
+> ⚠️ **`presets/` is git-ignored** (`.gitignore:74`, deliberately — the
+> configs carry absolute machine paths), so none of the above is durable
+> in git and CI cannot check it. This is also why the QA build's
+> definition was untracked to begin with. Measured while fixing the
+> preset tests: a fresh clone has zero presets, and the tracked
+> `test_smap_presets.py` was **failing 20 tests** against files that
+> were never there. That is now fixed (the list no longer contains
+> phantom entries and skips when empty), but the policy question — should
+> CI be able to check these presets, and where should the durable copy
+> live — is filed as Task 136 and is **not** decided here. Treat the 21
+> generated QA presets and the 7 repointed ones as living in this
+> working tree only.
+
 
 ## What ships in v1
 
@@ -148,20 +288,20 @@ previous table (2026-09-25) is superseded. `pytest tests/` **includes**
 `tests/analysis_reader/` and `tests/scripts/`, so those rows are
 subsets, not additions. The root `testpaths` set is
 `tests/ + pyo3 + ref-tests/python + ref-tests/references`
-(325 + 43 + 27 + 70 = 465) — it is what CI's pytest steps sum to.
+(329 + 43 + 27 + 70 = 469) — it is what CI's pytest steps sum to.
 
 | Suite                                                | Tests  | Note |
 |------------------------------------------------------|--------|------|
 | `cargo test --workspace --exclude pyo3-bindings`      | ~160 across binaries | Streaming RSS bounded; `pyo3-bindings` needs the Python DLL on `PATH` (see note below) |
-| `pytest tests/`                                       | 325    | align + nearest_indices + analysis_reader + scripts + preprocess |
+| `pytest tests/`                                       | 329    | align + nearest_indices + analysis_reader + scripts + preprocess |
 | `pytest tests/align/`                                 | 123    | Includes the rev-C spatial-identity suite |
-| `pytest tests/analysis_reader/`                       | 127    | Subset of the 325 above |
-| `pytest tests/scripts/`                               | 5      | Subset of the 325 above |
+| `pytest tests/analysis_reader/`                       | 131    | Subset of the 329 above |
+| `pytest tests/scripts/`                               | 5      | Subset of the 329 above |
 | `pytest crates/pyo3-bindings/tests/`                  | 43     | One test per public surface element + concurrency smoke + error mapping |
 | `pytest crates/ref-tests/python/`                     | 27, no skips | Matching equivalence + schema compat + sparse e2e + pipeline e2e |
 | `pytest crates/ref-tests/references/tests/`           | 70     | Per-metric simpler-Python references, wired in by Task 55 |
 | `pytest tools/convert/tests/`                         | **545**| Runs locally: `uv run --directory tools/convert --no-sync pytest tests/`. Grew from 88 through the Phase 11 dtype/flag/pass/static/unreadable work |
-| **`uv run pytest` (root, `testpaths`)**               | **465**| 325 + 43 + 27 + 70. This is what CI's pytest steps sum to |
+| **`uv run pytest` (root, `testpaths`)**               | **469**| 329 + 43 + 27 + 70. This is what CI's pytest steps sum to |
 
 Local reproducer commands (Windows):
 
@@ -172,13 +312,13 @@ cargo clippy --workspace --exclude pyo3-bindings -D warnings
 cargo fmt --all --check
 
 # Python
-uv run pytest                                     # 465 tests (CI's set)
-uv run pytest tests/                              # 325
+uv run pytest                                     # 469 tests (CI's set)
+uv run pytest tests/                              # 329
 uv run pytest tests/align/                        # 123
 uv run pytest crates/pyo3-bindings/tests/         # 43
 uv run pytest crates/ref-tests/python/            # 27
 uv run pytest crates/ref-tests/references/tests/  # 70
-uv run pytest tests/analysis_reader/              # 127
+uv run pytest tests/analysis_reader/              # 131
 uv run pytest tests/scripts/                      # 5
 
 # Separate tool with its own venv

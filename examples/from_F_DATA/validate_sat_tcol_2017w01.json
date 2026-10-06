@@ -14,8 +14,8 @@
     },
     {
       "short_name": "smap",
-      "dataset_zarr": "F:/DATA/zarr/smap_spl3smpe_2017_w01.zarr",
-      "variable": "sm",
+      "dataset_zarr": "F:/DATA/smap_qa_stores/smap_qa_2017.zarr",
+      "variable": "sm_am",
       "window_hours": 24.0
     }
   ],
@@ -23,6 +23,9 @@
     "scope": "tcol",
     "tcol": true
   },
-  "time_range": ["2017-01-01", "2017-01-07"],
+  "time_range": [
+    "2017-01-01",
+    "2017-01-07"
+  ],
   "output": "F:/DATA/zarr/results/sat_tcol_2017w01.zarr"
 }

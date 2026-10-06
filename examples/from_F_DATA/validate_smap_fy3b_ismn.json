@@ -8,8 +8,8 @@
   "comparisons": [
     {
       "short_name": "smap",
-      "dataset_zarr": "F:/DATA/zarr/smap_spl3smpe_2017q3.zarr",
-      "variable": "sm",
+      "dataset_zarr": "F:/DATA/smap_qa_stores/smap_qa_2017.zarr",
+      "variable": "sm_am",
       "window_hours": 24.0
     },
     {
@@ -28,6 +28,9 @@
       "method": "percentile"
     }
   },
-  "time_range": ["2017-07-01", "2017-09-30"],
+  "time_range": [
+    "2017-07-01",
+    "2017-09-30"
+  ],
   "output": "F:/DATA/zarr/results/smap_fy3b_vs_ismn.zarr"
 }
