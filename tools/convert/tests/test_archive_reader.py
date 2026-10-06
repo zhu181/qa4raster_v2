@@ -331,14 +331,20 @@ def test_coordinates_matches_the_full_grid_without_building_it(tmp_path) -> None
     It is what a caller should use, so it needs to be provably
     equivalent to indexing the full grid -- otherwise a caller trading
     speed for a subset silently gets different coordinates.
+
+    Indexed per-point (`grid.lons[g]`), not per-axis. `GridInfo` requires
+    the three sequences to be equal-length and index-aligned, and
+    `select_gpis` zips them with `strict=True`; `ArchiveReader` used to
+    build `lons`/`lats` over one axis each, which is what this assertion
+    once encoded. See ADR-0049 and Task 137.
     """
     reader = _reader(_build_slice(tmp_path))
     gpi = [0, NLON, 2 * NLON + 1, (NLAT - 1) * NLON + NLON - 1]
     lons, lats = reader.coordinates(gpi)
 
     grid = reader.grid
-    assert lons == [grid.lons[g % NLON] for g in gpi]
-    assert lats == [grid.lats[g // NLON] for g in gpi]
+    assert lons == [grid.lons[g] for g in gpi]
+    assert lats == [grid.lats[g] for g in gpi]
 
 
 def test_grid_is_the_slice_own_grid_on_the_shared_gpi_convention(tmp_path) -> None:
@@ -353,9 +359,13 @@ def test_grid_is_the_slice_own_grid_on_the_shared_gpi_convention(tmp_path) -> No
     assert len(grid.gpis) == NLAT * NLON
     assert grid.gpis[0] == 0
     assert grid.gpis[NLON] == NLON  # first column of row 1
+    # One entry per grid point, in row-major order: index `i` is
+    # (row = i // NLON, col = i % NLON).
+    assert len(grid.gpis) == len(grid.lons) == len(grid.lats)
     assert grid.lons[0] == pytest.approx(-180.0)
+    assert grid.lons[1] == pytest.approx(-179.9)  # column 1 of row 0
     assert grid.lats[0] == pytest.approx(90.0)
-    assert grid.lats[1] == pytest.approx(89.9)
+    assert grid.lats[NLON] == pytest.approx(89.9)  # column 0 of row 1
 
 
 def test_values_come_back_exactly_as_stored(tmp_path) -> None:

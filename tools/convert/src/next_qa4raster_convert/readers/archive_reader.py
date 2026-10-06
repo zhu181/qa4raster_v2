@@ -80,6 +80,26 @@ class _ArchiveGrid:
         return self.nlat * self.nlon
 
 
+def _index_range(lo: float, hi: float, origin: float, step: float, size: int) -> list[int]:
+    """Indices ``i`` in ``[0, size)`` with ``lo <= origin + i*step <= hi``.
+
+    Works for either sign of ``step``: the two indices are solved and then
+    ordered, rather than assuming the axis runs upward. An axis with a
+    negative step is not hypothetical -- the archive's latitude axis is
+    ``lat0 = 90``, ``dlat = -0.1`` -- and a ``min``/``max`` implementation
+    over the endpoints inverts on it, yielding an empty selection that is
+    indistinguishable from a genuinely empty bbox.
+
+    Bounds are inclusive at both ends, matching the filter this replaces.
+    """
+    if step == 0 or size <= 0:
+        return []
+    lo_i, hi_i = sorted(((lo - origin) / step, (hi - origin) / step))
+    start = max(0, int(np.ceil(lo_i - 1e-9)))
+    stop = min(size - 1, int(np.floor(hi_i + 1e-9)))
+    return list(range(start, stop + 1))
+
+
 def _fail(message: str, detail: str = "") -> ReaderError:
     """Build a `ReaderError` with the context folded into the message.
 
@@ -252,12 +272,45 @@ class ArchiveReader(BaseReader):
             self._grid_info = self._build_grid_info()
         return self._grid_info
 
+    def select(self, bbox: list[float]) -> tuple[list[int], list[float], list[float]]:
+        """``(gpis, lons, lats)`` for the grid points inside ``bbox``.
+
+        **This is the method conversion uses.** :attr:`grid` answers "every
+        grid point on the globe", which for a real NSMC/FY-3 slice is
+        6 480 000 of them; `convert` wants the ~1.6 M inside a bbox, and
+        for every shipped preset that bbox is the land mask. Deriving the
+        index ranges arithmetically makes the cost proportional to what is
+        selected rather than to the whole grid.
+
+        Implemented in terms of :meth:`coordinates`, so the numbers come
+        from the same place a subset read would get them.
+
+        The sign of ``dlat`` is handled by solving the index range rather
+        than assuming north-up: a grid built as ``min``/``max`` of the two
+        endpoints would invert on ``dlat = -0.1`` -- which is what the
+        archive uses -- and return nothing, presenting as an empty region
+        rather than as a bug.
+        """
+        south, west, north, east = (float(v) for v in bbox)
+        g = self._grid
+
+        rows = _index_range(south, north, g.lat0, g.dlat, g.nlat)
+        cols = _index_range(west, east, g.lon0, g.dlon, g.nlon)
+        if not rows or not cols:
+            return [], [], []
+
+        # Row-major, `gpi = row * nlon + col`, ascending -- the same order
+        # `coordinates` and `read` expect.
+        gpis = [r * g.nlon + c for r in rows for c in cols]
+        lons, lats = self.coordinates(gpis)
+        return gpis, lons, lats
+
     def coordinates(self, gpis: list[int]) -> tuple[list[float], list[float]]:
         """``(lons, lats)`` for ``gpis`` alone, without building the grid.
 
-        The subset form of :attr:`grid`, and what a caller converting to
-        a 1.6-million-pixel SMAP grid actually wants: two lists of the
-        requested size rather than a list of every pixel on the globe.
+        The subset form of :attr:`grid`, and the single coordinate path:
+        :meth:`select` is implemented on top of it, so a caller trading
+        speed for a subset and a caller selecting a bbox cannot disagree.
         """
         g = self._grid
         return (
@@ -266,11 +319,29 @@ class ArchiveReader(BaseReader):
         )
 
     def _build_grid_info(self) -> GridInfo:
-        rows = np.arange(self._grid.nlat, dtype=np.int64)
-        cols = np.arange(self._grid.nlon, dtype=np.int64)
-        lats = (self._grid.lat0 + rows * self._grid.dlat).tolist()
-        lons = (self._grid.lon0 + cols * self._grid.dlon).tolist()
-        gpis = (rows[:, None] * self._grid.nlon + cols[None, :]).reshape(-1).tolist()
+        """Every grid point, on the shared ``gpi = row * nlon + col`` order.
+
+        The three sequences are index-aligned and equal-length, because
+        `GridInfo` now requires it and `select_gpis` zips them with
+        ``strict=True``. They were not: ``gpis`` covered the full cross
+        product while ``lons``/``lats`` were built over one axis each,
+        which raised ``ValueError: zip() argument 3 is shorter than
+        arguments 1-2`` on every real slice (Task 137).
+
+        Correcting it makes ``grid`` expensive -- three lists of 6 480 000
+        entries for a real slice -- which is exactly why conversion calls
+        :meth:`select` instead. This property stays the honest answer to
+        "every grid point" and is documented as the expensive path.
+        """
+        grid = self._grid
+        lats_axis = grid.lat0 + np.arange(grid.nlat, dtype=np.float64) * grid.dlat
+        lons_axis = grid.lon0 + np.arange(grid.nlon, dtype=np.float64) * grid.dlon
+        # Row-major: row 0's whole axis of lons, then row 1's, and so on.
+        lons = np.tile(lons_axis, grid.nlat).tolist()
+        lats = np.repeat(lats_axis, grid.nlon).tolist()
+        rows = np.arange(grid.nlat, dtype=np.int64)
+        cols = np.arange(grid.nlon, dtype=np.int64)
+        gpis = (rows[:, None] * grid.nlon + cols[None, :]).reshape(-1).tolist()
         return GridInfo(gpis=gpis, lons=lons, lats=lats)
 
     def read(

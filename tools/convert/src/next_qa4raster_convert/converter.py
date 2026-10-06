@@ -146,27 +146,27 @@ def _readers() -> dict[str, type]:
 
 
 def select_gpis(reader: Any, bbox: list[float]) -> tuple[list[int], list[float], list[float]]:
-    """Return (gpi, lon, lat) ordered lists for points inside the bbox."""
-    south, west, north, east = bbox
-    grid = reader.grid
-    gpis: list[int] = []
-    lons: list[float] = []
-    lats: list[float] = []
-    for g, lon, lat in zip(grid.gpis, grid.lons, grid.lats, strict=True):
-        if south <= lat <= north and west <= lon <= east:
-            gpis.append(int(g))
-            lons.append(float(lon))
-            lats.append(float(lat))
-    return gpis, lons, lats
+    """Return (gpi, lon, lat) ordered lists for points inside the bbox.
+
+    A thin adapter over ``reader.select(bbox)`` (ADR-0049). The bbox
+    arithmetic lives in the reader, because only the reader knows its
+    grid's geometry -- and a reader over a 0.1 deg global grid must not
+    have to enumerate 6 480 000 points to answer a question about the
+    ~1.6 M inside the bbox.
+
+    ``BaseReader.select`` defaults to enumerating ``grid``, so every
+    reader that has not overridden it keeps its previous behaviour. The
+    override is worth a reader only when its grid is the globe and its
+    bbox is not, which is the archive and nothing else today.
+    """
+    return reader.select(bbox)
 
 
 #: Suffix marking a quality annotation of a data variable.
 _FLAG_SUFFIX = "_flag"
 
 
-def _is_flag_array(
-    name: str, data_names: set[str], kinds: dict[str, str] | None = None
-) -> bool:
+def _is_flag_array(name: str, data_names: set[str], kinds: dict[str, str] | None = None) -> bool:
     """Is ``name`` a bitfield, rather than a measurement?
 
     **The reader's answer wins.** A reader built from the config knows
@@ -640,9 +640,7 @@ def _read_back(output: Path, config: ConvertConfig) -> ConvertedData:
     values = {}
     flags = {}
     array_names = [
-        n
-        for n in root.array_keys()
-        if n not in {"time", "lat", "lon", "gpi", "land_pixel_id"}
+        n for n in root.array_keys() if n not in {"time", "lat", "lon", "gpi", "land_pixel_id"}
     ]
     data_names = {n for n in array_names if not n.endswith(_FLAG_SUFFIX)}
     for name in array_names:

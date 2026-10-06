@@ -119,7 +119,40 @@ class BaseReader(abc.ABC):
     @property
     @abc.abstractmethod
     def grid(self) -> GridInfo:
-        """Static description of the grid covered by this reader."""
+        """Static description of the grid covered by this reader.
+
+        `gpis`, `lons` and `lats` are index-aligned and equal-length --
+        one entry per grid point. `GridInfo` rejects anything else.
+
+        That makes `grid` safe to zip, but **not** necessarily cheap: a
+        reader over a 0.1 deg global grid has 6 480 000 points to
+        materialise. Conversion should not use this. It selects a bbox,
+        so it calls :meth:`select`, whose default here enumerates `grid`
+        and whose readers override it to compute the selection from the
+        grid description instead. See ADR-0049.
+        """
+
+    def select(self, bbox: list[float]) -> tuple[list[int], list[float], list[float]]:
+        """Return ``(gpis, lons, lats)`` for the grid points inside ``bbox``.
+
+        ``bbox`` is ``[south, west, north, east]``.
+
+        The default enumerates :attr:`grid`. That is correct, and cheap
+        for a reader whose grid *is* its point list -- ISMN has one
+        station per gpi -- so overriding this is only worthwhile for a
+        reader whose grid is the globe and whose bbox is not.
+        """
+        south, west, north, east = bbox
+        gpis: list[int] = []
+        lons: list[float] = []
+        lats: list[float] = []
+        grid = self.grid
+        for g, lon, lat in zip(grid.gpis, grid.lons, grid.lats, strict=True):
+            if south <= lat <= north and west <= lon <= east:
+                gpis.append(int(g))
+                lons.append(float(lon))
+                lats.append(float(lat))
+        return gpis, lons, lats
 
     # -- reading -------------------------------------------------------------
 

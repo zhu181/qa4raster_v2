@@ -28,6 +28,29 @@ class GridInfo:
         self.lons = list(self.lons)
         self.lats = list(self.lats)
 
+        # The three sequences are index-aligned: one entry per grid point.
+        # `converter.select_gpis` zips them with `strict=True`, so a
+        # mismatch is not a subtle wrong answer -- it is a crash inside
+        # convert, several layers from whoever built this.
+        #
+        # `ArchiveReader` shipped exactly that: `gpis` over the full
+        # row-major cross product, `lons`/`lats` over one axis each. It
+        # survived because nothing validated the invariant here, and the
+        # only test exercising that reader read `coordinates()` rather
+        # than `grid`. Rejecting it at construction turns a runtime
+        # `zip()` error into an error at the mistake. See ADR-0049.
+        sizes = {
+            "gpis": len(self.gpis),
+            "lons": len(self.lons),
+            "lats": len(self.lats),
+        }
+        if len(set(sizes.values())) > 1:
+            detail = ", ".join(f"{name}={n}" for name, n in sizes.items())
+            raise ValueError(
+                f"GridInfo sequences must be the same length and index-aligned "
+                f"(one entry per grid point); got {detail}"
+            )
+
     def is_empty(self) -> bool:
         return len(self.gpis) == 0
 
