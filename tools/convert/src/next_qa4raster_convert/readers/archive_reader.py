@@ -59,6 +59,11 @@ OBS_ARRAY = "obs"
 SIDECAR_DIR = ".q4r"
 MANIFEST_NAME = "manifest.json"
 
+#: The only regrid target this reader knows how to serve, matching
+#: `geo_raster_file`. Spelled as a constant here so the two readers cannot
+#: drift apart on a string literal.
+SMAP_GRID_NAME = "smap_9km_ease_grid_2"
+
 #: Grid kinds this reader can interpret. Anything else is a geometry
 #: it does not understand, and guessing one would put the wrong pixels
 #: at the wrong coordinates.
@@ -78,6 +83,40 @@ class _ArchiveGrid:
     @property
     def size(self) -> int:
         return self.nlat * self.nlon
+
+
+def _optional_float(value: Any) -> float | None:
+    """``None`` for absent *or null* — the two mean the same here.
+
+    `geo_raster_file` distinguishes "key not present" (fall back to a
+    default) from "key present and null" (no fill at all). For the archive
+    there is no default worth inheriting, so both are no-op, and a preset
+    that spells out `fill_value: null` gets what it asked for.
+    """
+    if value is None:
+        return None
+    return float(value)
+
+
+def _optional_range(value: Any) -> tuple[float, float] | None:
+    if not value or len(value) != 2:
+        return None
+    lo, hi = float(value[0]), float(value[1])
+    return (lo, hi) if lo <= hi else (hi, lo)
+
+
+def _regrid_target(value: Any) -> str | None:
+    if value is None:
+        return None
+    name = str(value)
+    if name != SMAP_GRID_NAME:
+        # Silently ignoring an unknown target would produce a store on the
+        # wrong grid that still looks like a successful convert.
+        raise ReaderError(
+            "archive reader: unsupported regrid_target_grid",
+            detail=f"requested={name!r}; supported={SMAP_GRID_NAME!r}",
+        )
+    return name
 
 
 def _index_range(lo: float, hi: float, origin: float, step: float, size: int) -> list[int]:
@@ -153,6 +192,13 @@ class ArchiveReader(BaseReader):
         self._pass = self._group.attrs.get(_ATTR_PASS)
         self._time_ns = self._read_time_axis()
         self._variables = self._discover_variables()
+
+        # Parity options, mirroring `geo_raster_file`. Neither has a
+        # default: the archive never makes a decision, so a preset that
+        # does not ask for normalisation gets the slice's values untouched.
+        self._fill_value = _optional_float(options.get("fill_value"))
+        self._valid_range = _optional_range(options.get("valid_range"))
+        self._regrid_target = _regrid_target(options.get("regrid_target_grid"))
 
     # -- opening -------------------------------------------------------------
 
@@ -295,7 +341,16 @@ class ArchiveReader(BaseReader):
         endpoints would invert on ``dlat = -0.1`` -- which is what the
         archive uses -- and return nothing, presenting as an empty region
         rather than as a bug.
+
+        **Only for the slice's own grid.** With a regrid armed, the
+        reported grid is the 1 608 531 M09 land pixels, which is not a
+        regular lat/lon lattice this arithmetic could index into -- and the
+        cost is already proportional to the answer, so enumeration is both
+        correct and cheap. The default in `BaseReader` does exactly that.
         """
+        if self._regrid_target is not None:
+            return super().select(bbox)
+
         south, west, north, east = (float(v) for v in bbox)
         g = self._grid
 
@@ -336,20 +391,40 @@ class ArchiveReader(BaseReader):
         )
 
     def _build_grid_info(self) -> GridInfo:
-        """Every grid point, on the shared ``gpi = row * nlon + col`` order.
+        """The grid this reader *reports*, which depends on the regrid.
 
-        The three sequences are index-aligned and equal-length, because
-        `GridInfo` now requires it and `select_gpis` zips them with
-        ``strict=True``. They were not: ``gpis`` covered the full cross
-        product while ``lons``/``lats`` were built over one axis each,
-        which raised ``ValueError: zip() argument 3 is shorter than
-        arguments 1-2`` on every real slice (Task 137).
+        Unarmed, it is every point of the slice's own 0.1 deg grid, on the
+        shared ``gpi = row * nlon + col`` order. The three sequences are
+        index-aligned and equal-length, because `GridInfo` requires it and
+        `select_gpis` zips them with ``strict=True``. They were not:
+        ``gpis`` covered the full cross product while ``lons``/``lats`` were
+        built over one axis each, which raised ``ValueError: zip() argument
+        3 is shorter than arguments 1-2`` on every real slice (Task 137).
 
-        Correcting it makes ``grid`` expensive -- three lists of 6 480 000
+        Correcting it makes this expensive -- three lists of 6 480 000
         entries for a real slice -- which is exactly why conversion calls
         :meth:`select` instead. This property stays the honest answer to
         "every grid point" and is documented as the expensive path.
+
+        **Armed, it is the destination instead**: the 1 608 531 M09 land
+        pixels. That is not a convenience, it is what the converter's
+        contract requires. ``converter.select_gpis`` asks the reader which
+        points to convert, so a reader that regridded but still reported its
+        source grid would hand back 6 480 000 source coordinates, the
+        sparse store's N axis would be wrong, and `align`'s grid-equality
+        check would fail against every other dataset. This mirrors
+        `geo_raster_file` exactly.
         """
+        if self._regrid_target == SMAP_GRID_NAME:
+            from ..grids.smap_grid import land_pixel_ids, land_pixel_lat_lon
+
+            dst_lat, dst_lon = land_pixel_lat_lon()
+            return GridInfo(
+                gpis=land_pixel_ids.tolist(),
+                lons=dst_lon.tolist(),
+                lats=dst_lat.tolist(),
+            )
+
         grid = self._grid
         lats_axis = grid.lat0 + (np.arange(grid.nlat, dtype=np.float64) + 0.5) * grid.dlat
         lons_axis = grid.lon0 + (np.arange(grid.nlon, dtype=np.float64) + 0.5) * grid.dlon
@@ -360,6 +435,21 @@ class ArchiveReader(BaseReader):
         cols = np.arange(grid.nlon, dtype=np.int64)
         gpis = (rows[:, None] * grid.nlon + cols[None, :]).reshape(-1).tolist()
         return GridInfo(gpis=gpis, lons=lons, lats=lats)
+
+    def _source_axes(self) -> tuple[np.ndarray, np.ndarray]:
+        """``(src_lat, src_lon)`` for :func:`bilinear_regrid`, as centres.
+
+        ``bilinear_regrid`` derives its pixel spacing from
+        ``src_lat[0] - src_lat[1]`` and needs north-to-south lat, which is
+        what ``dlat = -0.1`` gives. The ``+ 0.5`` is the same pixel-centre
+        convention :meth:`coordinates` uses (defect 3): these must be
+        centres or the regrid samples half a cell off, which shows up only
+        as a small systematic bias rather than as a failure.
+        """
+        g = self._grid
+        lat = g.lat0 + (np.arange(g.nlat, dtype=np.float64) + 0.5) * g.dlat
+        lon = g.lon0 + (np.arange(g.nlon, dtype=np.float64) + 0.5) * g.dlon
+        return lat, lon
 
     def read(
         self,
@@ -377,6 +467,9 @@ class ArchiveReader(BaseReader):
         it is the same one: the archive never reinterprets a sentinel,
         so its job survives the move here.
         """
+        if self._regrid_target is not None:
+            return self._read_regrid(gpis, lons, lats, period)
+
         gpi_list = [int(g) for g in gpis]
         if not gpi_list:
             return ReadResult(times=pd.DatetimeIndex([]), data={})
@@ -404,6 +497,72 @@ class ArchiveReader(BaseReader):
         )
 
     # -- internals -----------------------------------------------------------
+
+    def _read_regrid(
+        self,
+        gpis: list[int],
+        lons: list[float],
+        lats: list[float],
+        period: tuple[datetime, datetime],
+    ) -> ReadResult:
+        """Regrid the slice's 0.1 deg cube onto the requested destinations.
+
+        The same interpolation `geo_raster_file` uses, on the same axes,
+        over the same float32 source cube -- `bilinear_regrid` is shared
+        rather than reimplemented, because a second copy is a second set of
+        numbers to keep in step, and parity is the whole point.
+
+        The ``lons``/``lats`` handed in are the *destination* coordinates:
+        the M09 land pixels that :meth:`grid` reported, not points of the
+        slice. That is the contract `converter.select_gpis` works to, and
+        it is why the source ``gpis`` are not used here.
+
+        Normalisation runs per source day, before the cube is assembled, so
+        a sentinel can never be interpolated into a neighbouring cell and
+        come out looking like data. Doing it after would dilute one bad
+        pixel across four good ones.
+        """
+        from ..grids.regrid import bilinear_regrid
+
+        start, end = sorted(period)
+        rows_index = self._select_rows(start, end)
+        if rows_index.size == 0 or not lons:
+            return ReadResult(times=pd.DatetimeIndex([]), data={})
+
+        g = self._grid
+        src_lat, src_lon = self._source_axes()
+        dst_lat = np.asarray(lats, dtype=np.float64)
+        dst_lon = np.asarray(lons, dtype=np.float64)
+
+        result: dict[str, np.ndarray] = {}
+        for short_name, array_name in self._variables.items():
+            arr = self._group[array_name]
+            source = arr.dtype
+            cube = np.empty((rows_index.size, g.nlat, g.nlon), dtype=source)
+            for t_idx, row in enumerate(rows_index):
+                cube[t_idx] = self._normalise(array_name, np.asarray(arr[row, :, :]))
+            regridded = bilinear_regrid(
+                np.asarray(cube, dtype=np.float32),
+                src_lat,
+                src_lon,
+                dst_lat,
+                dst_lon,
+            )
+            # No dtype cast (rev U #13): the regrid runs on a float32 source
+            # cube, so widening its output here would reintroduce float64
+            # data arrays. The writer is the single normalisation point.
+            result[short_name] = regridded
+
+        self._lons = [float(v) for v in lons]
+        self._lats = [float(v) for v in lats]
+        times = pd.DatetimeIndex(np.asarray(self._time_ns[rows_index], dtype="datetime64[ns]"))
+        return ReadResult(
+            times=times,
+            data=result,
+            meta=self._meta([int(gp) for gp in gpis]),
+            files=[self.archive_path],
+            members={self.archive_path.as_posix(): sorted(self._variables.values())},
+        )
 
     def _select_rows(self, start: datetime, end: datetime) -> np.ndarray:
         """Indices of the time-axis entries inside ``[start, end]``.
@@ -455,12 +614,29 @@ class ArchiveReader(BaseReader):
         return np.asarray(block[:, rows, cols])
 
     def _normalise(self, array_name: str, matrix: np.ndarray) -> np.ndarray:
-        """Map the archive's declared ``fill_value`` to NaN.
+        """Map the archive's declared ``fill_value`` to NaN, then apply the
+        preset's ``fill_value`` and ``valid_range``.
 
-        The sentinel is read from **this** array, not from whichever
-        variable happened to be first: a slice with a float variable
-        and a uint16 flag array has two different declared sentinels,
-        and using one for both would corrupt whichever did not match.
+        Two independent things, in this order, and the order matters: a
+        sentinel that happens to fall *inside* the valid range would
+        otherwise survive the range filter and land in the store as data.
+
+        The first is the slice's own declared sentinel. It is read from
+        **this** array, not from whichever variable happened to be first: a
+        slice with a float variable and a uint16 flag array has two
+        different declared sentinels, and using one for both would corrupt
+        whichever did not match.
+
+        The second is what makes this reader comparable to `geo_raster_file`,
+        which applies `fill_value` **and** `valid_range` to a measurement
+        (`_apply_fill`). Without it the two paths cannot produce the same
+        store: on `nsmc_2018.zarr`, 1 486 of 6 333 157 finite values
+        (0.023 %) fall outside `[0.0, 0.7]`, with a maximum of 0.890438
+        m3/m3 -- far above any soil porosity, so they are retrieval
+        failures that would otherwise contaminate a data-quality study.
+
+        Both are opt-in. The archive never makes a decision, so a preset
+        that sets neither gets the slice's values untouched.
 
         Two cases deliberately do nothing:
 
@@ -469,19 +645,27 @@ class ArchiveReader(BaseReader):
           would rewrite every genuine observation as missing — the
           exact failure the archive design exists to prevent. Both
           NSMC and FY-3 are in this case.
-        - **An integer array.** A flag bit pattern is not missing data.
-          `geo_raster_file._apply_extras_fill` leaves it alone too, and
-          the two paths must agree or parity is unprovable.
+        - **An integer array.** A flag bit pattern is not missing data
+          and has no valid range. `geo_raster_file._apply_extras_fill`
+          treats extras as fill-only, and the two paths must agree or
+          parity is unprovable in the other direction.
         """
         if not np.issubdtype(matrix.dtype, np.floating):
             return matrix
         sentinel = self._group[array_name].fill_value
-        if sentinel is None:
-            return matrix
-        value = float(np.asarray(sentinel).reshape(-1)[0])
-        if value != value:  # NaN: nothing to map, and must never be compared
-            return matrix
-        return np.where(matrix == value, np.nan, matrix)
+        if sentinel is not None:
+            value = float(np.asarray(sentinel).reshape(-1)[0])
+            if value == value:  # not NaN; comparing NaN would mask all data
+                matrix = np.where(matrix == value, np.nan, matrix)
+
+        if self._fill_value is not None:
+            matrix = np.where(matrix == self._fill_value, np.nan, matrix)
+
+        if self._valid_range is not None:
+            lo, hi = self._valid_range
+            matrix = np.where((matrix >= lo) & (matrix <= hi), matrix, np.nan)
+
+        return matrix
 
     def _meta(self, gpi_list: list[int]) -> dict[str, np.ndarray]:
         """Static per-gpi metadata, in the shape the other readers use.

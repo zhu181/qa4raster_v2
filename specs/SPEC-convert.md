@@ -848,6 +848,92 @@ drives `convert`'s real entry point on a small synthetic slice. The parity
 test's use of `coordinates()` is precisely what let both defects through;
 a test that calls `select` covers the contract conversion actually uses.
 
+**4. The archive and the raw reader normalise values differently.**
+Found while implementing defect 2, for the same reason defect 3 was: the
+parity requirement is the acceptance criterion, and it fails before the
+regrid is even wired up.
+
+`geo_raster_file` applies **both** `fill_value` and `valid_range` to a
+measurement (`_apply_fill`, `readers/geo_raster_file.py:1205`), and
+`presets/convert/nsmc_2017.json` sets `fill_value: -9999.0` and
+`valid_range: [0.0, 0.7]`. `ArchiveReader._normalise` maps only the
+*array's declared* fill sentinel, which for NSMC and FY-3 is NaN — a
+documented no-op — and never applies a range at all.
+
+Measured on `F:\DATA\archive\nsmc\nsmc_2018.zarr`, four sampled days:
+**1 486 of 6 333 157 finite values (0.023 %) lie outside [0.0, 0.7]**, with
+a maximum of **0.890438 m³/m³**. `fill_value: -9999.0` never occurs at
+all, so the disagreement is entirely `valid_range`.
+
+Two consequences. Bit-parity is impossible until this is fixed, which is
+the blocker. And 0.89 m³/m³ is far above any soil porosity: these are
+retrieval failures, and keeping them in a data-quality study would
+contaminate exactly the population being measured.
+
+The fix keeps the archive's principle intact — *the archive never makes a
+decision* — by making the decision the **preset's**, as it already is for
+the raw path:
+
+- `reader_options.fill_value` and `reader_options.valid_range` are
+  accepted by `ArchiveReader` and applied in `_normalise`, mirroring
+  `geo_raster_file._apply_fill`.
+- **Neither has a default.** An archive convert with no such option keeps
+  the slice's values untouched, which is the current behaviour and the
+  correct default for an archive. Parity is opt-in via the preset, exactly
+  as it is for raw.
+- `valid_range` applies to **measurements only**. An integer flag array
+  keeps the fill-only treatment, matching `_apply_extras_fill`.
+
+**5. The regrid path itself.** `ArchiveReader` gains
+`reader_options.regrid_target_grid`, mirroring `geo_raster_file`, and the
+mechanism is the existing `grids.regrid.bilinear_regrid` — not a second
+implementation. `bilinear_regrid` already derives its source spacing from
+`src_lat[0] - src_lat[1]`, so a 0.1° source needs no new code there; the
+0.25° in its docstring is the common case, not a constraint.
+
+The wiring follows `geo_raster_file` exactly, because the converter's
+contract is what forces it:
+
+- When `regrid_target_grid` names the SMAP grid, the reader's **`grid`
+  becomes the destination** — the 1 608 531 M09 land pixels, with
+  `gpis` = `land_pixel_ids` and `lons`/`lats` = `land_pixel_lat_lon()`.
+  This is what makes `converter.select_gpis` produce the destination set
+  for free, and it is why the sparse output's N axis is identical across
+  every dataset (`align`'s grid-equality check depends on it).
+- `read(gpis, lons, lats, period)` then regrids the 0.1° source cube onto
+  those coordinates. The source axes are built with the same
+  `(i + 0.5)` centre convention that defect 3 fixed, and the same
+  `float32` source cube `geo_raster_file` builds, because the dtype is
+  observable: the regrid output inherits it, and
+  `SPEC-convert.md` rev U #13 keeps float32 through the writer.
+- The `select` fast path applies only when the reader is **not** regridding.
+  With a destination armed, the point list is 1 608 531 and the cost is
+  already proportional to the answer, so enumeration is correct and the
+  arithmetic path would be wrong (it derives from the 0.1° grid).
+
+**Parity: verified for the regrid call.** This makes the archive and raw
+paths *provably comparable* — same values after normalisation, same axes
+after defect 3, same shared interpolation function. Measured on the real
+`nsmc_2018.zarr` grid (`tools/convert/scripts/check_archive_parity.py`):
+`ArchiveReader._source_axes()` is **bit-identical** to
+`geo_raster_file`'s `lat_origin - (rows + 0.5) * dy` construction despite
+being spelled differently (signed step vs positive `dy` and a
+subtraction), and regridding a float32 cube onto 20 000 real M09 land
+pixels gives **max |difference| = 0.000e+00** over 59 994 finite values,
+with NaN positions matching as well.
+
+That comparison is on **float bit patterns**, not values. `np.array_equal`
+is always `False` once a NaN is present, and NaN is expected here — 6 of
+60 000 sampled destinations fell outside the source grid and came back
+`cval`. A first version of that check reported a false "not identical" for
+exactly that reason, which is why the script compares `view(np.uint32)`.
+
+What is **not** yet proven is end-to-end parity of a written store:
+loading, normalisation and writing are covered by the unit tests and by
+the value measurement above, but the whole-pipeline check is Task 116's
+parity test and must be re-run now that the regrid exists. That is the
+one remaining item on Task 137.
+
 ## Code Style
 
 ```python

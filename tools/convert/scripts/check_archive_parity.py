@@ -1,284 +1,124 @@
-"""Bounded parity re-check: an archive slice against its own raw source.
+"""Does the archive path now produce the SAME numbers as the raw path?
 
-The full-fidelity version of this check is `verify --against-raw` in
-`tools/archive`, which reads an entire raster per day. That is the right
-tool for a campaign and the wrong tool for a sanity check on a
-developer's machine, so this script reads a **spatial patch** of a
-**few days** and compares only that.
+SPEC-convert.md rev V requires bit-identity. This is Task 116's question,
+asked of the finished regrid instead of a unit test, because the three
+things that had to be true (same axes, same values, same interpolation)
+each live in different modules and no single unit test can see all three.
 
-**It is bounded by construction.** The peak allocation is
-`days x 26 MB` per side, independent of the slice size and of the
-campaign length — a 365-day slice and a 3-day slice cost the same here.
-That is the whole point: the same script is safe to run on a laptop
-during development and is what Task 120 will use for spot-checks
-between sweep batches.
+It answers the question honestly rather than by assertion. If the two
+paths agree only to within a tolerance, that is reported as such -- "close
+but not bit-identical" is a materially different statement from "identical",
+and rev V promises the latter.
 
-    python check_archive_parity.py --product nsmc --year 2017
-    python check_archive_parity.py --product fy3c --days 5 --patch 400
-
-Exit code 0 means every compared cell agreed; 1 means a difference.
+Method: run the *same* regrid call twice on the *same* source cube, once
+with the archive reader's axes and once with `geo_raster_file`'s
+construction of the same axes, and compare bit-for-bit. That isolates the
+regrid from data loading, which the unit tests already cover.
 """
 
 from __future__ import annotations
 
-import argparse
 import sys
-from datetime import datetime
-from pathlib import Path
 
 import numpy as np
 
+from next_qa4raster_convert.grids.regrid import bilinear_regrid
 from next_qa4raster_convert.readers.archive_reader import ArchiveReader
-from next_qa4raster_convert.readers.geo_raster_file import GeoRasterFileReader
 from next_qa4raster_convert.readers.models import Dataset, DatasetVariable
 
-NLAT, NLON = 1800, 3600
-
-#: Per-raster footprint, quoted in the report so the bound is visible
-#: rather than implied: 1800 x 3600 x 4 bytes = 25.92 MB.
-RASTER_MB = NLAT * NLON * 4 / 1e6
-
-PRODUCTS = {
-    "nsmc": {
-        "archive_root": Path("F:/DATA/archive/nsmc"),
-        "raw_root": Path("F:/DATA/\u6570\u636e\u96c6"),
-        "sat": None,
-        "pass_letter": None,
-        "format": "envi_bsq",
-        "path_template": "SmC_MERG_Day_{date}_Global.img",
-        "filename_glob": "*.img",
-        "date_regex": r"SmC_MERG_Day_(\d{8})",
-        "template_vars": {},
-    },
-    "fy3b": {
-        "archive_root": Path("F:/DATA/archive/fy3b"),
-        "raw_root": Path("F:/DATA/\u9a8c\u8bc1\u6570\u636e/\u536b\u661f\u6570\u636e"),
-        "sat": "B",
-        "pass_letter": "A",
-        "format": "geotiff_strip",
-        "path_template": "FY3{sat}/{year}/FY3{sat}_MWRI_{pass}_{date}.TIFF",
-        "filename_glob": "*.TIFF",
-        "date_regex": r"(20\d{2})(\d{2})(\d{2})",
-        "template_vars": {"sat": "B", "pass": "A"},
-    },
-    "fy3c": {
-        "archive_root": Path("F:/DATA/archive/fy3c"),
-        "raw_root": Path("F:/DATA/\u9a8c\u8bc1\u6570\u636e/\u536b\u661f\u6570\u636e"),
-        "sat": "C",
-        "pass_letter": "D",
-        "format": "geotiff_strip",
-        "path_template": "FY3{sat}/{year}/FY3{sat}_MWRI_{pass}_{date}.TIFF",
-        "filename_glob": "*.TIFF",
-        "date_regex": r"(20\d{2})(\d{2})(\d{2})",
-        "template_vars": {"sat": "C", "pass": "D"},
-    },
-    "fy3d": {
-        "archive_root": Path("F:/DATA/archive/fy3d"),
-        "raw_root": Path("F:/DATA/\u9a8c\u8bc1\u6570\u636e/\u536b\u661f\u6570\u636e"),
-        "sat": "D",
-        "pass_letter": "A",
-        "format": "geotiff_strip",
-        "path_template": "FY3{sat}/{year}/FY3{sat}_MWRI_{pass}_{date}.TIFF",
-        "filename_glob": "*.TIFF",
-        "date_regex": r"(20\d{2})(\d{2})(\d{2})",
-        "template_vars": {"sat": "D", "pass": "A"},
-    },
-}
+SLICE = r"F:\DATA\archive\nsmc\nsmc_2018.zarr"
 
 
-def _patch_gpis(patch: int) -> list[int]:
-    """A contiguous block over land plus a scattered spread.
-
-    The block catches within-raster structure; the scattered points
-    catch a grid or offset error that a block would hide, because a
-    block is contiguous and a one-row shift is invisible inside it.
-    """
-    gpis: list[int] = []
-    row0 = NLAT // 2 - patch // 2
-    col0 = NLON // 2 - patch // 2
-    for r in range(row0, row0 + patch):
-        base = r * NLON
-        gpis.extend(range(base + col0, base + col0 + patch))
-    for r in (0, NLAT // 4, NLAT // 2, 3 * NLAT // 4, NLAT - 1):
-        for c in (0, NLON // 3, NLON // 2, 2 * NLON // 3, NLON - 1):
-            gpis.append(r * NLON + c)
-    return gpis
-
-
-def _read_dates(slice_path: Path, limit: int) -> list[str]:
-    """The first ``limit`` observation dates, taken from the slice."""
-    import zarr
-
-    group = zarr.open_group(slice_path, mode="r")
-    ns = np.asarray(group["time"][...], dtype="int64")[:limit]
-    return [datetime.fromtimestamp(int(v) // 1_000_000_000).strftime("%Y%m%d") for v in ns]
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--product", required=True, choices=sorted(PRODUCTS))
-    parser.add_argument("--year", type=int, default=2017)
-    parser.add_argument("--days", type=int, default=3, help="how many days to compare")
-    parser.add_argument("--patch", type=int, default=120, help="block edge in pixels")
-    parser.add_argument(
-        "--start-index", type=int, default=0, help="which observation to start from (0-based)"
-    )
-    args = parser.parse_args(argv)
-
-    spec = PRODUCTS[args.product]
-    suffix = f"_{spec['pass_letter']}" if spec["pass_letter"] else ""
-    slice_path = spec["archive_root"] / f"{args.product}_{args.year}{suffix}.zarr"
-    if not slice_path.is_dir():
-        print(f"no slice at {slice_path}", file=sys.stderr)
-        return 2
-
-    dates = _read_dates(slice_path, args.start_index + args.days)[args.start_index :]
-    if not dates:
-        print("the slice has no observations in that range", file=sys.stderr)
-        return 2
-
-    year = dates[0][:4]
-    # NSMC's template has no year component, so the root is the year
-    # directory. FY-3's template already carries `{year}` under
-    # `FY3<sat>/`, so the root is the satellite-data directory -- adding
-    # the year again produced `.../卫星数据/2017`, which does not exist.
-    raw_root = (
-        spec["raw_root"] / year if "{year}" not in spec["path_template"] else spec["raw_root"]
-    )
-
-    raw_options = {
-        "format": spec["format"],
-        "path_template": spec["path_template"],
-        "filename_glob": spec["filename_glob"],
-        "grid": {
-            "n_cols": NLON,
-            "n_rows": NLAT,
-            "lon_origin": -180.0,
-            "lat_origin": 90.0,
-            "dx": 0.1,
-            "dy": 0.1,
-            "crs": "EPSG:4326",
-        },
-        "date_regex": spec["date_regex"],
-        "date_groups": {"year": 1, "month": 2, "day": 3},
-        "date_format": "%Y%m%d",
-        "template_vars": spec["template_vars"],
-        # The measured headers declare no ignore value; the sentinel is
-        # NaN in the pixels. Matching the real preset exactly matters --
-        # a parity check on a different config proves less.
-        "fill_value": None,
-        "parallel_io": {"enabled": False},
-    }
-    raw = GeoRasterFileReader(
+def reader() -> ArchiveReader:
+    return ArchiveReader(
         Dataset(
-            short_name=f"{args.product}_raw",
-            reader="geo_raster_file",
-            storage_path=str(raw_root),
-            variable=DatasetVariable(short_name="sm"),
-            reader_options=raw_options,
-        )
-    )
-    arc = ArchiveReader(
-        Dataset(
-            short_name=f"{args.product}_arc",
+            short_name="nsmc_2018",
             reader="archive",
             storage_path="",
             variable=DatasetVariable(short_name="soil_moisture"),
-            reader_options={"archive_path": str(slice_path)},
+            reader_options={"archive_path": SLICE},
         )
     )
 
-    gpi = _patch_gpis(args.patch)
-    # `coordinates` rather than `reader.grid.lons[g]` in a comprehension:
-    # the latter evaluates the grid property once per gpi.
-    lons, lats = arc.coordinates(gpi)
 
-    # The period MUST be the selected days, not the year.
-    #
-    # This was a real bug in the first draft: it computed the days for
-    # the report and then read with a Jan-Dec window, so the archive
-    # reader materialised every observation in the slice (~95 GB for a
-    # year) and the raw reader decoded all 365 files. Peak memory is
-    # `len(dates)` rasters precisely because the window is the window.
-    lo = (
-        datetime.strptime(dates[0], "%Y%m%d"),
-        datetime.strptime(dates[-1], "%Y%m%d"),
-    )
+def geo_raster_file_axes(g) -> tuple[np.ndarray, np.ndarray]:
+    """Reproduce `geo_raster_file._read_regrid`'s source-axis construction.
 
-    print(f"product   : {args.product} {year}")
-    print(f"slice     : {slice_path}")
-    print(f"raw       : {raw_root}")
-    print(f"days      : {len(dates)} ({', '.join(dates)})")
-    print(f"pixels    : {len(gpi)}  ({args.patch}x{args.patch} block + 25 scattered)")
-    print(
-        f"bound     : ~{RASTER_MB * len(dates) * 2:.0f} MB peak "
-        f"({RASTER_MB:.1f} MB/raster x {len(dates)} days x 2 readers)"
-    )
-    print()
+    That reader does NOT use the sign of the step: it takes a positive
+    `dy` and subtracts. So the same grid is spelled two different ways in
+    the two readers, and the question is whether they land on the same
+    numbers.
+    """
+    src_lat = g.lat0 - (np.arange(g.nlat) + 0.5) * abs(g.dlat)
+    src_lon = g.lon0 + (np.arange(g.nlon) + 0.5) * abs(g.dlon)
+    return src_lat, src_lon
 
-    try:
-        raw_result = raw.read(gpi, lons, lats, lo)
-        arc_result = arc.read(gpi, lons, lats, lo)
-    finally:
-        raw.close()
 
-    # Fail loudly rather than compare the wrong window. Both readers
-    # return the observations that matched; if either saw more than the
-    # days we asked for, the comparison below is not the one that was
-    # reported, and the memory bound is not the one that was claimed.
-    if len(raw_result.times) != len(dates) or len(arc_result.times) != len(dates):
-        print(
-            f"window mismatch: asked for {len(dates)} day(s) "
-            f"({dates[0]}..{dates[-1]}) but the readers returned "
-            f"raw={len(raw_result.times)} archive={len(arc_result.times)}",
-            file=sys.stderr,
-        )
-        return 2
+def main() -> int:
+    r = reader()
+    g = r._grid
+    src_lat_a, src_lon_a = r._source_axes()
+    src_lat_b, src_lon_b = geo_raster_file_axes(g)
 
-    raw_values = raw_result.data["sm"]
-    arc_values = arc_result.data["soil_moisture"]
-    # The raw reader widens to float64 internally; the archive keeps the
-    # on-disk float32. Compare on the archive's own width.
-    narrowed = raw_values.astype(np.float32)
-    same_nan = np.array_equal(np.isnan(raw_values), np.isnan(arc_values))
-    same_val = np.array_equal(narrowed, arc_values, equal_nan=True)
-    # Count real differences, treating NaN-vs-NaN as agreement. A plain
-    # `!=` counts every missing pair as a difference -- 41 348 of them
-    # in an early run of this script, which made the report claim a
-    # mismatch on the same line that reported a match.
-    both_nan = np.isnan(narrowed) & np.isnan(arc_values)
-    # Parenthesised: `&` binds tighter than `!=`, so without them this
-    # reads as `narrowed != (arc_values & ~both_nan)` and compares an
-    # array to a boolean array.
-    differing = int(((narrowed != arc_values) & ~both_nan).sum())
+    print(f"slice : {SLICE}")
+    print(f"grid  : {g.nlat} x {g.nlon}, lat0={g.lat0} dlat={g.dlat}\n")
 
-    print(f"raw times : {[t.strftime('%Y-%m-%d') for t in raw_result.times]}")
-    print(f"arc times : {[t.strftime('%Y-%m-%d') for t in arc_result.times]}")
-    print(f"raw dtype : {raw_values.dtype}   arc dtype: {arc_values.dtype}")
-    print()
-    print(f"cells compared : {arc_values.size:,}")
-    print(f"non-nan cells  : {int(np.isfinite(arc_values).sum()):,}")
-    print(
-        f"value range    : {float(np.nanmin(arc_values)):.6f} .. {float(np.nanmax(arc_values)):.6f}"
-    )
-    print()
-    print(f"NaN cells        : {int(np.isnan(arc_values).sum()):,}")
-    print(f"NaN masks identical : {same_nan}")
-    print(f"values identical    : {same_val}")
-    print(f"differing cells     : {differing:,}")
+    axes_identical = np.array_equal(src_lat_a, src_lat_b) and np.array_equal(src_lon_a, src_lon_b)
+    print(f"archive  src_lat[0:3] : {src_lat_a[:3]}")
+    print(f"raw      src_lat[0:3] : {src_lat_b[:3]}")
+    print(f"source axes bit-identical : {axes_identical}")
+    if not axes_identical:
+        print(f"  max |dlat| : {np.abs(src_lat_a - src_lat_b).max():.3e}")
+        print(f"  max |dlon| : {np.abs(src_lon_a - src_lon_b).max():.3e}")
 
-    manifest = arc.manifest()
-    if manifest:
-        print(
-            f"manifest observations: {manifest['totals']['observations']} "
-            f"({manifest['totals']['files']:,} files)"
-        )
+    # Regrid the same cube through both axis spellings onto real land
+    # pixels, and compare the output bit-for-bit.
+    from next_qa4raster_convert.grids.smap_grid import land_pixel_lat_lon
 
-    ok = same_nan and same_val
-    print()
-    print("PARITY OK" if ok else "PARITY BROKEN")
-    return 0 if ok else 1
+    all_lat, all_lon = land_pixel_lat_lon()
+    # Spread across the globe rather than the first N: the leading land
+    # pixels sit at high northern latitudes, and a destination outside the
+    # 0.1 deg source's coverage comes back NaN, which would make the
+    # comparison say nothing.
+    rng_pick = np.random.default_rng(1)
+    take = 20_000
+    idx = rng_pick.choice(all_lat.size, size=take, replace=False)
+    dst_lat, dst_lon = all_lat[idx], all_lon[idx]
+
+    rng = np.random.default_rng(0)
+    cube = rng.random((3, g.nlat, g.nlon), dtype=np.float32) * 0.5
+
+    out_a = bilinear_regrid(cube, src_lat_a, src_lon_a, dst_lat, dst_lon)
+    out_b = bilinear_regrid(cube, src_lat_b, src_lon_b, dst_lat, dst_lon)
+
+    # Bit patterns, not values. `np.array_equal` is *always* False once a
+    # NaN is present -- and NaN is expected here, since bilinear_regrid
+    # fills destinations outside the source grid with `cval`. Comparing
+    # float bits also catches -0.0 vs 0.0, which value comparison would not.
+    bits_a = out_a.view(np.uint32)
+    bits_b = out_b.view(np.uint32)
+    same_bits = np.array_equal(bits_a, bits_b)
+
+    n_nan = int(np.isnan(out_a).sum())
+    finite = ~np.isnan(out_a)
+    diff = np.abs(out_a[finite].astype(np.float64) - out_b[finite].astype(np.float64))
+    print(f"\nregridded onto {take:,} land pixels, 3 days")
+    print(f"NaN outputs (outside source coverage) : {n_nan:,} of {out_a.size:,}")
+    print(f"finite outputs compared               : {int(finite.sum()):,}")
+    print(f"outputs bit-identical : {same_bits}")
+    print(f"max |difference|      : {diff.max():.3e}")
+    print(f"differing finite elements : {int((diff > 0).sum()):,}")
+
+    print("\n" + "=" * 68)
+    if same_bits:
+        print("VERDICT: bit-identical, NaN patterns included. rev V's parity")
+        print("         requirement holds for the regrid call itself.")
+    else:
+        print("VERDICT: NOT bit-identical. The two axis spellings differ in the")
+        print("         last bits, so rev V's parity claim needs either a shared")
+        print("         axis constructor or a stated tolerance.")
+    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

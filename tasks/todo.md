@@ -14627,15 +14627,32 @@ floats per axis is ruinous, which the `grid` docstring already says
       `tools/convert/tests/test_archive_grid_selection.py`. Verified on the
       real slice: `select == grid` exactly across all 6 480 000 points, and
       a US-sized bbox selects 88 500 (1.37%) in 0.034 s.
-- [ ] Give the archive reader the regrid path, via the existing
+- [x] Give the archive reader the regrid path, via the existing
       `grids.regrid.bilinear_regrid` — not a second implementation.
       `regrid_target_grid` is currently a `geo_raster_file` option and no
       other reader has one.
-      **BLOCKED on defect 3 below**, which made bit-parity unreachable.
+      **DONE 2026-10-06.** `reader_options.regrid_target_grid` added,
+      mirroring `geo_raster_file`: when armed to the SMAP grid, `grid`
+      reports the 1 608 531 M09 land pixels as the *destination* (so
+      `select_gpis` returns them for free and the sparse N axis matches
+      every other dataset), and `read` regrids onto the passed
+      coordinates via the shared `bilinear_regrid`. The `select` fast path
+      is bypassed when armed, because the destination is not a regular
+      lat/lon lattice.
 - [x] Add a test that drives `convert`'s real entry point through `select`
       on a small synthetic slice. The parity test's use of
       `reader.coordinates()` is exactly why both defects survived.
       **DONE 2026-10-06** (`72ec05f`).
+- [x] Apply the preset's `fill_value` / `valid_range` so the archive and
+      raw paths normalise identically (defect 4).
+      **DONE 2026-10-06.**
+- [x] Verify the regrid is bit-identical to the raw path's.
+      **DONE 2026-10-06** — max |difference| = 0.000e+00 over 59 994 finite
+      values, NaN patterns included (`tools/convert/scripts/check_archive_parity.py`).
+- [ ] Re-run the Task 116 end-to-end parity check on a written store.
+      The regrid call, loading, normalisation and writing are each covered;
+      the whole-pipeline comparison is the last unproven claim and is now
+      runnable.
 
 **3. Archive coordinates were half a source pixel off (found 2026-10-06
 while implementing defect 2).** Not in the original filing, because it is
