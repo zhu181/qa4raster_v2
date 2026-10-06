@@ -32,6 +32,21 @@ ISMN sensor rows at 56 stations, which cannot make a global map. So this
 script pools whatever satellite-vs-satellite windows exist and **states
 the window it actually covered on the figure**, rather than labelling a
 week of data as five years.
+
+**Why one week cannot be read as a map.** `check_correlation_noise.py`
+measures it: 2017w01 is seven days, and a per-pixel Pearson r from seven
+points has a sampling sd of 1/sqrt(n-3) = 0.50. The observed r across
+1 153 602 scorable pixels has sd 0.458 and quantiles that match a
+simulated **true r of about 0.25-0.30** (SSE 0.028, against 0.502 for a
+true r of zero). So the agreement signal is real but modest, the
+observed median of +0.350 overstates it, and the map's spatial texture is
+almost entirely sampling noise.
+
+That is why the panel is not finished rather than merely re-scaled. The
+uRMSD mapped here does not suffer the correlation's sign flips, but it is
+built from the same seven days and one-pair pixels still collapse to
+zero, so its geography is not trustworthy either until the window is
+long. A 2017-2021 run takes r's sampling sd from 0.50 to 0.023.
 """
 
 from __future__ import annotations

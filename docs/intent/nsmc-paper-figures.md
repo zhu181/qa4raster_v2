@@ -237,6 +237,51 @@ So the corrected position:
 - **Panel 2 is still blocked for a separate reason** — it is full-length
   (2002–2024) validation, which does not exist in any store, archive or not.
 
+## What the panels are actually waiting on  [added 2026-10-06]
+
+Provenance was the assumed blocker. It was not the only one, and the
+others were not visible from the store names.
+
+**Panel 1 is blocked on a validation run that has never been done.** The
+only land-pixel satellite-vs-satellite store is
+`sat_pairwise_2017w01.zarr`, covering **2017-01-01 … 2017-01-07** — a
+deliberate one-week winter slice built as an adversarial regression test
+(Task 60). The five `ismn_vs_nsmc_smap_*_qa.zarr` stores are
+point-reference results (8 079 ISMN sensor rows at 56 stations) and
+cannot make a global map. Panel 1 needs a satellite-vs-satellite run
+over 2017–2021 that has not been executed.
+
+**And one week cannot carry a global map at all.** This was measured, not
+assumed (`scripts/figures/check_correlation_noise.py`). A per-pixel
+Pearson r from seven points has a sampling sd of `1/sqrt(n-3)` = 0.50.
+Across the 1 153 602 scorable pixels:
+
+| | value |
+|---|---|
+| observed sd of r | 0.458 |
+| null sampling sd at n = 7 | 0.500 |
+| observed median r | +0.350 |
+| best-fitting **true** r | **≈ 0.25 – 0.30** (SSE 0.028, against 0.502 for true r = 0) |
+
+So the agreement signal is real but modest; the observed median of
++0.350 **overstates** it, because a small-n median is biased away from
+zero; and the map's spatial texture is almost entirely sampling noise.
+Publishing that map as NSMC data quality would be reading noise as
+geography.
+
+The uRMSD panel 1 actually maps does not suffer the correlation's sign
+flips, but it is built from the same seven days and one-pair pixels
+still collapse to zero, so its geography is not trustworthy either until
+the window is long. Sampling sd of r falls from **0.50 at 7 days to
+0.023 at 1 826 days**, a 21× reduction. The multi-year run is what turns
+this panel from decorative into interpretable, which is why it is the
+gating item rather than a nice-to-have.
+
+**Panels 3–5 have the data they need** — the shape-2 ISMN stores, whose
+metrics are computed over 2017–2021 rather than a week, so they are not
+exposed to this. Panel 5 additionally needs the metadata features
+assembled from `python_metadata/*.csv`, which has not been started.
+
 **Two of my own measurement errors are worth recording, because both pointed
 at a nonexistent problem.** First, the earlier draft compared only array names
 common to both stores, which was the `time` axis alone. Second, the first run
