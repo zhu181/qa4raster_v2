@@ -414,13 +414,19 @@ def test_no_qa_preset_writes_a_yearly_store(preset: Path) -> None:
 
 REAL_GRANULE = Path("F:/DATA/smap/2017.01.01/SMAP_L3_SM_P_E_20170101_R19240_001.h5")
 
+#: The granule these two tests need was removed with the SMAP raw tree
+#: on 2026-10-05. The skip reason names that, not the drive: F: is mounted,
+#: and a skip reason that lies is worse than no reason.
+REAL_GRANULE_GONE = "SMAP raw gone (F:/DATA/smap removed 2026-10-05)"
+
+
 #: Every dataset name in the PM group carries the `_pm` suffix. Measured:
 #: the group holds `soil_moisture_pm`, `surface_flag_pm`,
 #: `EASE_row_index_pm`, `latitude_pm` and **no** unsuffixed `soil_moisture`.
 PM_GROUP = "Soil_Moisture_Retrieval_Data_PM"
 
 
-@pytest.mark.skipif(not REAL_GRANULE.exists(), reason="SMAP raw granule gone (F:/DATA/smap removed 2026-10-05)")
+@pytest.mark.skipif(not REAL_GRANULE.exists(), reason=REAL_GRANULE_GONE)
 def test_every_preset_path_resolves_in_a_real_granule() -> None:
     """The check that catches a wrong path, which nothing else can.
 
@@ -459,7 +465,7 @@ def _all_paths(f) -> list[str]:
     return out
 
 
-@pytest.mark.skipif(not REAL_GRANULE.exists(), reason="SMAP raw granule gone (F:/DATA/smap removed 2026-10-05)")
+@pytest.mark.skipif(not REAL_GRANULE.exists(), reason=REAL_GRANULE_GONE)
 def test_the_pm_group_has_no_unsuffixed_soil_moisture() -> None:
     """Why `sm_pm`'s path has a `_pm` in it.
 
