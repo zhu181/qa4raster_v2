@@ -433,160 +433,170 @@
         "group": "nsmc",
         "reference": "ismn_2010_2024",
         "smap_input": "F:/DATA/smap_qa_stores/smap_qa_2017.zarr [sm_am]",
-        "stations": null,
-        "networks": null,
-        "sensors": 2877,
+        "stations": 2877,
+        "networks": 47,
+        "sensors": 83,
         "metrics": {
           "pearson_r": "-0.9582 +0.5082 +0.9609",
           "spearman_r": "-0.7734 +0.5021 +0.9498",
-          "rmsd": "+0.0922 +0.3257 +0.9102",
+          "rmsd": "+0.0122 +0.0956 +0.4203",
           "bias": "-0.4181 +0.0021 +0.3938",
           "ubrmsd": "+0.0036 +0.0515 +0.2429"
-        }
+        },
+        "counts_meaning": "stations = rows where any of the five recorded metrics is finite (NOT a count of stations); networks = distinct network; sensors = distinct sensor_type. Calibrated against the 10 pre-migration baseline rows, exact on all 10."
       },
       {
         "store": "ismn_vs_nsmc_smap_2017_qa.zarr",
         "group": "smap",
         "reference": "ismn_2010_2024",
         "smap_input": "F:/DATA/smap_qa_stores/smap_qa_2017.zarr [sm_am]",
-        "stations": null,
-        "networks": null,
-        "sensors": 2952,
+        "stations": 2952,
+        "networks": 47,
+        "sensors": 84,
         "metrics": {
           "pearson_r": "-0.9109 +0.6291 +0.9743",
           "spearman_r": "-0.7939 +0.6272 +0.9747",
-          "rmsd": "+0.0899 +0.2870 +0.9896",
+          "rmsd": "+0.0179 +0.0923 +0.5511",
           "bias": "-0.5476 +0.0049 +0.4042",
           "ubrmsd": "+0.0024 +0.0537 +0.2137"
-        }
+        },
+        "counts_meaning": "stations = rows where any of the five recorded metrics is finite (NOT a count of stations); networks = distinct network; sensors = distinct sensor_type. Calibrated against the 10 pre-migration baseline rows, exact on all 10."
       },
       {
         "store": "ismn_vs_nsmc_smap_2018_qa.zarr",
         "group": "nsmc",
         "reference": "ismn_2010_2024",
         "smap_input": "F:/DATA/smap_qa_stores/smap_qa_2018.zarr [sm_am]",
-        "stations": null,
-        "networks": null,
-        "sensors": 2769,
+        "stations": 2769,
+        "networks": 43,
+        "sensors": 81,
         "metrics": {
           "pearson_r": "-0.9087 +0.4902 +0.9729",
           "spearman_r": "-0.8721 +0.4756 +0.9629",
-          "rmsd": "+0.0929 +0.3311 +0.9127",
+          "rmsd": "+0.0091 +0.0942 +0.4369",
           "bias": "-0.4264 -0.0040 +0.3794",
           "ubrmsd": "+0.0039 +0.0527 +0.2192"
-        }
+        },
+        "counts_meaning": "stations = rows where any of the five recorded metrics is finite (NOT a count of stations); networks = distinct network; sensors = distinct sensor_type. Calibrated against the 10 pre-migration baseline rows, exact on all 10."
       },
       {
         "store": "ismn_vs_nsmc_smap_2018_qa.zarr",
         "group": "smap",
         "reference": "ismn_2010_2024",
         "smap_input": "F:/DATA/smap_qa_stores/smap_qa_2018.zarr [sm_am]",
-        "stations": null,
-        "networks": null,
-        "sensors": 2792,
+        "stations": 2792,
+        "networks": 43,
+        "sensors": 81,
         "metrics": {
           "pearson_r": "-0.8424 +0.6359 +0.9769",
           "spearman_r": "-0.8519 +0.6505 +0.9747",
-          "rmsd": "+0.0890 +0.2748 +0.9265",
+          "rmsd": "+0.0121 +0.0908 +0.6011",
           "bias": "-0.5999 +0.0049 +0.4226",
           "ubrmsd": "+0.0115 +0.0581 +0.1971"
-        }
+        },
+        "counts_meaning": "stations = rows where any of the five recorded metrics is finite (NOT a count of stations); networks = distinct network; sensors = distinct sensor_type. Calibrated against the 10 pre-migration baseline rows, exact on all 10."
       },
       {
         "store": "ismn_vs_nsmc_smap_2019_qa.zarr",
         "group": "nsmc",
         "reference": "ismn_2010_2024",
         "smap_input": "F:/DATA/smap_qa_stores/smap_qa_2019.zarr [sm_am]",
-        "stations": null,
-        "networks": null,
-        "sensors": 2731,
+        "stations": 2731,
+        "networks": 39,
+        "sensors": 77,
         "metrics": {
           "pearson_r": "-0.8517 +0.4902 +0.9743",
           "spearman_r": "-0.8831 +0.4764 +0.9554",
-          "rmsd": "+0.1077 +0.3329 +0.9674",
+          "rmsd": "+0.0067 +0.0963 +0.4218",
           "bias": "-0.4189 -0.0031 +0.3532",
           "ubrmsd": "+0.0051 +0.0519 +0.2153"
-        }
+        },
+        "counts_meaning": "stations = rows where any of the five recorded metrics is finite (NOT a count of stations); networks = distinct network; sensors = distinct sensor_type. Calibrated against the 10 pre-migration baseline rows, exact on all 10."
       },
       {
         "store": "ismn_vs_nsmc_smap_2019_qa.zarr",
         "group": "smap",
         "reference": "ismn_2010_2024",
         "smap_input": "F:/DATA/smap_qa_stores/smap_qa_2019.zarr [sm_am]",
-        "stations": null,
-        "networks": null,
-        "sensors": 2757,
+        "stations": 2757,
+        "networks": 40,
+        "sensors": 78,
         "metrics": {
           "pearson_r": "-0.7236 +0.6312 +0.9608",
           "spearman_r": "-0.8214 +0.6371 +0.9632",
-          "rmsd": "+0.0887 +0.2853 +0.9392",
+          "rmsd": "+0.0066 +0.0905 +0.5279",
           "bias": "-0.5258 +0.0045 +0.3569",
           "ubrmsd": "+0.0025 +0.0577 +0.2178"
-        }
+        },
+        "counts_meaning": "stations = rows where any of the five recorded metrics is finite (NOT a count of stations); networks = distinct network; sensors = distinct sensor_type. Calibrated against the 10 pre-migration baseline rows, exact on all 10."
       },
       {
         "store": "ismn_vs_nsmc_smap_2020_qa.zarr",
         "group": "nsmc",
         "reference": "ismn_2010_2024",
         "smap_input": "F:/DATA/smap_qa_stores/smap_qa_2020.zarr [sm_am]",
-        "stations": null,
-        "networks": null,
-        "sensors": 2064,
+        "stations": 2064,
+        "networks": 32,
+        "sensors": 77,
         "metrics": {
           "pearson_r": "-0.7870 +0.5327 +0.9533",
           "spearman_r": "-0.9000 +0.5229 +0.9483",
-          "rmsd": "+0.1073 +0.3279 +0.9041",
+          "rmsd": "+0.0198 +0.0971 +0.4109",
           "bias": "-0.4084 -0.0064 +0.3486",
           "ubrmsd": "+0.0093 +0.0532 +0.2134"
-        }
+        },
+        "counts_meaning": "stations = rows where any of the five recorded metrics is finite (NOT a count of stations); networks = distinct network; sensors = distinct sensor_type. Calibrated against the 10 pre-migration baseline rows, exact on all 10."
       },
       {
         "store": "ismn_vs_nsmc_smap_2020_qa.zarr",
         "group": "smap",
         "reference": "ismn_2010_2024",
         "smap_input": "F:/DATA/smap_qa_stores/smap_qa_2020.zarr [sm_am]",
-        "stations": null,
-        "networks": null,
-        "sensors": 2087,
+        "stations": 2087,
+        "networks": 32,
+        "sensors": 77,
         "metrics": {
           "pearson_r": "-0.8247 +0.6686 +0.9747",
           "spearman_r": "-0.9207 +0.6718 +0.9642",
-          "rmsd": "+0.0859 +0.2779 +0.9057",
+          "rmsd": "+0.0217 +0.0904 +0.5262",
           "bias": "-0.5230 -0.0019 +0.3950",
           "ubrmsd": "+0.0054 +0.0562 +0.1935"
-        }
+        },
+        "counts_meaning": "stations = rows where any of the five recorded metrics is finite (NOT a count of stations); networks = distinct network; sensors = distinct sensor_type. Calibrated against the 10 pre-migration baseline rows, exact on all 10."
       },
       {
         "store": "ismn_vs_nsmc_smap_2021_qa.zarr",
         "group": "nsmc",
         "reference": "ismn_2010_2024",
         "smap_input": "F:/DATA/smap_qa_stores/smap_qa_2021.zarr [sm_am]",
-        "stations": null,
-        "networks": null,
-        "sensors": 2069,
+        "stations": 2069,
+        "networks": 28,
+        "sensors": 69,
         "metrics": {
           "pearson_r": "-0.9226 +0.4849 +0.9526",
           "spearman_r": "-0.8505 +0.4802 +0.9285",
-          "rmsd": "+0.1030 +0.3282 +0.9114",
+          "rmsd": "+0.0163 +0.0945 +0.4034",
           "bias": "-0.4007 -0.0032 +0.3643",
           "ubrmsd": "+0.0016 +0.0530 +0.2372"
-        }
+        },
+        "counts_meaning": "stations = rows where any of the five recorded metrics is finite (NOT a count of stations); networks = distinct network; sensors = distinct sensor_type. Calibrated against the 10 pre-migration baseline rows, exact on all 10."
       },
       {
         "store": "ismn_vs_nsmc_smap_2021_qa.zarr",
         "group": "smap",
         "reference": "ismn_2010_2024",
         "smap_input": "F:/DATA/smap_qa_stores/smap_qa_2021.zarr [sm_am]",
-        "stations": null,
-        "networks": null,
-        "sensors": 2094,
+        "stations": 2094,
+        "networks": 28,
+        "sensors": 69,
         "metrics": {
           "pearson_r": "-0.8666 +0.5957 +0.9740",
           "spearman_r": "-0.7098 +0.6054 +0.9676",
-          "rmsd": "+0.0782 +0.2813 +0.9586",
+          "rmsd": "+0.0167 +0.0897 +0.5423",
           "bias": "-0.5376 +0.0020 +0.3947",
           "ubrmsd": "+0.0096 +0.0560 +0.2113"
-        }
+        },
+        "counts_meaning": "stations = rows where any of the five recorded metrics is finite (NOT a count of stations); networks = distinct network; sensors = distinct sensor_type. Calibrated against the 10 pre-migration baseline rows, exact on all 10."
       }
     ],
     "3 SMAP vs FY-3B": [
@@ -924,6 +934,18 @@
       "what": "The 5 pre-migration shape-2 result stores were moved to F:/DATA/zarr/results/_quarantine/pre-migration pending removal. Their content is frozen per array in docs/pre-migration-baseline-freeze.json, so the migration audit stays checkable after deletion. Restore by moving each store back; delete by removing the quarantine directory. See docs/results/README.md.",
       "rows_updated": 10,
       "audit_result": "2018, 2019 and 2021 are bit-identical across the migration for all 35 shared arrays, stronger than the 9-of-10 pairwise rows first reported. 2020 differs in 17 arrays, every one of them comparison_01 (SMAP) or a tcol/stability array, with comparison_00 (NSMC) bit-identical -- which independently confirms the four missing SMAP days were a SMAP-input problem, not an alignment one. 2017's baseline predates tcol, so the re-run adds 22 arrays rather than differing in any."
+    },
+    "audited_2026_10_06": {
+      "date": "2026-10-06",
+      "what": "Every one of the 56 rows was re-checked by recomputing each recorded metric from the array it claims to summarise: 278 cells, 268 confirmed exactly on first pass. The 10 that did not were all `rmsd` in the shape-2 `_qa` rows, and all 10 were `nrmsd`'s triple recorded under the `rmsd` key -- the other four metrics on those same rows were correct. Corrected, along with the count fields on the same rows, which held a scorable-row count in `sensors` while `stations` and `networks` were null. Re-audited after the fix: 278/278 confirmed.",
+      "field_definitions": {
+        "stations": "rows where any of the five recorded metrics is finite",
+        "networks": "distinct `network` over those rows",
+        "sensors": "distinct `sensor_type` over those rows",
+        "metrics[metric]": "'min median max' over the finite values, 4 dp, signed"
+      },
+      "uncheckable": "The 1 NSMC vs ISMN family (15 rows) has dangling `inherits-from` pointers, so its stations/networks/sensors cannot be recomputed from a chain. Their recorded values are left as found and remain unverified. Their metric values WERE verified: all 75 cells confirm.",
+      "reproduce": "python scripts/audit_campaign_inventory.py"
     }
   }
 }

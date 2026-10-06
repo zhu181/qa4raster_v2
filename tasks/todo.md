@@ -14757,3 +14757,39 @@ intermediates were deleted. See `docs/results/README.md`.
 `test_a_both_pointers_chain_resolves_to_the_comparison_side`.
 
 ---
+
+### Task 140: `nash_sutcliffe` can emit values of ~1e27 in pairwise output  [PENDING]
+
+**Owner:** unassigned. **Filed 2026-10-06** by the campaign-inventory audit
+(Task 139's sibling work; see `scripts/audit_campaign_inventory.py`).
+
+`pairwise_cmp<N>_nash_sutcliffe` contains a single value of magnitude
+**-2.06e+27** (cmp0) and **-8.73e+30** (cmp1) in
+`ismn_vs_nsmc_smap_2018_qa.zarr` — one pixel out of 2758 / 2782 finite, so
+0.0% of the array, but it is the minimum and it lands in the recorded
+min/median/max triple of any consumer that does not clip it.
+
+The metric is `1 - MSE/var(reference)`. A reference time series whose variance
+is at or near zero (a flat sensor over the window) makes the denominator vanish
+and the ratio explode, which is a numerical conditioning question rather than a
+wrong formula. This is a **kernel** behaviour, so per AGENTS.md § Ask first it
+is not to be changed unilaterally.
+
+- [ ] Decide the contract: return `NaN` when `var(reference)` is below a
+      threshold (probably right, and consistent with how ties are handled
+      elsewhere — see ADR-0014), or clamp, or leave it and document it.
+- [ ] Whichever it is, `SPEC-rust-core.md` needs the rule and a per-metric
+      reference test, and `SCHEMA.md` should say which behaviour `nash_sutcliffe`
+      documents.
+- [ ] Not currently recorded in `campaign-inventory.json` (that records only
+      `pearson_r` / `spearman_r` / `rmsd` / `bias` / `ubrmsd`), so nothing in
+      the campaign record is wrong today. It is a data-quality risk for whoever
+      reads the arrays, not an inventory defect.
+
+**Reproduction:** `zarr.open_group(<result>)["pairwise_cmp0_nash_sutcliffe"][:].min()`
+on any of the five `_qa` stores.
+
+**Guard:** none yet — the audit deliberately checks only the five recorded
+metrics, so this cannot regress into the inventory unnoticed.
+
+---
