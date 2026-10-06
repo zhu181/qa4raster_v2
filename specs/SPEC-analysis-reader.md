@@ -528,10 +528,24 @@ signature is pinned above). Pinned resolution rule:
   comparison must read `.q4r/ismn_aggregates.json` (which is keyed
   by comparison index) or open one reader per result zarr.
 - Resolution walks the result zarr's `.q4r/inherits-from/` chain —
-  `comparison_<ci:02d>.txt` at hop 1, then that zarr's
-  `comparison.txt` at hop 2 (bounded at two hops, per ADR-0032) —
-  and uses the first zarr carrying a `.q4r/ismn_stations.json`
-  whose row count matches the metric array's length.
+  `comparison_<ci:02d>.txt` at hop 1, then **every** pointer that
+  hop-1 zarr carries (`reference.txt` **and** `comparison.txt`)
+  at hop 2 (bounded at two hops, per ADR-0032) — and uses the
+  first zarr carrying a `.q4r/ismn_stations.json` whose row count
+  matches the metric array's length.
+
+  **Both pointer names are tried at hop 2, not just
+  `comparison.txt`.** The table is written by `convert` into
+  whichever input store is the ISMN one, and ISMN is not always
+  the comparison. When ISMN is the **reference** (every shape-2
+  preset: `ismn_vs_nsmc_smap_*`), the table hangs off
+  `reference.txt` and following only `comparison.txt` can never
+  resolve it — the reader then raises `KeyError` for a store whose
+  evidence is present and correct. Fixing this restores ADR-0032's
+  stated contract ("the nearest zarr that actually carries
+  `.q4r/ismn_stations.json`… path-shape-agnostic"), which the
+  earlier wording of this section had narrowed past what the ADR
+  decided.
 - `aggregate_by_station` / `aggregate_by_network` raise `KeyError`
   when no comparison has a resoluble station table. The message
   names every hop that was tried and why it was rejected (missing
@@ -977,6 +991,27 @@ silently changed in place.
   `convert` (`SPEC-convert.md` rev D), and `align`
   (`SPEC-align.md` rev B) are unchanged from their ADR-0031
   revs.
+- **2026-10-06 — station-table resolution conformance fix (no ADR).**
+  "Station-table resolution" required the hop-2 walk to follow
+  `comparison.txt` only. That was narrower than what ADR-0032
+  decided ("the nearest zarr that actually carries
+  `.q4r/ismn_stations.json`… path-shape-agnostic"), and it made the
+  rule wrong for the campaign's dominant shape: `convert` writes the
+  table into whichever input store is the ISMN one, and in every
+  `ismn_vs_nsmc_smap_*` run ISMN is the **reference**, so the table
+  hangs off `reference.txt`. `aggregate_by_station` /
+  `aggregate_by_network` therefore raised `KeyError` on all five
+  shape-2 result stores with the 1.34 MB, 8079-row table sitting
+  present and correct in the chain.
+
+  The section now requires **both** hop-2 pointer names, `comparison.txt`
+  first so a chain carrying the table on both sides resolves exactly
+  as before. No `pub` surface change: the three methods' signatures
+  and return contracts are unchanged, and only their ability to
+  succeed changes. ADR-0032 needs no revision — this restores it.
+  Five tests added; the fixture gained `table_on=` because every
+  existing ISMN fixture put the table on the `comparison.txt` side,
+  which is why the defect survived a fully green suite.
 
 ## Handoff
 

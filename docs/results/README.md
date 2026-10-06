@@ -123,13 +123,25 @@ to the input stores is broken. Only the 5 `_qa` shape-2 stores have an intact
 chain. Consequence: `aggregate_by_station` / `aggregate_by_network` cannot work
 for those 47, for a different reason than the bug below.
 
-**`aggregate_by_station` never works for an ISMN-as-reference config.**
-`src/next_qa4raster/analysis/reader.py:745` follows only `comparison.txt` at
-hop 2, but `ismn_stations.json` hangs off `reference.txt` — the ISMN
-reference. It therefore resolves only when ISMN is the *comparison*
-(`nsmc_vs_ismn_*`), and fails for every shape-2 store. Confirmed: the
-`reference.txt` target holds a 1.34 MB station table with 8079 rows, exactly
-matching the metric array. Not yet fixed.
+**`aggregate_by_station` could not work for an ISMN-as-reference config —
+now fixed.** `src/next_qa4raster/analysis/reader.py` followed only
+`comparison.txt` at hop 2, but `ismn_stations.json` hangs off `reference.txt`
+— the ISMN reference. It therefore resolved only when ISMN was the
+*comparison* (`nsmc_vs_ismn_*`) and failed for every shape-2 store.
+
+The spec mandated the single pointer, so the code was faithful to a rule that
+contradicted ADR-0032's own wording ("the nearest zarr that actually carries
+the table… path-shape-agnostic"). Both pointer names are now tried, with
+`comparison.txt` first so existing chains resolve identically. All five
+campaign stores aggregate: 8079 sensor rows, 6137 network rows each, table
+found in `ismn_2010_2024.zarr` in every case.
+
+It survived a green test suite because **every** ISMN fixture put the table on
+the `comparison.txt` side — the fixture encoded the same assumption the code
+did. The fixture builder now takes `table_on=` to produce both shapes.
+
+Note that 47 of the 54 stores still cannot aggregate, for the unrelated
+dangling-provenance reason above.
 
 ## Reading the results
 
@@ -144,8 +156,26 @@ r = ResultReader(Path(r"F:\DATA\zarr\results\ismn_vs_nsmc_smap_2018_qa.zarr"), N
 r.as_numpy("pearson_r", 0)     # (8079,) NSMC vs ISMN
 r.as_numpy("tcol_snr")         # (8079, 3) -> [ismn, nsmc, smap]
 r.as_xarray()                  # dims pixel x combination x metric, + lat/lon
+r.aggregate_by_station("pearson_r")    # per sensor: 8079 rows, index = full identity
+r.aggregate_by_network("pearson_r")    # per (pixel, network, depth, sensor): 6137
 (r._output_zarr / ".q4r" / "run.json").read_text()   # headline counts
 ```
+
+Both `aggregate_by_*` methods keep `land_pixel_id` in their index, so they
+**label rather than collapse** — one observation per sensor. The final rollup
+is yours:
+
+```python
+flat = r.aggregate_by_network("pearson_r").reset_index().dropna(subset=["mean"])
+flat.groupby("network")["mean"].agg(n_sensors="count", median="median").sort_values(
+    "median", ascending=False
+)
+```
+
+In 2018 that is 43 networks: VDS +0.855, PTSMN +0.831, FLUXNET-AMERIFLUX +0.812
+at the top; SNOTEL +0.065 and NVE -0.112 at the bottom. Only 2212 of 8079
+sensors produced a scorable pair, so the per-network sample sizes vary from 1
+to 506 — read `n_sensors` alongside `median`.
 
 `ResultReader(path, None)` is fine for the metric path — those reads never
 touch the summary. `aggregate_by_pixel` and `to_netcdf` do need a real

@@ -14711,3 +14711,49 @@ document a data binding that does not exist.
 `tools/convert/tests/test_preset_path_collisions.py`.
 
 ---
+
+### Task 139: `aggregate_by_station` cannot resolve an ISMN-as-reference store  [DONE]
+
+**Owner:** this session. **Filed and closed 2026-10-06**, found while
+answering "how do I read the results". No ADR needed: this is a conformance
+fix, restoring ADR-0032 rather than changing it.
+
+`convert` writes `.q4r/ismn_stations.json` into whichever input store is the
+ISMN one. In every `ismn_vs_nsmc_smap_*` run — the whole shape-2 campaign —
+ISMN is the **reference**, so the table hangs off `reference.txt`. The reader
+followed only `comparison.txt` at hop 2, so `aggregate_by_station` and
+`aggregate_by_network` raised `KeyError` on all five shape-2 result stores
+with the 1.34 MB, 8079-row table present and correct in the chain.
+
+The spec mandated the single pointer, so the implementation was faithful to a
+rule that contradicted ADR-0032's own wording ("the nearest zarr that actually
+carries the table… path-shape-agnostic"). Spec corrected first, then code.
+
+- [x] Spec § Station-table resolution requires **both** hop-2 pointer names,
+      `comparison.txt` first so chains carrying the table on both sides
+      resolve exactly as before. Spec Changelog carries the back-reference.
+- [x] Both pointer names tried at hop 2 (`HOP2_POINTER_NAMES`).
+- [x] No `pub` surface change: the three methods' signatures and return
+      contracts are unchanged; only their ability to succeed changes, so
+      "ask first" does not apply.
+- [x] **Fixture corrected, which is why this survived a green suite.** Every
+      existing ISMN fixture put the table on the `comparison.txt` side — the
+      same assumption the code made. `build_ismn_reader_chain` now takes
+      `table_on=`, and `conftest` gained `ismn_reference_side_table`.
+- [x] Five tests: resolves at station level, at network level, the two table
+      positions aggregate identically, `attrs['ismn_stations_path']` names
+      where it was actually found, and the both-pointers tie-break picks the
+      comparison side.
+- [x] Verified against the real stores, not only fixtures: all five campaign
+      stores aggregate (8079 sensor rows / 6137 network rows each), and a
+      hand-rolled per-network rollup matches the library to 0.000e+00.
+
+**Still open:** the other 47 stores cannot aggregate for an unrelated reason —
+their `.q4r/inherits-from/` pointers are dangling because the `_aligned`
+intermediates were deleted. See `docs/results/README.md`.
+
+**Guard:** `test_aggregate_by_station_resolves_when_ismn_is_the_reference`,
+`test_the_two_table_positions_produce_the_same_aggregation`,
+`test_a_both_pointers_chain_resolves_to_the_comparison_side`.
+
+---

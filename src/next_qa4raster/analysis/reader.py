@@ -106,6 +106,23 @@ INHERITS_FROM_DIRNAME = "inherits-from"
 #: The ISMN station row table written by ``convert`` for ISMN inputs.
 ISMN_STATIONS_FILENAME = "ismn_stations.json"
 
+#: Pointer names tried at hop 2, in resolution order.
+#:
+#: ``convert`` writes ``ismn_stations.json`` into whichever input store is
+#: the ISMN one, and **ISMN is not always the comparison**. When it is the
+#: reference — every ``ismn_vs_nsmc_smap_*`` run, i.e. the whole shape-2
+#: campaign — the table hangs off ``reference.txt``, so a walk that follows
+#: only ``comparison.txt`` can never resolve it even though the evidence is
+#: present and correct in the chain.
+#:
+#: ``comparison.txt`` comes first so a chain carrying the table on both sides
+#: resolves exactly as it did before, which keeps the tie-break a documented
+#: choice rather than an accident of dictionary ordering. Restoring both is
+#: what ADR-0032 actually decided ("the nearest zarr that actually carries
+#: ``.q4r/ismn_stations.json``… path-shape-agnostic"); an earlier narrowing
+#: of this section to ``comparison.txt`` alone was the defect.
+HOP2_POINTER_NAMES = ("comparison.txt", "reference.txt")
+
 #: The sparse→full-grid mapping, used for full-grid corroboration only.
 LAND_MASK_FILENAME = "land_mask.json"
 
@@ -723,9 +740,16 @@ class ResultReader:
         """Locate the station table for the lowest-index ISMN comparison.
 
         Walks ``comparison_<ci:02d>.txt`` at hop 1, then that zarr's
-        ``comparison.txt`` at hop 2 (bounded, per ADR-0032), and uses the
-        first zarr carrying a ``.q4r/ismn_stations.json`` whose row count
-        matches the metric array's length.
+        ``comparison.txt`` **and** ``reference.txt`` at hop 2 (bounded,
+        per ADR-0032), and uses the first zarr carrying a
+        ``.q4r/ismn_stations.json`` whose row count matches the
+        metric array's length.
+
+        Both hop-2 pointer names are tried because ``convert`` writes the
+        table into whichever input store is the ISMN one, and ISMN is the
+        reference — not the comparison — in every ``ismn_vs_nsmc_smap_*``
+        run. ``comparison.txt`` is still tried first, so a chain with the
+        table on both sides resolves as it always did.
 
         Returns:
             ``(table_or_None, attempts)``. ``attempts`` is the audit
@@ -742,11 +766,20 @@ class ResultReader:
                 continue
             hop1 = Path(pointer.read_text(encoding="utf-8").strip())
             chain: list[tuple[str, Path]] = [("hop 1", hop1)]
-            hop2_pointer = hop1 / Q4R_DIRNAME / INHERITS_FROM_DIRNAME / "comparison.txt"
-            if hop2_pointer.is_file():
-                chain.append(("hop 2", Path(hop2_pointer.read_text(encoding="utf-8").strip())))
-            else:
-                attempts.append(f"hop 2: pointer file missing at {hop2_pointer}")
+            # Both pointer names at hop 2 — see HOP2_POINTER_NAMES. Following
+            # only `comparison.txt` left every ISMN-as-reference store
+            # unresolvable, which is every shape-2 result in the campaign.
+            for pointer_name in HOP2_POINTER_NAMES:
+                hop2_pointer = hop1 / Q4R_DIRNAME / INHERITS_FROM_DIRNAME / pointer_name
+                if hop2_pointer.is_file():
+                    chain.append(
+                        (
+                            f"hop 2 [{pointer_name}]",
+                            Path(hop2_pointer.read_text(encoding="utf-8").strip()),
+                        )
+                    )
+                else:
+                    attempts.append(f"hop 2: pointer file missing at {hop2_pointer}")
 
             metric_len = self._metric_length(metric, ci)
             for label, store in chain:

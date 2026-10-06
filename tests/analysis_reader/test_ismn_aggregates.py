@@ -497,6 +497,118 @@ def test_aggregate_by_network_raises_keyerror_naming_the_missing_sidecar(
     assert "ismn_stations.json" in message
 
 
+# ---------------------------------------------------------------------------
+# ISMN as the REFERENCE (rev: the table hangs off reference.txt)
+# ---------------------------------------------------------------------------
+#
+# `convert` writes `.q4r/ismn_stations.json` into whichever input store is
+# the ISMN one. Every fixture above has ISMN as the *comparison*, which is
+# the `nsmc_vs_ismn_*` shape. The campaign's other 5 runs — and 20 of the 52
+# stores in the results root — have ISMN as the *reference*
+# (`ismn_vs_nsmc_smap_*`), which puts the table on the other pointer.
+#
+# A resolver that follows only `comparison.txt` passes every test above and
+# raises `KeyError` on every one of those stores, with evidence sitting
+# present and correct in the chain. These tests are the ones that would have
+# caught it.
+
+
+def test_aggregate_by_station_resolves_when_ismn_is_the_reference(
+    ismn_reference_side_table: Path,
+):
+    """The regression itself: the table is reachable only via
+    ``reference.txt``, and ``aggregate_by_station`` must still resolve."""
+    rr = _reader(ismn_reference_side_table)
+    df = rr.aggregate_by_station("pearson_r")
+    assert not df.empty
+    assert list(df.index.names) == [
+        "land_pixel_id",
+        "network",
+        "depth_from",
+        "depth_to",
+        "sensor_type",
+        "station_id",
+    ]
+    assert list(df.columns) == ["mean", "std", "count", "n_nan"]
+
+
+def test_aggregate_by_network_resolves_when_ismn_is_the_reference(
+    ismn_reference_side_table: Path,
+):
+    """Same for the network level."""
+    rr = _reader(ismn_reference_side_table)
+    df = rr.aggregate_by_network("pearson_r")
+    assert not df.empty
+    assert df["mean"].notna().any()
+
+
+def test_the_two_table_positions_produce_the_same_aggregation(
+    ismn_result: Path,
+    ismn_reference_side_table: Path,
+):
+    """The table's position in the chain is a provenance detail, not a
+    data one: both layouts hold the same rows and the same metric values,
+    so both must aggregate to the same frame.
+
+    This is the assertion that matters beyond the regression. Had the fix
+    been "also look at ``reference.txt`` but tolerate a different result",
+    this test would fail.
+    """
+    assert (
+        _reader(ismn_result)
+        .aggregate_by_station("pearson_r")
+        .equals(_reader(ismn_reference_side_table).aggregate_by_station("pearson_r"))
+    )
+    assert (
+        _reader(ismn_result)
+        .aggregate_by_network("pearson_r")
+        .equals(_reader(ismn_reference_side_table).aggregate_by_network("pearson_r"))
+    )
+
+
+def test_the_station_table_is_reported_from_where_it_was_actually_found(
+    ismn_reference_side_table: Path,
+):
+    """``df.attrs['ismn_stations_path']`` must name the store the table
+    came from, so a reader of the output can go verify it. Following the
+    right pointer is not enough if the provenance recorded is wrong."""
+    df = _reader(ismn_reference_side_table).aggregate_by_station("pearson_r")
+    sidecar = Path(df.attrs["ismn_stations_path"])
+    assert sidecar.name == "ismn_stations.json"
+    assert sidecar.parent.parent.name == "ismn_reference_convert.zarr"
+    assert sidecar.is_file()
+
+
+def test_a_both_pointers_chain_resolves_to_the_comparison_side(
+    ismn_result: Path,
+    tmp_path,
+):
+    """When BOTH hop-1 pointers lead to a store with the table, the
+    comparison side wins.
+
+    ADR-0032 asks for "the nearest zarr that carries the table" without
+    ranking two equally-near candidates. This pins the tie-break so the
+    resolution order is a documented choice rather than an accident of
+    dictionary ordering, and keeps the pre-existing behaviour for chains
+    that carry the table on both sides.
+    """
+    import shutil
+
+    # Start from the comparison-side fixture, then copy the table onto the
+    # reference convert store so both hops are candidates. Copy the whole
+    # parent: the chain lives in sibling directories, so copying only the
+    # result zarr would leave the pointers dangling.
+    root = tmp_path / "both"
+    shutil.copytree(ismn_result.parent, root / "chain")
+    src = root / "chain" / "ismn_convert.zarr" / ".q4r" / "ismn_stations.json"
+    dst = root / "chain" / "ismn_reference_convert.zarr" / ".q4r" / "ismn_stations.json"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(src, dst)
+
+    df = _reader(root / "chain" / "ismn_result.zarr").aggregate_by_station("pearson_r")
+    assert Path(df.attrs["ismn_stations_path"]).parent.parent.name == "ismn_convert.zarr"
+
+
 def test_aggregate_by_station_keyerror_mentions_non_ismn(tiny_result: Path):
     """``aggregate_by_station`` is ISMN-only: the message says so
     rather than failing obscurely."""

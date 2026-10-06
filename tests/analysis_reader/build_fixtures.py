@@ -492,12 +492,27 @@ def build_ismn_reader_chain(
     station_rows: list[list] | None = None,
     metric_values: dict | None = None,
     n_entries: int | None = None,
+    table_on: str = "comparison",
 ) -> Path:
     """Write the ISMN ``inherits-from`` chain; return the result zarr path.
 
     ``station_rows`` / ``metric_values`` / ``n_entries`` let a caller
     substitute the default 6-row fixture for an AC-specific one
     (the same-band chain that exercises the AC-5 regression).
+
+    ``table_on`` selects which convert store carries
+    ``ismn_stations.json``: ``"comparison"`` (the default, and the shape
+    every other fixture in this module uses) puts it on
+    ``ismn_convert.zarr``, the target of the hop-1 store's
+    ``comparison.txt``; ``"reference"`` puts it on
+    ``ismn_reference_convert.zarr``, the target of ``reference.txt``.
+
+    The two are not interchangeable. ``convert`` writes the table into
+    whichever input store is the ISMN one, so when ISMN is the
+    **reference** — every ``ismn_vs_nsmc_smap_*`` run in the campaign —
+    the table hangs off ``reference.txt``. A resolver that follows only
+    ``comparison.txt`` passes every test built on the default shape and
+    still raises ``KeyError`` on every production store.
 
     Layout under ``root``::
 
@@ -517,13 +532,17 @@ def build_ismn_reader_chain(
               reference.txt        -> ismn_reference_convert.zarr
               comparison.txt       -> ismn_convert.zarr
           ismn_convert.zarr/           # hop 2 (convert's output)
-            .q4r/ismn_stations.json    (absent when with_ismn=False)
+            .q4r/ismn_stations.json    (absent when with_ismn=False;
+                                         on THIS store when
+                                         table_on="comparison", otherwise
+                                         on ismn_reference_convert.zarr)
             .q4r/land_mask.json
           ismn_aligned2.zarr/          # hop 1 of comparison 1 (not ISMN)
             .q4r/inherits-from/comparison.txt -> ismn_convert2.zarr
           ismn_convert2.zarr/          # hop 2 of comparison 1 (not ISMN)
             .q4r/land_mask.json
-          ismn_reference_reference_convert.zarr/   # reference convert stub
+          ismn_reference_convert.zarr/   # reference convert stub
+            .q4r/ismn_stations.json    (present when table_on="reference")
             .q4r/land_mask.json
 
     ``with_ismn=False`` builds the identical chain with **no**
@@ -546,14 +565,25 @@ def build_ismn_reader_chain(
     ref_convert = root / "ismn_reference_convert.zarr"
 
     # -- hop 2 / leaves ----------------------------------------------------
+    # `table_on` decides WHICH convert store carries ismn_stations.json,
+    # because that depends on whether ISMN is the comparison or the
+    # reference, and those are the two shapes that exist in production.
+    on_comparison = table_on == "comparison"
+    if table_on not in ("comparison", "reference"):
+        raise ValueError(f"table_on must be 'comparison' or 'reference', got {table_on!r}")
     _build_reader_chain_store(
         convert,
-        with_ismn=with_ismn,
+        with_ismn=with_ismn and on_comparison,
         land_mask=dict(ISMN_LAND_MASK),
         station_rows=rows,
     )
     _build_reader_chain_store(convert2, with_ismn=False, land_mask=dict(ISMN_LAND_MASK))
-    _build_reader_chain_store(ref_convert, with_ismn=False, land_mask=dict(ISMN_LAND_MASK))
+    _build_reader_chain_store(
+        ref_convert,
+        with_ismn=with_ismn and not on_comparison,
+        land_mask=dict(ISMN_LAND_MASK),
+        station_rows=rows,
+    )
 
     # -- hop 1 -------------------------------------------------------------
     for store in (aligned, aligned2):

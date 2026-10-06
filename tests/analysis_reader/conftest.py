@@ -152,6 +152,24 @@ def ismn_chain_without_station_table():
 
 
 @pytest.fixture
+def ismn_reference_side_table():
+    """The production shape: ISMN is the **reference**, so the station
+    table hangs off the hop-1 store's ``reference.txt``.
+
+    Every other ISMN fixture here puts the table where
+    ``comparison.txt`` points, which is the shape ``nsmc_vs_ismn_*`` runs
+    have (ISMN as the comparison). Shape 2 — ``ismn_vs_nsmc_smap_*``, the
+    whole 5-year campaign — has ISMN as the reference, so the table is on
+    the other pointer. A resolver that walks only ``comparison.txt``
+    passes all of them and still fails on every real store.
+    """
+    from tests.analysis_reader.build_fixtures import build_ismn_reader_chain
+
+    root = REPO_ROOT / "target" / "test-output" / "analysis_reader" / f"ismn_ref_{uuid.uuid4().hex}"
+    yield build_ismn_reader_chain(root, table_on="reference", force=True)
+
+
+@pytest.fixture
 def ismn_same_band_chain():
     """Same-band AC-5 regression fixture (rev per ADR-0044).
 
