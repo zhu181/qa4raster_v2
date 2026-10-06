@@ -24,11 +24,11 @@ Five figure families:
 
 | # | Figure | Window | Status |
 |---|---|---|---|
-| 1 | Global NSMC vs SMAP map | 2017–2021 | unblocked |
-| 2 | NSMC and FY-3 vs ISMN | **full length, 2002–2024** | **blocked** |
-| 3 | NSMC and SMAP vs ISMN — pairwise **and** tcol | 2017–2021 | unblocked |
-| 4 | Grouped comparison by ISMN metadata | 2017–2021 | unblocked |
-| 5 | Random-forest attribution | 2017–2021 | unblocked |
+| 1 | Global NSMC vs SMAP map | 2017–2021 | needs re-run |
+| 2 | NSMC and FY-3 vs ISMN | **full length, 2002–2024** | needs re-run, blocked |
+| 3 | NSMC and SMAP vs ISMN — pairwise **and** tcol | 2017–2021 | needs re-run |
+| 4 | Grouped comparison by ISMN metadata | 2017–2021 | needs re-run |
+| 5 | Random-forest attribution | 2017–2021 | needs re-run |
 
 ## User
 
@@ -161,13 +161,37 @@ conflict list is not stale, so this cannot be deferred silently.
 **Ordering.** Task 137 first — it is the longest pole, and it also gates
 panels 1/3/4/5 (below).
 
-## Open question carried into execution
+## Open question carried into execution — ANSWERED 2026-10-06
 
-Whether the 5 `ismn_vs_nsmc_smap_*_qa.zarr` stores were built from the
-**new NSMC archive**, or only from the new SMAP QA store.
-`docs/campaign-inventory.json` records `smap_input` for those rows but
-records **no NSMC provenance**. If they used the old NSMC input then panels
-1, 3, 4 and 5 are stale too, and the entire figure set waits on Task 137
-rather than four of five being independently buildable.
+**Question.** Were the 5 `ismn_vs_nsmc_smap_*_qa.zarr` stores built from the
+new NSMC archive, or only from the new SMAP QA store?
 
-Check this **before** building any panel.
+**Answer: neither is current on the NSMC side, so all five panels are stale.**
+
+`scripts/check_input_provenance.py` walks each result store's
+`inherits-from` chain to the NSMN convert store and reads its recorded
+`source_path`. All five resolve to `F:/DATA/zarr/nsmc_<Y>.zarr`, converted
+**2026-09-29** from `F:/DATA/数据集` — the previous raw tree, **not**
+`F:/DATA/archive`. `2017` reports no `source_path` at all and is treated as
+unresolved, never as fresh.
+
+So `docs/campaign-inventory.json` records `smap_input` accurately and simply
+has no field for the NSMC side, which is how the gap went unnoticed.
+
+**Consequence:** every figure must be re-run, not just panel 2, and **Task 137
+gates the entire figure set**. Ordering it first was correct.
+
+**The value question is separate and still open.** Whether the archive would
+produce the *same numbers* cannot be determined cheaply: the archive slice is
+`(T, 1800, 3600)` float32 over the dense 0.1° global grid, while the
+converted store is `(T, 1608531)` float64 over land pixels only. No data
+array is comparable without performing the 0.1°→9 km regrid — which is
+precisely Task 137's second defect. Resolving it is a *consequence* of
+finishing Task 137, not a prerequisite for starting it.
+
+**Correction worth recording.** An earlier draft of this check compared only
+the array names common to both stores. That was the `time` axis alone, and it
+reported "0 differing", which reads as *the values agree* and is evidence of
+nothing. The committed script does not perform that comparison and says so in
+its module docstring, so the false negative cannot be reintroduced by
+reusing it.
