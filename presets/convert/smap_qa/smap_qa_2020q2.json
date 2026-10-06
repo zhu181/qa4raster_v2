@@ -1,0 +1,69 @@
+{
+  "_doc": "SMAP L3 passive soil moisture (SPL3SMP_E, R19240), one quarter, to the M09 9 km EASE-Grid 2.0 QA store. rev U: the grid is 3856 x 1624 as measured from the product's own Metadata/GridSpatialRepresentation (Row=1624, Column=3856). The AM and PM half-orbit passes are four separate arrays (sm_am, sm_pm, surface_flag_am, surface_flag_pm) per decision #15, and retrieval_qual_flag is dropped per #18 -- the store keeps surface_flag, and every flag bit is preserved unfiltered for a validator to apply later. COMPARABILITY: a store built from this preset is NOT comparable with one gated on `FIL_BITMASK bits=1` on retrieval_qual_flag, because the set of retained pixels and the set of retained variables both differ. NOTE: this store has no `sm` array, so it is NOT a drop-in input for a validate preset that asks for `sm` -- see presets/convert/smap_qa/README.md.",
+  "dataset": {
+    "short_name": "smap_qa_2020q2",
+    "reader": "geo_raster_file",
+    "storage_path": "F:/DATA/smap",
+    "variable": "sm_am",
+    "bbox": [
+      -90.0,
+      -180.0,
+      90.0,
+      180.0
+    ],
+    "reader_options": {
+      "format": "hdf5_smap",
+      "grid": {
+        "n_cols": 3856,
+        "n_rows": 1624,
+        "lon_origin": -173.675,
+        "lat_origin": 85.044,
+        "dx": 0.22125,
+        "dy": 0.22125,
+        "crs": "EPSG:6933"
+      },
+      "regrid_target_grid": "smap_9km_ease_grid_2",
+      "path_template": "{year}.{month}.{day}/SMAP_L3_SM_P_E_{year}{month}{day}_R19240_001.h5",
+      "filename_glob": "*.h5",
+      "date_regex": "(20\\d{2})\\.(\\d{2})\\.(\\d{2})",
+      "date_groups": {
+        "year": 1,
+        "month": 2,
+        "day": 3
+      },
+      "date_format": "%Y.%m.%d",
+      "extras": {
+        "sm_am": {
+          "path": "Soil_Moisture_Retrieval_Data_AM/soil_moisture",
+          "kind": "measurement"
+        },
+        "sm_pm": {
+          "path": "Soil_Moisture_Retrieval_Data_PM/soil_moisture_pm",
+          "kind": "measurement"
+        },
+        "surface_flag_am": {
+          "path": "Soil_Moisture_Retrieval_Data_AM/surface_flag"
+        },
+        "surface_flag_pm": {
+          "path": "Soil_Moisture_Retrieval_Data_PM/surface_flag_pm"
+        }
+      },
+      "valid_range": [
+        0.0,
+        1.0
+      ],
+      "fill_value": -9999.0,
+      "parallel_io": {
+        "enabled": true,
+        "max_workers": 4
+      }
+    }
+  },
+  "time_range": [
+    "2020-04-01",
+    "2020-06-30"
+  ],
+  "chunk_hint_pixels": 256,
+  "idempotency": "off",
+  "output": "D:\\1_Sources\\next_qa4raster\\tasks\\_task131_stores\\smap_qa_2020q2.zarr"
+}

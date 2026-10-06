@@ -1,0 +1,21 @@
+2026-10-01 10:19:42,261 INFO next_qa4raster_convert: convert: dataset=fy3b_mwri_2018 reader=geo_raster_file bbox=[-90.0, -180.0, 90.0, 180.0] time_range=[2018-01-01T00:00:00, 2018-12-31T00:00:00] output=F:\DATA\zarr\fy3b_mwri_2018.zarr
+2026-10-01 10:19:42,874 INFO next_qa4raster_convert: convert: selected 1608531 grid points from bbox=[-90.0, -180.0, 90.0, 180.0]
+2026-10-01 10:19:43,282 INFO next_qa4raster_convert: convert: discovered 1087 candidate files in F:/DATA/验证数据/卫星数据 (date range 2018-01-01 .. 2018-12-31)
+2026-10-01 10:19:43,282 INFO next_qa4raster_convert: convert: starting read for up to 1087 day(s) in [2018-01-01T00:00:00, 2018-12-31T00:00:00]
+2026-10-01 10:19:43,385 WARNING next_qa4raster_convert.readers.geo_raster_file: geo_raster_file: F:\DATA\验证数据\卫星数据\FY3B\2018: path_template resolved to FY3B/2018/FY3B_MWRI_A_20180824.TIFF, which does not exist; no file in that directory is dated for this day (364 file(s) present). The day is dropped.
+2026-10-01 12:20:36,035 INFO next_qa4raster_convert: convert: read complete, 364 timesteps x 1608531 gpis, variables=['sm']
+2026-10-01 12:20:36,207 INFO next_qa4raster_convert: convert: writing zarr to F:\DATA\zarr\fy3b_mwri_2018.zarr shape=(T=364, N=1608531) variables=['sm'] form=sparse
+2026-10-01 12:21:34,892 INFO next_qa4raster_convert.sidecars: source_file_hashes: whole_file, hashing 364 of 364 file(s), 9.44 GB to read
+2026-10-01 12:22:13,675 INFO next_qa4raster_convert.sidecars: source_file_hashes: 64/364 files, 0.03/9.44 GB, 39s elapsed, 3h 54m left
+2026-10-01 12:22:52,423 INFO next_qa4raster_convert.sidecars: source_file_hashes: 128/364 files, 0.05/9.44 GB, 78s elapsed, 3h 53m left
+2026-10-01 12:23:31,189 INFO next_qa4raster_convert.sidecars: source_file_hashes: 192/364 files, 0.08/9.44 GB, 116s elapsed, 3h 53m left
+2026-10-01 12:23:54,623 INFO next_qa4raster_convert.sidecars: source_file_hashes: 256/364 files, 0.10/9.44 GB, 140s elapsed, 3h 29m left
+2026-10-01 12:23:58,559 INFO next_qa4raster_convert.sidecars: source_file_hashes: 320/364 files, 0.13/9.44 GB, 144s elapsed, 2h 51m left
+2026-10-01 12:24:01,420 INFO next_qa4raster_convert.sidecars: source_file_hashes: 364/364 files, 0.16/9.44 GB, 147s elapsed, 2h 25m left
+2026-10-01 12:24:01,580 INFO next_qa4raster_convert: convert: done — F:\DATA\zarr\fy3b_mwri_2018.zarr: 364 timesteps x 1608531 pixels, arrays=['sm']
+PEAK_RSS_MB=19584.0 WALL_S=7465.3
+wrote F:\DATA\zarr\fy3b_mwri_2018.zarr: 364 timesteps x 1608531 pixels, form=sparse, arrays=['sm']
+exit code   : 0
+output      : F:/DATA/zarr/fy3b_mwri_2018.zarr
+store bytes : 2.14 GB
+log         : C:\Users\Leo\AppData\Local\Temp\q4r_convert_20261001_101936_37fe9d45\convert.log

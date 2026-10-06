@@ -1,0 +1,26 @@
+{
+  "product": "nsmc",
+  "year": 2019,
+  "source_path": "F:/DATA/数据集/2019",
+  "grid": {
+    "kind": "regular_latlon",
+    "nlat": 1800,
+    "nlon": 3600,
+    "lat0": 90.0,
+    "lon0": -180.0,
+    "dlat": -0.1,
+    "dlon": 0.1,
+    "crs": "WGS-84"
+  },
+  "variables": [
+    {
+      "name": "soil_moisture",
+      "dtype": "float32",
+      "fill_value": "NaN",
+      "source": {
+        "format": "envi_bsq",
+        "pattern": "SmC_MERG_Day_*_Global.img"
+      }
+    }
+  ]
+}

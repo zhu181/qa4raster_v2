@@ -1,0 +1,52 @@
+{
+  "dataset": {
+    "short_name": "nsmc_smc_2023",
+    "reader": "geo_raster_file",
+    "storage_path": "F:/DATA/数据集",
+    "variable": "sm",
+    "bbox": [
+      -90.0,
+      -180.0,
+      90.0,
+      180.0
+    ],
+    "reader_options": {
+      "format": "envi_bsq",
+      "grid": {
+        "n_cols": 3600,
+        "n_rows": 1800,
+        "lon_origin": -180.0,
+        "lat_origin": 90.0,
+        "dx": 0.1,
+        "dy": 0.1,
+        "crs": "EPSG:4326"
+      },
+      "regrid_target_grid": "smap_9km_ease_grid_2",
+      "path_template": "{year}/SmC_MERG_Day_{date}_Global.img",
+      "filename_glob": "*.img",
+      "date_regex": "(20\\d{2})(\\d{2})(\\d{2})",
+      "date_groups": {
+        "year": 1,
+        "month": 2,
+        "day": 3
+      },
+      "date_format": "%Y%m%d",
+      "fill_value": -9999.0,
+      "valid_range": [
+        0.0,
+        0.7
+      ],
+      "parallel_io": {
+        "enabled": true,
+        "max_workers": 4
+      }
+    }
+  },
+  "time_range": [
+    "2023-01-01",
+    "2023-12-31"
+  ],
+  "chunk_hint_pixels": 256,
+  "idempotency": "mtime",
+  "output": "F:\\DATA\\zarr\\nsmc_2023.zarr"
+}

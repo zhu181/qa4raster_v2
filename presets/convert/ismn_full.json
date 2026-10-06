@@ -1,0 +1,38 @@
+{
+  "dataset": {
+    "short_name": "ismn_cosmos",
+    "reader": "ismn_stm",
+    "storage_path": "F:/DATA/Data_separate_files_header_19500101_20250801_12406_UABm_20250801",
+    "variable": "sm",
+    "bbox": [
+      -90.0,
+      -180.0,
+      90.0,
+      180.0
+    ],
+    "reader_options": {
+      "bbox": [
+        -90.0,
+        -180.0,
+        90.0,
+        180.0
+      ],
+      "variable_filter": "sm",
+      "min_depth_m": 0.0,
+      "max_depth_m": 0.2,
+      "network_filter": [
+        "COSMOS"
+      ],
+      "quality_flags": [
+        "G"
+      ]
+    }
+  },
+  "time_range": [
+    "1950-01-01",
+    "2025-08-01"
+  ],
+  "chunk_hint_pixels": 256,
+  "idempotency": "mtime",
+  "output": "F:/DATA/zarr/ismn_cosmos_full.zarr"
+}

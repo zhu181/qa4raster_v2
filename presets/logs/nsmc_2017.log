@@ -1,0 +1,128 @@
+[2026-09-28 07:58:11] === build_yearly: nsmc 2017 ===
+[2026-09-28 07:58:11] output store : F:\DATA\zarr\nsmc_2017.zarr
+[2026-09-28 07:58:11] free before  : 1244.6 GB
+[2026-09-28 07:58:11] step 1: converting 2017 quarters (SliceDays 90)
+=== nsmc_20170101_20170331  (2017-01-01 .. 2017-03-31) ===
+
+PEAK_RSS_MB=7523.6 WALL_S=66.7
+PermissionError: [WinError 5] 拒绝访问。: 'F:\\DATA\\zarr\\nsmc_20170101_20170331.zarr.tmp'
+slice nsmc_20170101_20170331 exited 1
+=== nsmc_20170401_20170630  (2017-04-01 .. 2017-06-30) ===
+PEAK_RSS_MB=7592.6 WALL_S=65.0
+PermissionError: [WinError 5] 拒绝访问。: 'F:\\DATA\\zarr\\nsmc_20170401_20170630.zarr.tmp'
+slice nsmc_20170401_20170630 exited 1
+=== nsmc_20170701_20170930  (2017-07-01 .. 2017-09-30) ===
+PEAK_RSS_MB=7659.6 WALL_S=65.9
+PermissionError: [WinError 5] 拒绝访问。: 'F:\\DATA\\zarr\\nsmc_20170701_20170930.zarr.tmp'
+slice nsmc_20170701_20170930 exited 1
+=== nsmc_20171001_20171231  (2017-10-01 .. 2017-12-31) ===
+PEAK_RSS_MB=7660.8 WALL_S=65.5
+PermissionError: [WinError 5] 拒绝访问。: 'F:\\DATA\\zarr\\nsmc_20171001_20171231.zarr.tmp'
+slice nsmc_20171001_20171231 exited 1
+
+converted 0/4 slice(s) for nsmc.
+failed: nsmc_20170101_20170331, nsmc_20170401_20170630, nsmc_20170701_20170930, nsmc_20171001_20171231
+Stores are under F:/DATA/zarr.
+Validate each slice with a matching time_range, then aggregate.
+
+[2026-09-28 08:04:53] === build_yearly: nsmc 2017 ===
+[2026-09-28 08:04:53] output store : F:\DATA\zarr\nsmc_2017.zarr
+[2026-09-28 08:04:53] free before  : 1244.6 GB
+[2026-09-28 08:04:53] step 1: converting 2017 quarters (SliceDays 90)
+=== nsmc_20170101_20170331  (2017-01-01 .. 2017-03-31) ===
+
+2026-09-28 08:05:49,175 INFO next_qa4raster_convert: convert: done — F:\DATA\zarr\nsmc_20170101_20170331.zarr: 90 timesteps x 1608531 pixels, arrays=['sm']
+PEAK_RSS_MB=7525.0 WALL_S=55.4
+=== nsmc_20170401_20170630  (2017-04-01 .. 2017-06-30) ===
+2026-09-28 08:06:38,084 INFO next_qa4raster_convert: convert: done — F:\DATA\zarr\nsmc_20170401_20170630.zarr: 91 timesteps x 1608531 pixels, arrays=['sm']
+PEAK_RSS_MB=7591.9 WALL_S=48.3
+=== nsmc_20170701_20170930  (2017-07-01 .. 2017-09-30) ===
+2026-09-28 08:07:27,858 INFO next_qa4raster_convert: convert: done — F:\DATA\zarr\nsmc_20170701_20170930.zarr: 92 timesteps x 1608531 pixels, arrays=['sm']
+PEAK_RSS_MB=7659.4 WALL_S=49.2
+=== nsmc_20171001_20171231  (2017-10-01 .. 2017-12-31) ===
+2026-09-28 08:08:16,987 INFO next_qa4raster_convert: convert: done — F:\DATA\zarr\nsmc_20171001_20171231.zarr: 92 timesteps x 1608531 pixels, arrays=['sm']
+PEAK_RSS_MB=7659.1 WALL_S=48.5
+
+converted 4/4 slice(s) for nsmc.
+Stores are under F:/DATA/zarr.
+Validate each slice with a matching time_range, then aggregate.
+
+[2026-09-28 08:08:17] step 2: merging 5 slices
+[2026-09-28 08:08:17]     input: F:\DATA\zarr\nsmc_2017_w01.zarr
+[2026-09-28 08:08:17]     input: F:\DATA\zarr\nsmc_20170101_20170331.zarr
+[2026-09-28 08:08:17]     input: F:\DATA\zarr\nsmc_20170401_20170630.zarr
+[2026-09-28 08:08:17]     input: F:\DATA\zarr\nsmc_20170701_20170930.zarr
+[2026-09-28 08:08:17]     input: F:\DATA\zarr\nsmc_20171001_20171231.zarr
+[2026-09-28 08:08:17] step 2: merge config -> D:\1_Sources\next_qa4raster\presets\merge\nsmc_2017.json
+D:\1_Sources\next_qa4raster\tools\convert\.venv\Lib\site-packages\zarr\core\group.py:3413: ZarrUserWarning: Object at .q4r is not recognized as a component of a Zarr hierarchy.
+  warnings.warn(
+error: merge inputs belong to different datasets (datasets=[{'path': 'F:\\DATA\\zarr\\nsmc_2017_w01.zarr', 'short_name': 'nsmc_smc_2017'}, {'path': 'F:\\DATA\\zarr\\nsmc_20170101_20170331.zarr', 'short_name': 'nsmc_2017'}, {'path': 'F:\\DATA\\zarr\\nsmc_20170401_20170630.zarr', 'short_name': 'nsmc_2017'}, {'path': 'F:\\DATA\\zarr\\nsmc_20170701_20170930.zarr', 'short_name': 'nsmc_2017'}, {'path': 'F:\\DATA\\zarr\\nsmc_20171001_20171231.zarr', 'short_name': 'nsmc_2017'}])
+[2026-09-28 08:17:50] === build_yearly: nsmc 2017 ===
+[2026-09-28 08:17:50] output store : F:\DATA\zarr\nsmc_2017.zarr
+[2026-09-28 08:17:50] free before  : 1242.5 GB
+[2026-09-28 08:17:50] step 1: converting 2017 quarters (SliceDays 90)
+=== nsmc_20170101_20170331  (2017-01-01 .. 2017-03-31) ===
+
+PEAK_RSS_MB=1305.2 WALL_S=7.5
+=== nsmc_20170401_20170630  (2017-04-01 .. 2017-06-30) ===
+PEAK_RSS_MB=1317.2 WALL_S=7.6
+=== nsmc_20170701_20170930  (2017-07-01 .. 2017-09-30) ===
+PEAK_RSS_MB=1328.9 WALL_S=7.7
+=== nsmc_20171001_20171231  (2017-10-01 .. 2017-12-31) ===
+PEAK_RSS_MB=1328.4 WALL_S=7.9
+
+converted 4/4 slice(s) for nsmc.
+Stores are under F:/DATA/zarr.
+Validate each slice with a matching time_range, then aggregate.
+
+[2026-09-28 08:37:54] === build_yearly: nsmc 2017 ===
+[2026-09-28 08:37:54] output store : F:\DATA\zarr\nsmc_2017.zarr
+[2026-09-28 08:37:54] free before  : 1242.5 GB
+[2026-09-28 08:37:54] step 1: skipped (-SkipConvert)
+[2026-09-28 08:37:54] step 2: merging 4 slices
+[2026-09-28 08:37:54]     input: F:\DATA\zarr\nsmc_20170101_20170331.zarr
+[2026-09-28 08:37:54]     input: F:\DATA\zarr\nsmc_20170401_20170630.zarr
+[2026-09-28 08:37:54]     input: F:\DATA\zarr\nsmc_20170701_20170930.zarr
+[2026-09-28 08:37:54]     input: F:\DATA\zarr\nsmc_20171001_20171231.zarr
+[2026-09-28 08:37:54] step 2: merge config -> D:\1_Sources\next_qa4raster\presets\merge\nsmc_2017.json
+D:\1_Sources\next_qa4raster\tools\convert\.venv\Lib\site-packages\zarr\core\group.py:3413: ZarrUserWarning: Object at .q4r is not recognized as a component of a Zarr hierarchy.
+  warnings.warn(
+merged 4 inputs into F:\DATA\zarr\nsmc_2017.zarr: T=365, N=1608531, form=sparse, arrays=['sm'], chunks=(365, 256)
+[2026-09-28 08:41:18] step 3: verifying F:\DATA\zarr\nsmc_2017.zarr
+[2026-09-28 08:41:19] step 3: {
+  "T": 365,
+  "N": 1608531,
+  "arrays": [
+    "gpi",
+    "land_pixel_id",
+    "lat",
+    "lon",
+    "sm",
+    "time"
+  ],
+  "dtypes": {
+    "gpi": "int64",
+    "land_pixel_id": "int64",
+    "lat": "float64",
+    "lon": "float64",
+    "sm": "float64",
+    "time": "int64"
+  },
+  "sparse": true,
+  "has_land_mask": true,
+  "short_name": "nsmc_2017",
+  "merged": true,
+  "n_inputs": 4,
+  "time_first": 1483228800000000000,
+  "time_last": 1514678400000000000
+}
+[2026-09-28 08:41:22] step 3: merged T=365 vs sum of slice T=365
+[2026-09-28 08:41:38] step 4: pruned F:\DATA\zarr\nsmc_20170101_20170331.zarr
+[2026-09-28 08:41:50] step 4: pruned F:\DATA\zarr\nsmc_20170401_20170630.zarr
+[2026-09-28 08:42:03] step 4: pruned F:\DATA\zarr\nsmc_20170701_20170930.zarr
+[2026-09-28 08:42:16] step 4: pruned F:\DATA\zarr\nsmc_20171001_20171231.zarr
+[2026-09-28 08:42:16] step 4: freed 2 GB of slices
+[2026-09-28 08:42:16] yearly store on disk: 1.93 GB
+[2026-09-28 08:42:16] free after   : 1242.6 GB
+[2026-09-28 08:42:16] delta        : -0.09 GB
+[2026-09-28 08:42:16] === done: F:\DATA\zarr\nsmc_2017.zarr ===

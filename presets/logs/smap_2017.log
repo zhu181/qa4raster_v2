@@ -1,0 +1,90 @@
+[2026-09-28 08:44:41] === build_yearly: smap 2017 ===
+[2026-09-28 08:44:41] output store : F:\DATA\zarr\smap_spl3smpe_2017.zarr
+[2026-09-28 08:44:41] free before  : 1242.6 GB
+[2026-09-28 08:44:41] step 1: converting 2017 quarters (SliceDays 90)
+=== smap_spl3smpe_20170101_20170331  (2017-01-01 .. 2017-03-31) ===
+
+2026-09-28 09:08:34,307 INFO next_qa4raster_convert: convert: done — F:\DATA\zarr\smap_spl3smpe_20170101_20170331.zarr: 90 timesteps x 1608531 pixels, arrays=['sm', 'qual']
+PEAK_RSS_MB=12472.7 WALL_S=1432.4
+=== smap_spl3smpe_20170401_20170630  (2017-04-01 .. 2017-06-30) ===
+2026-09-28 09:33:59,526 INFO next_qa4raster_convert: convert: done — F:\DATA\zarr\smap_spl3smpe_20170401_20170630.zarr: 91 timesteps x 1608531 pixels, arrays=['sm', 'qual']
+PEAK_RSS_MB=12606.2 WALL_S=1524.2
+=== smap_spl3smpe_20170701_20170930  (2017-07-01 .. 2017-09-30) ===
+[2026-09-28 09:56:26] === build_yearly: smap 2017 ===
+[2026-09-28 09:56:26] output store : F:\DATA\zarr\smap_spl3smpe_2017.zarr
+[2026-09-28 09:56:26] free before  : 1242.2 GB
+[2026-09-28 09:56:26] step 1: converting 2017 quarters (SliceDays 90)
+=== smap_spl3smpe_20170101_20170331  (2017-01-01 .. 2017-03-31) ===
+
+PEAK_RSS_MB=2399.0 WALL_S=11.5
+=== smap_spl3smpe_20170401_20170630  (2017-04-01 .. 2017-06-30) ===
+PEAK_RSS_MB=2422.4 WALL_S=10.3
+=== smap_spl3smpe_20170701_20170930  (2017-07-01 .. 2017-09-30) ===
+2026-09-28 10:22:32,885 INFO next_qa4raster_convert: convert: done — F:\DATA\zarr\smap_spl3smpe_20170701_20170930.zarr: 92 timesteps x 1608531 pixels, arrays=['sm', 'qual']
+PEAK_RSS_MB=12723.8 WALL_S=1542.6
+=== smap_spl3smpe_20171001_20171231  (2017-10-01 .. 2017-12-31) ===
+2026-09-28 10:47:45,878 INFO next_qa4raster_convert: convert: done — F:\DATA\zarr\smap_spl3smpe_20171001_20171231.zarr: 92 timesteps x 1608531 pixels, arrays=['sm', 'qual']
+PEAK_RSS_MB=12723.7 WALL_S=1512.1
+
+converted 4/4 slice(s) for smap.
+Stores are under F:/DATA/zarr.
+Validate each slice with a matching time_range, then aggregate.
+
+[2026-09-28 10:47:46] step 2: merging 4 slices
+[2026-09-28 10:47:46]     input: F:\DATA\zarr\smap_spl3smpe_20170101_20170331.zarr
+[2026-09-28 10:47:46]     input: F:\DATA\zarr\smap_spl3smpe_20170401_20170630.zarr
+[2026-09-28 10:47:46]     input: F:\DATA\zarr\smap_spl3smpe_20170701_20170930.zarr
+[2026-09-28 10:47:46]     input: F:\DATA\zarr\smap_spl3smpe_20171001_20171231.zarr
+[2026-09-28 10:47:46] step 2: merge config -> D:\1_Sources\next_qa4raster\presets\merge\smap_2017.json
+[2026-09-28 10:47:46] step 2: merge --dry-run (resolve + preconditions, writes nothing)
+D:\1_Sources\next_qa4raster\tools\convert\.venv\Lib\site-packages\zarr\core\group.py:3413: ZarrUserWarning: Object at .q4r is not recognized as a component of a Zarr hierarchy.
+  warnings.warn(
+dry run: would merge 4 inputs into F:\DATA\zarr\smap_spl3smpe_2017.zarr (form=sparse, T=365, N=1608531, variables=['qual', 'sm'], chunk_hint_pixels=4096, chunks=(365, 4096))
+  input F:\DATA\zarr\smap_spl3smpe_20170101_20170331.zarr: T=90, window=[2017-01-01T00:00:00+00:00, 2017-03-31T00:00:00+00:00]
+  input F:\DATA\zarr\smap_spl3smpe_20170401_20170630.zarr: T=91, window=[2017-04-01T00:00:00+00:00, 2017-06-30T00:00:00+00:00]
+  input F:\DATA\zarr\smap_spl3smpe_20170701_20170930.zarr: T=92, window=[2017-07-01T00:00:00+00:00, 2017-09-30T00:00:00+00:00]
+  input F:\DATA\zarr\smap_spl3smpe_20171001_20171231.zarr: T=92, window=[2017-10-01T00:00:00+00:00, 2017-12-31T00:00:00+00:00]
+[2026-09-28 10:47:52] step 2: merging
+D:\1_Sources\next_qa4raster\tools\convert\.venv\Lib\site-packages\zarr\core\group.py:3413: ZarrUserWarning: Object at .q4r is not recognized as a component of a Zarr hierarchy.
+  warnings.warn(
+merged 4 inputs into F:\DATA\zarr\smap_spl3smpe_2017.zarr: T=365, N=1608531, form=sparse, arrays=['qual', 'sm'], chunks=(365, 4096)
+[2026-09-28 10:50:27] step 3: verifying F:\DATA\zarr\smap_spl3smpe_2017.zarr
+[2026-09-28 10:50:28] step 3: {
+  "T": 365,
+  "N": 1608531,
+  "arrays": [
+    "gpi",
+    "land_pixel_id",
+    "lat",
+    "lon",
+    "qual",
+    "sm",
+    "time"
+  ],
+  "dtypes": {
+    "gpi": "int64",
+    "land_pixel_id": "int64",
+    "lat": "float64",
+    "lon": "float64",
+    "qual": "float64",
+    "sm": "float64",
+    "time": "int64"
+  },
+  "sparse": true,
+  "has_land_mask": true,
+  "short_name": "smap_spl3smpe_2017",
+  "merged": true,
+  "n_inputs": 4,
+  "time_first": 1483228800000000000,
+  "time_last": 1514678400000000000
+}
+[2026-09-28 10:50:31] step 3: merged T=365 vs sum of slice T=365
+[2026-09-28 10:50:34] step 4: pruned F:\DATA\zarr\smap_spl3smpe_20170101_20170331.zarr
+[2026-09-28 10:50:37] step 4: pruned F:\DATA\zarr\smap_spl3smpe_20170401_20170630.zarr
+[2026-09-28 10:50:40] step 4: pruned F:\DATA\zarr\smap_spl3smpe_20170701_20170930.zarr
+[2026-09-28 10:50:43] step 4: pruned F:\DATA\zarr\smap_spl3smpe_20171001_20171231.zarr
+[2026-09-28 10:50:43] step 4: freed 1 GB of slices
+[2026-09-28 10:50:43] yearly store on disk: 0.93 GB
+[2026-09-28 10:50:43] free after   : 1241.7 GB
+[2026-09-28 10:50:43] delta        : 0.47 GB
+[2026-09-28 10:50:43] === done: F:\DATA\zarr\smap_spl3smpe_2017.zarr ===

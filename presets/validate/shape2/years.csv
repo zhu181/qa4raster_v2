@@ -1,0 +1,11 @@
+year,source,exit,scorable,with_any_metric,wall_s,result_mb,at,note
+"2017","old smap_spl3smpe_2017.zarr (pairwise only)","0","2862/8079","2957/8079","83.4","0.85","2026-09-29T19:21:02","PRE-MIGRATION. Pairwise only; its SMAP input no longer carried an sm variable, so this year could not be re-run until 2026-10-06. Superseded by the _qa row below."
+"2018","old smap_spl3smpe_2018.zarr","0","19/8079","2803/8079","85.0","2.67","2026-10-05T22:56:12","PRE-MIGRATION baseline. Kept: the only surviving output of the retired yearly-sm pipeline."
+"2019","old smap_spl3smpe_2019.zarr","0","26/8079","2773/8079","84.8","2.67","2026-10-05T22:57:37","PRE-MIGRATION baseline."
+"2020","old smap_spl3smpe_2020.zarr","0","32/8079","2107/8079","93.8","2.67","2026-10-05T23:00:11","PRE-MIGRATION baseline."
+"2021","old smap_spl3smpe_2021.zarr","0","1/8079","2111/8079","82.1","2.67","2026-10-05T23:00:33","PRE-MIGRATION baseline."
+"2017","merged QA store, sm_am","0","5/8079","2957/8079","29.8","2.67","2026-10-06T14:41:00","scope=all. UNFROZEN 2026-10-06: the 2017 quarters exist, so the yearly store is rebuildable. 5 fully-scorable, in line with the other years tcol-gated counts (2018-2021: 19/26/32/1). Result ismn_vs_nsmc_smap_2017_qa.zarr."
+"2018","merged QA store, sm_am","0","19/8079","2803/8079","30.4","2.67","2026-10-06T14:29:18","scope=all. SNR medians reproduce the pre-migration baseline exactly. Result ismn_vs_nsmc_smap_2018_qa.zarr."
+"2019","merged QA store, sm_am","0","26/8079","2773/8079","28.5","2.67","2026-10-06T14:30:36","scope=all. SNR medians reproduce the pre-migration baseline exactly. Result ismn_vs_nsmc_smap_2019_qa.zarr."
+"2020","merged QA store, sm_am","0","32/8079","2107/8079","28.0","2.67","2026-10-06T14:32:01","scope=all. Only year whose medians moved: nsmc +8.48 to +8.50, smap +10.29 to +10.38. Result ismn_vs_nsmc_smap_2020_qa.zarr."
+"2021","merged QA store, sm_am","0","1/8079","2111/8079","27.3","2.67","2026-10-06T14:33:23","scope=all. SNR medians reproduce the pre-migration baseline exactly. Result ismn_vs_nsmc_smap_2021_qa.zarr."

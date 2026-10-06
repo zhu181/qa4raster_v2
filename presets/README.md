@@ -1,8 +1,17 @@
 # `presets/` — full-run convert and validate configs
 
-Per-machine run configs for the full workflow. **Not tracked by git**
-(`.gitignore` line 70): they hardcode absolute `F:/DATA/...` paths and
-dataset ids, so they are not meant to be shared.
+> **These are device-specific settings, not portable templates.** They
+> hardcode absolute `F:/DATA/...` paths and dataset ids for one machine,
+> and most of them name raw-data roots that have since been retired.
+> Read [`DEVICE-SPECIFIC.md`](DEVICE-SPECIFIC.md) before using anything
+> here on a different machine. Policy: ADR-0048.
+
+Per-machine run configs for the full workflow, **tracked in git** since
+2026-10-06 (branch `device-specific-presets`, ADR-0048). They were excluded
+before, which cost the repo its only automated check on the
+convert-output / validate-variable binding — the exact mismatch that
+destroyed `smap_spl3smpe_2017.zarr` — and left the definition of a
+completed 8.03 GiB build unversioned.
 
 Everything here is derived from the exercised configs in
 `examples/from_F_DATA/` — the `reader_options` blocks (grids, regexes,
@@ -11,7 +20,7 @@ actually converted data, not re-typed.
 
 > **The measurements behind every number below are recorded durably in
 > [`docs/performance-envelope.md`](../docs/performance-envelope.md).**
-> That file is tracked; this one is not.
+> Both files are tracked as of 2026-10-06.
 
 ## Contents
 

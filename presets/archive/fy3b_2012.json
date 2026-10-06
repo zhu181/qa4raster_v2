@@ -1,0 +1,27 @@
+{
+  "product": "fy3b",
+  "year": 2012,
+  "source_path": "F:/DATA/验证数据/卫星数据/FY3B/2012",
+  "pass": "A",
+  "grid": {
+    "kind": "regular_latlon",
+    "nlat": 1800,
+    "nlon": 3600,
+    "lat0": 90.0,
+    "lon0": -180.0,
+    "dlat": -0.1,
+    "dlon": 0.1,
+    "crs": "WGS-84"
+  },
+  "variables": [
+    {
+      "name": "soil_moisture",
+      "dtype": "float32",
+      "fill_value": "NaN",
+      "source": {
+        "format": "geotiff",
+        "pattern": "FY3B_MWRI_A_*.TIFF"
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+FY-3B whole-year converts: 2012, 2013, 2014, 2015, 2016, 2017, 2018
+started 2026-09-30 22:04:07
+
+  2012  RUN   F:/DATA/zarr/fy3b_mwri_2012.zarr
+  2012  OK    rc=0  peak=11041MB  145.6 min
+  2013  RUN   F:/DATA/zarr/fy3b_mwri_2013.zarr
+  2013  OK    rc=0  peak=19622MB  115.2 min
+  2014  RUN   F:/DATA/zarr/fy3b_mwri_2014.zarr
+  2014  OK    rc=0  peak=19617MB  115 min
+  2015  RUN   F:/DATA/zarr/fy3b_mwri_2015.zarr
+  2015  OK    rc=0  peak=19534MB  114.2 min
+  2016  RUN   F:/DATA/zarr/fy3b_mwri_2016.zarr
+  2016  OK    rc=0  peak=15871MB  119.2 min
+  2017  RUN   F:/DATA/zarr/fy3b_mwri_2017.zarr
+  2017  OK    rc=0  peak=19620MB  126.2 min
+  2018  RUN   F:/DATA/zarr/fy3b_mwri_2018.zarr
+  2018  OK    rc=0  peak=19584MB  124.4 min
+
+DONE  ok=7  skip=0  fail=0  12:24:02

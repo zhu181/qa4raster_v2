@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "ismn",
+    "dataset_zarr": "F:/DATA/zarr/ismn_2010_2024.zarr",
+    "variable": "sm"
+  },
+  "comparisons": [
+    {
+      "short_name": "fy3c",
+      "dataset_zarr": "F:/DATA/zarr/fy3c_mwri_2018.zarr",
+      "variable": "sm",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "pairwise",
+    "pairwise": [
+      "pearson_r",
+      "spearman_r",
+      "rmsd",
+      "bias",
+      "ubrmsd"
+    ]
+  },
+  "time_range": [
+    "2018-01-01",
+    "2018-12-31"
+  ],
+  "output": "F:/DATA/zarr/results/fy3c_vs_ismn_2018.zarr"
+}

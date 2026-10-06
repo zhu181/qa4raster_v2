@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "nsmc",
+    "dataset_zarr": "F:/DATA/zarr/nsmc_2017.zarr",
+    "variable": "sm"
+  },
+  "comparisons": [
+    {
+      "short_name": "smap",
+      "dataset_zarr": "F:/DATA/smap_qa_stores/smap_qa_2017.zarr",
+      "variable": "sm_am",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "pairwise",
+    "pairwise": [
+      "pearson_r",
+      "bias",
+      "rmsd"
+    ]
+  },
+  "time_range": [
+    "2017-01-01",
+    "2017-12-31"
+  ],
+  "output": "F:/DATA/zarr/results/nsmc_vs_smap_2017.zarr"
+}

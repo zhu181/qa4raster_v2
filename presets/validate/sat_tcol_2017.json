@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "nsmc",
+    "dataset_zarr": "F:/DATA/zarr/nsmc_2017.zarr",
+    "variable": "sm"
+  },
+  "comparisons": [
+    {
+      "short_name": "fy3b",
+      "dataset_zarr": "F:/DATA/zarr/fy3b_mwri_2017.zarr",
+      "variable": "sm",
+      "window_hours": 24.0
+    },
+    {
+      "short_name": "fy3c",
+      "dataset_zarr": "F:/DATA/zarr/fy3c_mwri_2017.zarr",
+      "variable": "sm",
+      "window_hours": 24.0
+    },
+    {
+      "short_name": "smap",
+      "dataset_zarr": "F:/DATA/smap_qa_stores/smap_qa_2017.zarr",
+      "variable": "sm_am",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "tcol",
+    "tcol": true
+  },
+  "time_range": [
+    "2017-01-01",
+    "2017-12-31"
+  ],
+  "output": "F:/DATA/zarr/results/sat_tcol_2017.zarr"
+}

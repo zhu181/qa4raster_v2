@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "ismn",
+    "dataset_zarr": "F:/DATA/zarr/ismn_2010_2024.zarr",
+    "variable": "sm"
+  },
+  "comparisons": [
+    {
+      "short_name": "fy3d",
+      "dataset_zarr": "F:/DATA/zarr/fy3d_mwri_2020.zarr",
+      "variable": "sm",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "pairwise",
+    "pairwise": [
+      "pearson_r",
+      "spearman_r",
+      "rmsd",
+      "bias",
+      "ubrmsd"
+    ]
+  },
+  "time_range": [
+    "2020-01-01",
+    "2020-12-31"
+  ],
+  "output": "F:/DATA/zarr/results/fy3d_vs_ismn_2020.zarr"
+}

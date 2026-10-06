@@ -1,0 +1,15 @@
+FY-3D whole-year converts: 2018, 2019, 2020, 2022, 2023
+started 2026-10-02 07:08:49
+
+  2018  RUN   F:/DATA/zarr/fy3d_mwri_2018.zarr
+  2018  OK    rc=0  peak=19628MB  127.3 min
+  2019  RUN   F:/DATA/zarr/fy3d_mwri_2019.zarr
+  2019  OK    rc=0  peak=19626MB  126.4 min
+  2020  RUN   F:/DATA/zarr/fy3d_mwri_2020.zarr
+  2020  OK    rc=0  peak=19681MB  125 min
+  2022  RUN   F:/DATA/zarr/fy3d_mwri_2022.zarr
+  2022  OK    rc=0  peak=19628MB  125.9 min
+  2023  RUN   F:/DATA/zarr/fy3d_mwri_2023.zarr
+  2023  OK    rc=0  peak=19627MB  117.4 min
+
+DONE  ok=5  skip=0  fail=0  17:30:52

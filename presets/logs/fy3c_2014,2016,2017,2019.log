@@ -1,0 +1,13 @@
+FY-3C whole-year converts: 2014, 2016, 2017, 2019
+started 2026-10-01 15:02:57
+
+  2014  RUN   F:/DATA/zarr/fy3c_mwri_2014.zarr
+  2014  OK    rc=0  peak=15711MB  127.1 min
+  2016  RUN   F:/DATA/zarr/fy3c_mwri_2016.zarr
+  2016  OK    rc=0  peak=19676MB  115.2 min
+  2017  RUN   F:/DATA/zarr/fy3c_mwri_2017.zarr
+  2017  OK    rc=0  peak=19627MB  114.5 min
+  2019  RUN   F:/DATA/zarr/fy3c_mwri_2019.zarr
+  2019  OK    rc=0  peak=19628MB  115.3 min
+
+DONE  ok=4  skip=0  fail=0  22:55:02

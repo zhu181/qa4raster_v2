@@ -1,0 +1,53 @@
+{
+  "dataset": {
+    "short_name": "fy3b_mwri_2016q3",
+    "reader": "geo_raster_file",
+    "storage_path": "F:/DATA/验证数据/卫星数据",
+    "variable": "sm",
+    "bbox": [
+      -90.0,
+      -180.0,
+      90.0,
+      180.0
+    ],
+    "reader_options": {
+      "format": "geotiff_strip",
+      "grid": {
+        "n_cols": 3600,
+        "n_rows": 1800,
+        "lon_origin": -180.0,
+        "lat_origin": 90.0,
+        "dx": 0.1,
+        "dy": 0.1,
+        "crs": "EPSG:4326"
+      },
+      "regrid_target_grid": "smap_9km_ease_grid_2",
+      "composite_window_hours": 24.0,
+      "path_template": "FY3{sat}/{year}/FY3{sat}_MWRI_{pass}_{date}.TIFF",
+      "filename_glob": "*.TIFF",
+      "date_regex": "(20\\d{2})(\\d{2})(\\d{2})",
+      "date_groups": {
+        "year": 1,
+        "month": 2,
+        "day": 3
+      },
+      "date_format": "%Y%m%d",
+      "template_vars": {
+        "sat": "B",
+        "pass": "A"
+      },
+      "fill_value": null,
+      "parallel_io": {
+        "enabled": true,
+        "max_workers": 4
+      }
+    }
+  },
+  "time_range": [
+    "2016-07-01",
+    "2016-09-30"
+  ],
+  "chunk_hint_pixels": 4096,
+  "idempotency": "mtime",
+  "output": "F:/DATA/zarr/fy3b_mwri_2016q3.zarr"
+}

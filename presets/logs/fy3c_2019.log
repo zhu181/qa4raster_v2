@@ -1,0 +1,20 @@
+2026-10-01 20:59:52,207 INFO next_qa4raster_convert: convert: dataset=fy3c_mwri_2019 reader=geo_raster_file bbox=[-90.0, -180.0, 90.0, 180.0] time_range=[2019-01-01T00:00:00, 2019-12-31T00:00:00] output=F:\DATA\zarr\fy3c_mwri_2019.zarr
+2026-10-01 20:59:52,775 INFO next_qa4raster_convert: convert: selected 1608531 grid points from bbox=[-90.0, -180.0, 90.0, 180.0]
+2026-10-01 20:59:52,807 INFO next_qa4raster_convert: convert: discovered 960 candidate files in F:/DATA/验证数据/卫星数据 (date range 2019-01-01 .. 2019-12-31)
+2026-10-01 20:59:52,807 INFO next_qa4raster_convert: convert: starting read for up to 960 day(s) in [2019-01-01T00:00:00, 2019-12-31T00:00:00]
+2026-10-01 22:52:43,637 INFO next_qa4raster_convert: convert: read complete, 365 timesteps x 1608531 gpis, variables=['sm']
+2026-10-01 22:52:43,803 INFO next_qa4raster_convert: convert: writing zarr to F:\DATA\zarr\fy3c_mwri_2019.zarr shape=(T=365, N=1608531) variables=['sm'] form=sparse
+2026-10-01 22:53:39,248 INFO next_qa4raster_convert.sidecars: source_file_hashes: whole_file, hashing 365 of 365 file(s), 9.46 GB to read
+2026-10-01 22:54:17,968 INFO next_qa4raster_convert.sidecars: source_file_hashes: 64/365 files, 0.03/9.46 GB, 39s elapsed, 3h 54m left
+2026-10-01 22:54:47,043 INFO next_qa4raster_convert.sidecars: source_file_hashes: 128/365 files, 0.05/9.46 GB, 68s elapsed, 3h 25m left
+2026-10-01 22:54:51,026 INFO next_qa4raster_convert.sidecars: source_file_hashes: 192/365 files, 0.08/9.46 GB, 72s elapsed, 2h 24m left
+2026-10-01 22:54:54,991 INFO next_qa4raster_convert.sidecars: source_file_hashes: 256/365 files, 0.10/9.46 GB, 76s elapsed, 1h 53m left
+2026-10-01 22:54:58,952 INFO next_qa4raster_convert.sidecars: source_file_hashes: 320/365 files, 0.13/9.46 GB, 80s elapsed, 1h 35m left
+2026-10-01 22:55:01,746 INFO next_qa4raster_convert.sidecars: source_file_hashes: 365/365 files, 0.16/9.46 GB, 82s elapsed, 1h 22m left
+2026-10-01 22:55:01,986 INFO next_qa4raster_convert: convert: done — F:\DATA\zarr\fy3c_mwri_2019.zarr: 365 timesteps x 1608531 pixels, arrays=['sm']
+PEAK_RSS_MB=19628.3 WALL_S=6915.3
+wrote F:\DATA\zarr\fy3c_mwri_2019.zarr: 365 timesteps x 1608531 pixels, form=sparse, arrays=['sm']
+exit code   : 0
+output      : F:/DATA/zarr/fy3c_mwri_2019.zarr
+store bytes : 2.13 GB
+log         : C:\Users\Leo\AppData\Local\Temp\q4r_convert_20261001_205946_4ae697bb\convert.log

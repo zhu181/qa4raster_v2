@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "reference": {
+    "short_name": "ismn",
+    "dataset_zarr": "F:/DATA/zarr/ismn_2010_2024.zarr",
+    "variable": "sm"
+  },
+  "comparisons": [
+    {
+      "short_name": "nsmc_2019",
+      "dataset_zarr": "F:\\DATA\\zarr\\nsmc_2019.zarr",
+      "variable": "sm",
+      "window_hours": 24.0
+    },
+    {
+      "short_name": "smap_2019",
+      "dataset_zarr": "F:/DATA/smap_qa_stores/smap_qa_2019.zarr",
+      "variable": "sm_am",
+      "window_hours": 24.0
+    }
+  ],
+  "metrics": {
+    "scope": "all",
+    "tcol": true,
+    "stability": true
+  },
+  "time_range": [
+    "2019-01-01",
+    "2019-12-31"
+  ],
+  "output": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2019.zarr"
+}

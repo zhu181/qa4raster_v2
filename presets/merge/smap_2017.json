@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "inputs": [
+    "F:\\DATA\\zarr\\smap_spl3smpe_20170101_20170331.zarr",
+    "F:\\DATA\\zarr\\smap_spl3smpe_20170401_20170630.zarr",
+    "F:\\DATA\\zarr\\smap_spl3smpe_20170701_20170930.zarr",
+    "F:\\DATA\\zarr\\smap_spl3smpe_20171001_20171231.zarr"
+  ],
+  "output": "F:\\DATA\\zarr\\smap_spl3smpe_2017.zarr",
+  "chunk_hint_pixels": 4096
+}
