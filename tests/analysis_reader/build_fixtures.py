@@ -211,6 +211,58 @@ def build_tiny_result(path: Path, *, force: bool = False) -> Path:
     return path
 
 
+def build_tiny_result_with_bootstrap(path: Path, *, force: bool = False) -> Path:
+    """Write the tiny result zarr **plus** bootstrap CI arrays.
+
+    ``build_tiny_result`` with every ``*_ci`` array the kernel's
+    output writer emits when ``metrics.bootstrap`` is set, at the
+    exact on-disk shapes documented in
+    ``crates/rust-core/src/output/writer.rs``:
+
+    - ``pairwise_cmp{ci}_{metric}_ci`` — ``(n_pixels, 2)``
+    - ``tcol_{metric}_ci`` — ``(n_pixels, 3, 2)``
+
+    Stability gains no CI array in v1 (writer.rs § "no CI in v1"),
+    so none is written here either.
+
+    This exists because a tcol + bootstrap result was **unreadable**
+    through ``ResultReader.as_xarray()``: the ``tcol_`` branch did
+    not filter ``_ci``, so the 3-D ``(n_pixels, 3, 2)`` arrays were
+    handed to ``xarray.DataArray`` with 2 dims and raised
+    ``ValueError: different number of dimensions on data and dims:
+    3 vs 2``. Pinned by Resolved Decision #7 in
+    ``SPEC-analysis-reader.md``.
+    """
+    if force and path.exists():
+        shutil.rmtree(path, ignore_errors=True)
+    build_tiny_result(path, force=True)
+
+    root = zarr.open_group(path, mode="r+", zarr_format=3)
+
+    # Pairwise CI — (n_pixels, 2), a low/high pair straddling the
+    # point estimate. Deterministic; the reader never interprets it.
+    for ci in range(2):
+        for mi, name in enumerate(PAIRWISE_METRICS):
+            point = _build_pairwise_value(seed=42, ci=ci, mi=mi)
+            root.create_array(
+                f"pairwise_cmp{ci}_{name}_ci",
+                data=np.stack([point - 0.01, point + 0.01], axis=1),
+                chunks=(N_PIXELS, 2),
+            )
+
+    # Tcol CI — (n_pixels, 3, 2): the 3 datasets each get a
+    # low/high pair. This rank-3 array is the regression target.
+    for mi, name in enumerate(TCOL_METRICS):
+        point = _build_tcol_value(seed=42, mi=mi)
+        root.create_array(
+            f"tcol_{name}_ci",
+            data=np.stack([point - 0.01, point + 0.01], axis=2),
+            chunks=(N_PIXELS, 3, 2),
+        )
+
+    return path
+
+
 def main(argv: list[str] | None = None) -> int:
     """Build one fixture family (see ``--which``).
 
@@ -226,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument(
         "--which",
-        choices=("tiny", "ismn-chain", "ismn-pipeline"),
+        choices=("tiny", "tiny-bootstrap", "ismn-chain", "ismn-pipeline"),
         default="tiny",
         help="Which fixture family to build (default: tiny)",
     )
@@ -240,6 +292,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.which == "tiny":
         out = build_tiny_result(args.output, force=args.force)
         print(f"tiny result zarr: {out}")
+    elif args.which == "tiny-bootstrap":
+        out = build_tiny_result_with_bootstrap(args.output, force=args.force)
+        print(f"tiny result zarr (with bootstrap CI arrays): {out}")
     elif args.which == "ismn-chain":
         out = build_ismn_reader_chain(args.output, force=args.force)
         print(f"ISMN reader chain result zarr: {out}")

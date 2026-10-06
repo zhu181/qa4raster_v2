@@ -353,7 +353,7 @@ class ResultReader:
                 entries[(ci, metric)] = (data, arr_attrs)
                 combinations.add(ci)
                 metric_names.add(metric)
-            elif name.startswith("tcol_"):
+            elif name.startswith("tcol_") and not name.endswith("_ci"):
                 metric = name[len("tcol_") :]
                 n_datasets = data.shape[1] if data.ndim > 1 else 1
                 arrays[name] = xr.DataArray(
@@ -366,7 +366,7 @@ class ResultReader:
                     name=name,
                     attrs={**arr_attrs, "metric_name": metric},
                 )
-            elif name.startswith("stability_"):
+            elif name.startswith("stability_") and not name.endswith("_ci"):
                 key = name[len("stability_") :]
                 arrays[name] = xr.DataArray(
                     data,

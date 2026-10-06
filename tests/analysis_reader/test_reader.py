@@ -265,6 +265,74 @@ def test_as_xarray_carries_tcol_and_stability_variables(tiny_result: Path):
     assert "stability_bulk_slopeurmsd" in ds.data_vars
 
 
+# --- as_xarray: bootstrap CI arrays (SPEC Resolved Decision #7) -----------
+#
+# A tcol + bootstrap result carries rank-3 ``tcol_*_ci`` arrays. The
+# ``tcol_`` branch used to pass them straight to ``xarray.DataArray``
+# with 2 dims, so every such result raised
+# ``ValueError: different number of dimensions on data and dims: 3 vs 2``.
+
+
+def test_as_xarray_opens_a_result_carrying_bootstrap_ci_arrays(
+    tiny_result_bootstrap: Path,
+):
+    """A tcol + bootstrap result opens instead of raising.
+
+    This is the regression: with the ``_ci`` filter missing from the
+    ``tcol_`` branch, this call raised ``ValueError`` on the rank-3
+    ``(pixel, dataset_idx, 2)`` arrays.
+    """
+    ds = _reader(tiny_result_bootstrap).as_xarray()
+    assert "tcol_snr" in ds.data_vars
+    assert ds["tcol_snr"].dims == ("pixel", "dataset_idx")
+    assert ds["tcol_snr"].shape == (4, 3)
+
+
+def test_as_xarray_excludes_bootstrap_ci_arrays_from_the_dataset(
+    tiny_result_bootstrap: Path,
+):
+    """``*_ci`` arrays are not part of the xarray view.
+
+    They are rank-3 and belong to no dimension set in the view; the
+    reader's own docstring and SPEC Resolved Decision #7 both say to
+    reach them through ``as_numpy`` instead.
+    """
+    ds = _reader(tiny_result_bootstrap).as_xarray()
+    leaked = sorted(n for n in ds.data_vars if n.endswith("_ci"))
+    assert leaked == [], f"CI arrays leaked into the xarray view: {leaked}"
+
+
+def test_as_numpy_reaches_a_tcol_ci_array_at_full_rank(
+    tiny_result_bootstrap: Path,
+):
+    """The documented escape hatch still works: ``as_numpy`` returns
+    the CI array at its true rank-3 shape."""
+    rr = _reader(tiny_result_bootstrap)
+    ci = rr.as_numpy("tcol_snr_ci")
+    assert ci.shape == (4, 3, 2)
+    assert ci.dtype == np.float64
+
+
+def test_as_xarray_dataset_is_identical_with_and_without_ci_arrays(
+    tiny_result: Path,
+    tiny_result_bootstrap: Path,
+):
+    """Adding bootstrap CIs must not change the metric view.
+
+    The CI arrays are additive on disk, so the ``as_xarray`` dataset
+    over a bootstrapped run has to match the non-bootstrapped one
+    variable-for-variable and value-for-value. This pins that the
+    filter drops the CI arrays *silently* rather than perturbing the
+    rest of the view.
+    """
+    plain = _reader(tiny_result).as_xarray()
+    booted = _reader(tiny_result_bootstrap).as_xarray()
+
+    assert sorted(plain.data_vars) == sorted(booted.data_vars)
+    for name in sorted(plain.data_vars):
+        np.testing.assert_allclose(plain[name].values, booted[name].values, err_msg=name)
+
+
 # --- as_xarray: error paths --------------------------------------------
 
 

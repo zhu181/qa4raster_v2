@@ -100,6 +100,32 @@ def tiny_result():
 
 
 @pytest.fixture
+def tiny_result_bootstrap():
+    """Build a per-test synthetic result zarr that also carries the
+    bootstrap CI arrays, and yield its on-disk path.
+
+    Same generator as ``tiny_result`` but through
+    ``build_tiny_result_with_bootstrap``, which adds the
+    rank-2 ``pairwise_*_ci`` and rank-3 ``tcol_*_ci`` arrays the
+    kernel writes when ``metrics.bootstrap`` is set (SPEC
+    Resolved Decision #7). Without these, the ``tcol_`` branch of
+    ``ResultReader.as_xarray`` was never exercised against a
+    rank-3 array.
+    """
+    from tests.analysis_reader.build_fixtures import build_tiny_result_with_bootstrap
+
+    out = (
+        REPO_ROOT
+        / "target"
+        / "test-output"
+        / "analysis_reader"
+        / f"tiny_ci_{uuid.uuid4().hex}.zarr"
+    )
+    build_tiny_result_with_bootstrap(out, force=True)
+    yield out
+
+
+@pytest.fixture
 def ismn_result():
     """Build the ISMN ``inherits-from`` chain (Task 44, ADR-0032)
     and yield the **result** zarr path.

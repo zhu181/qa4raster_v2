@@ -201,6 +201,10 @@ class ResultReader:
         Variables per (combination, metric) tuple are float64
         arrays of shape (pixel,) for scalar metrics, or
         (pixel, time) for temporal metrics.
+
+        Bootstrap CI arrays (``*_ci``) are NOT part of this view:
+        they are 3-D and belong to no dimension set here. Read them
+        with ``as_numpy("<full array name>")`` (Resolved Decision #7).
         """
 
     def as_numpy(self, metric: str, combination: tuple[str, str] | None = None) -> np.ndarray:
@@ -854,6 +858,27 @@ Decisions resolved by user confirmation during draft review:
    larger break than the accuracy gain justified, and is a candidate
    for v2 rather than v1.
 
+7. **Bootstrap CI arrays are excluded from the `as_xarray` view for
+   *every* metric family, not just `pairwise`.** The `as_xarray`
+   dataset is the 2-D `(pixel, ...)` metric view; a bootstrap CI
+   array is 3-D — `(pixel, n_datasets, 2)` for `tcol_*_ci` — and has
+   no place in it. The `pairwise_cmp` branch has always filtered
+   `not name.endswith("_ci")`; the `tcol_` and `stability_` branches
+   must apply the same filter. CI arrays stay reachable through
+   `as_numpy("<full array name>")`, which returns the full-rank
+   array.
+
+   **Why this is stated now.** A tcol + bootstrap result could not be
+   opened at all: the unfiltered `tcol_*_ci` arrays were handed to
+   `xarray.DataArray` with 2 dims, raising `ValueError: different
+   number of dimensions on data and dims: 3 vs 2`. The failure was
+   invisible to the suite because the tests covered bootstrap
+   *config* mapping (`test_config.py`) but never a read-back of a
+   store that actually contains CI arrays. The rule is therefore
+   pinned per-family, and `tests/analysis_reader/test_reader.py` now
+   asserts a tcol + bootstrap store opens and that its CI arrays are
+   reachable via `as_numpy`.
+
 ## Open Questions
 
 None at this revision. Future forks (multi-subcommand CLI,
@@ -862,6 +887,18 @@ considerations and should be proposed as new decisions, not
 silently changed in place.
 
 ## Changelog
+
+- **rev (bootstrap CI excluded from `as_xarray` for all families):**
+  Resolved Decision #7 pins the `_ci` exclusion across the `tcol_`
+  and `stability_` branches, not only `pairwise_cmp`. Fixes a
+  `ValueError: different number of dimensions on data and dims: 3 vs
+  2` that made every tcol + bootstrap result unreadable through
+  `ResultReader.as_xarray()` — the exact shape of the
+  `smap_fy3b_vs_ismn` result store. No public API changes: the
+  documented escape hatch (`as_numpy("<full array name>")`) already
+  returned the CI arrays, and the `as_xarray` dataset keeps the same
+  dimensions and variables it has for a non-bootstrap run. Covered by
+  a new read-back test in `tests/analysis_reader/test_reader.py`.
 
 - **rev per ADR-0044 (sensor-level ISMN identity):** ISMN aggregation
   moves from station-level to sensor-level identity, matching
