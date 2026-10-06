@@ -64,21 +64,34 @@ Thumbs.db
 # OS
 desktop.ini
 
-# Local run configs; not tracked.
-# presets/ holds per-machine validation run configs that aren't
-# intended to be shared and contain absolute paths + dataset ids.
+# presets/ is TRACKED, as device-specific settings.
 #
-# The pattern is `presets/*`, not `presets/`, and that distinction is
-# load-bearing: git never descends into an excluded *directory*, so a
-# `!presets/README.md` negation under `presets/` silently does nothing.
-presets/*
-
-# ...but the README is shared documentation, not a machine-local config.
-# It carried a stale peak-RSS figure for a whole SMAP year because
-# nothing tracked would have caught the drift. presets/README.md is also
-# the file that points readers at docs/performance-envelope.md, so it is
-# the one thing in this tree that must not be able to rot unnoticed.
-!presets/README.md
+# This used to be excluded. It was excluded because the configs hardcode
+# absolute paths and dataset ids and so "are not intended to be shared" --
+# but a path is not a secret. A scan of all 350 files found no credential,
+# token or key of any kind, only F:/DATA/... and D:/1_Sources/... roots.
+# That made the exclusion solve a problem nobody had and cost two real
+# ones:
+#
+#   1. tools/convert/tests/ is tracked and asserts the presets exist, so
+#      in a fresh clone 20 tests failed and then 26 skipped. A green CI
+#      run said nothing about the presets -- and those tests are the only
+#      automated check on the convert-output / validate-variable binding,
+#      which is the exact mismatch that destroyed smap_spl3smpe_2017.zarr
+#      on 2026-10-05.
+#   2. `git clean -xdf` would have destroyed the definition of the
+#      8.03 GiB SMAP QA build, the 2017 fix, and the whole QA migration --
+#      contradicting AGENTS.md section 7 ("the shared workspace is the
+#      durable memory").
+#
+# They are tracked on a dedicated branch, `device-specific-presets`, and
+# `presets/DEVICE-SPECIFIC.md` states the device-specificity in the tree
+# itself. The paths stay absolute: portability is a separate follow-up,
+# not a precondition for tracking. See ADR-0048.
+#
+# If you add a file to presets/ that is a *secret* rather than a setting,
+# it does not belong here at all. Nothing in this tree should ever hold a
+# credential.
 
 # Session scratch under tasks/: one-off measurement output, intermediate
 # stores and diagnostics from a build/probe run. The durable record is

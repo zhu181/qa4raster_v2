@@ -126,6 +126,7 @@ references and supersedes the old one (use the `Supersedes` /
 
 | 0046 | [`convert` writes `float32` data arrays, and `rust-core` learns to read them](0046-convert-source-precision-and-rust-core-f32.md) | `specs/SPEC-convert.md` rev U Resolved Decisions #13, #14, #17, #18; `specs/SPEC-rust-core.md` rev per ADR-0046 (#12, § Data-array dtype acceptance); `docs/intent/smap-qa-stores.md` — **ACCEPTED** 2026-09-26, both spec gates closed; implementation outstanding |
 | 0047 | [SMAP is out of scope for `tools/archive`, permanently](0047-smap-is-out-of-scope-for-archive.md) | `specs/SPEC-archive.md` § 639 (adding a product beyond NSMC and FY-3 is Ask first); `docs/intent/smap-qa-stores.md` — **ACCEPTED** 2026-10-05 |
+| 0048 | [Track `presets/` as device-specific settings](0048-track-presets-as-device-specific-settings.md) | `presets/DEVICE-SPECIFIC.md`; `tasks/todo.md` — Task 136; supersedes the `.gitignore` policy that left the preset tests un-runnable in CI — **ACCEPTED** 2026-10-06, branch `device-specific-presets` |
 
 > **Note — ADR numbering.** `0034` was assigned to the vendoring decision
 > above, which was originally written as a second `0030` by a different
