@@ -766,6 +766,66 @@ script under `tests/analysis_reader/build_fixtures.py`.
 - Adding a new CLI subcommand.
 - Adding a new reader output format beyond xarray/numpy/netcdf.
 
+### The figures
+
+Added 2026-10-06, for the NSMC data-quality paper
+([`docs/intent/nsmc-paper-figures.md`](../docs/intent/nsmc-paper-figures.md)).
+Asked and answered 2026-10-06: matplotlib is **not** a runtime dependency,
+because the library never plots — it reads result stores and returns
+frames. Only this section draws, so the drawing dependencies sit behind
+the `figures` extra.
+
+#### What lives here, and what does not
+
+`next_qa4raster.analysis.figures` provides **reusable plotting
+primitives**; the five panels themselves are **scripts** that compose
+them. The line is drawn at "would this still be correct for a different
+paper?":
+
+- A primitive takes data plus a specification of what to show, and knows
+  nothing about soil moisture, ISMN, or which figure it is in.
+- A panel script knows the science — which store, which metric, which
+  window, which grouping — and lives outside the library surface.
+
+A primitive that hard-codes a metric name or a year would be the wrong
+shape, and the cost of that is a figure that cannot be re-pointed when a
+reviewer asks for 2020–2021 instead of 2017–2021.
+
+#### Primitives
+
+- `map_scatter(lon, lat, value, *, title, cmap, vmin, vmax)` — a global
+  map. **EASE-Grid 2.0 is not lat/lon**, so the projection must be
+  inverted before plotting; `pyproj` implements it natively, which is why
+  cartopy is not a dependency. Points are drawn, not raster cells: the
+  M09 land mask is 1 608 531 discrete pixels out of 9 634 952, and
+  filling a full grid would draw two thirds ocean as if it were data.
+- `grouped_metric_bars(frame, *, group_col, value_cols, ...)` — one
+  panel, many groups (the ISMN land-cover / soil-type comparison).
+- `paired_scatter(ref, cmp, *, ...)` — the reference-vs-comparison
+  scatter, with the 1:1 line and the density of overlap rather than a
+  cloud of 8 079 overplotted points.
+- `attribution_panel(...)` — panel 5, wrapping scikit-learn.
+
+#### Two rules that are corrections, not preferences
+
+- **Attribution is cross-validated and spatially blocked.** In-sample
+  `model.score(X, y)` and impurity importance are what this panel exists
+  to replace; an R² fitted and scored on the same pixels is a number
+  that describes the fit, not the skill. Permutation importance is
+  reported for the same reason.
+- **Every panel states its window and its `n`.** A figure whose axis says
+  nothing about how many pixels or how many days it covers cannot be
+  checked by a reader, and these panels are being checked by reviewers.
+
+#### Never
+
+- Compute a metric. The figures consume stored metrics; they do not
+  produce them. That boundary is the same one § Never draws for the rest
+  of this module.
+- Write into a result store. Figures read.
+- Hide a silent `NaN` drop. If a panel filters, it says so on the face
+  of the figure.
+
 ### Never
 
 - Compute metrics. That's `rust-core`.

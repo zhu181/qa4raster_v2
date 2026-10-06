@@ -63,6 +63,33 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# `figures` — the paper-figure surface (SPEC-analysis-reader.md
+# § Figures, per docs/intent/nsmc-paper-figures.md).
+#
+# Behind an extra rather than a runtime dependency, because the library
+# itself never plots: `next_qa4raster.analysis` reads result stores and
+# returns frames, and only the figure code draws. Pulling matplotlib into
+# every install of a soil-moisture library for code that most consumers
+# never run is the wrong default. Asked and answered 2026-10-06.
+#
+# - matplotlib draws. The only genuinely new third-party package here.
+# - scikit-learn and pyproj were **already installed but undeclared** —
+#   they arrived transitively or by hand, so the figures were relying on
+#   an accident. A dependency bump can remove them silently, and the
+#   symptom would be an ImportError in a plotting script rather than a
+#   failed install. Declaring them is what makes the set reproducible.
+figures = [
+    "matplotlib>=3.8",
+    # Panel 5 (random-forest attribution). Its corrections — spatial-blocked
+    # cross-validation and permutation importance — are the reason, not a
+    # preference: in-sample `model.score` and impurity importance are the
+    # failure modes the panel exists to avoid.
+    "scikit-learn>=1.4",
+    # EASE-Grid 2.0. The M09 grid is not lat/lon, so any global map has to
+    # invert the projection. PROJ implements it natively, which is why
+    # cartopy is not needed.
+    "pyproj>=3.6",
+]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
