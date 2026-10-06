@@ -113,6 +113,20 @@ size excluding them would trade away provenance for nothing.
   A preset migration is a commit like any other. The convert→validate
   binding test now runs against the real tree in a fresh clone rather
   than skipping 26 tests.
+
+  **Verified, not asserted.** Cloned this branch to a temp directory
+  (2026-10-06) and ran the two preset test modules there:
+
+  | | before (Task 136) | after |
+  |---|---|---|
+  | `test_smap_presets.py` + `test_preset_path_collisions.py` | 26 skipped, 0 failed | **209 passed, 3 skipped** |
+  | `presets/` present in a fresh clone | 0 files (only the tracked README) | 351 files, 207 JSON |
+
+  All 3 remaining skips are correct: two need an SMAP HDF5 granule that
+  was removed on 2026-10-05, and one is the collision test's
+  `MISMATCHES` parameter set being **empty** — the good case, no convert
+  preset breaks a validate preset's binding.
+
 - Positive: the definition of the SMAP QA build, the 2017 fix and the
   QA migration become durable. `git clean -xdf` no longer destroys work.
 - Positive: the `skipif` markers in `tools/convert/tests/` stop firing
