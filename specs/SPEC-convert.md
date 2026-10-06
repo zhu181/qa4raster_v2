@@ -8,7 +8,7 @@
 > load-bearing parts of the Phase 9 campaign and all three ran across 37 (shape, year) pairs with
 > no failures; see `docs/campaign-inventory.json`. "Exercised" is not "validated against a
 > reference": it means the path ran, not that its output was independently confirmed correct.
-> Full revision history: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback; rev T adds the `archive` reader — a dataset source that reads a [`SPEC-archive.md`](SPEC-archive.md) slice instead of raw files — plus an archive provenance link in `.q4r/source.json`; rev U adopts source precision for data arrays, widens flag arrays to the source width, adds the SMAP AM/PM pass as an array-name suffix, adds a static `(N,)` output form, defers quality filtering to validation time, and carries ISO-19139 product metadata — per [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md))
+> Full revision history: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback; rev T adds the `archive` reader — a dataset source that reads a [`SPEC-archive.md`](SPEC-archive.md) slice instead of raw files — plus an archive provenance link in `.q4r/source.json`; rev U adopts source precision for data arrays, widens flag arrays to the source width, adds the SMAP AM/PM pass as an array-name suffix, adds a static `(N,)` output form, defers quality filtering to validation time, and carries ISO-19139 product metadata — per [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md); rev V restates grid selection as *by description* — `reader.select(bbox)` — so conversion never materialises a full grid, and gives the archive reader the regrid path rev T described but never implemented — per [`ADR-0049`](../docs/decisions/0049-grid-selection-by-description-not-by-materialisation.md))
 
 ## Objective
 
@@ -735,6 +735,83 @@ is an assertion rather than a measurement.
 
 **Not in the metric path.** No code path from `rust-core` or `align`
 reaches the archive. `convert` remains the only consumer.
+
+### Grid selection (rev V)
+
+> **Ask first — satisfied.** Rev V changes a documented reader surface
+> (`grid`) and the performance contract stated in its docstring. The user
+> reviewed the recommendation on 2026-10-06 and accepted the lazy route.
+> See [`ADR-0049`](../docs/decisions/0049-grid-selection-by-description-not-by-materialisation.md).
+
+Two defects made the archive path unusable in practice. Both are
+**conformance** gaps against contracts that already existed, not new
+capability, and the accepted fix keeps the machinery already in the tree.
+
+**1. `grid` returned mismatched sequences.** `_build_grid_info` built
+`gpis` over the full row-major cross product (6 480 000 for a real slice)
+but `lons` and `lats` over one axis each (3 600 / 1 800). The implicit
+contract — three equal-length, index-aligned sequences, one entry per grid
+point — is honoured by `geo_raster_file` and `ismn_stm`, and
+`select_gpis` zips them with `strict=True`, so the archive path raised
+`ValueError: zip() argument 3 is shorter than arguments 1-2` on every real
+slice. It was never caught because the parity test reads
+`reader.coordinates(gpis)`, which was always correct, and nothing else had
+driven the archive through `convert`.
+
+**The fix is not to expand `lons`/`lats` to 6 480 000 entries.** That would
+conform, and it is the naive reading of the existing docstring — but
+`select_gpis` then walks 6 480 000 Python triples per convert. The
+`coordinates()` method exists *precisely* because materialising the full grid
+is ruinous, and the property is documented as "for callers that need every
+gpi". Conversion is not such a caller: it selects a **bbox subset**, which
+for every shipped preset is the land mask, not the globe.
+
+So the contract is restated as **selection by grid description**:
+
+- A reader **must** offer `select(bbox)` → `(gpis, lons, lats)`, computed
+  arithmetically from its grid *description* — deriving row/column index
+  ranges from the bbox against `lat0`/`lon0`/`dlat`/`dlon`/`nlat`/`nlon` —
+  without materialising any per-point sequence.
+- `coordinates(gpis)` remains the canonical way to get coordinates for a
+  known subset, and is what `select` is implemented in terms of. It was
+  already correct and is now load-bearing rather than incidental.
+- `grid` keeps its meaning ("every grid point") and its honesty requirement,
+  but **conversion must not depend on it**. A reader whose grid cannot be
+  enumerated cheaply should say so in its docstring rather than expose a
+  property that is too expensive to call.
+
+`select_gpis` in `converter.py` becomes a thin adapter over `reader.select`,
+with the bbox arithmetic in one place. Readers that have no cheap selection
+fall back to enumerating `grid`, which is correct and cheap for ISMN (its
+grid *is* the station list) and is why this change is compatible with
+every existing reader.
+
+**2. The archive had no regrid path.** Rev T says the regrid happens in
+`convert` "exactly as [it does] for `envi_bsq` and `geotiff_strip`". That
+sentence is **wrong about `envi_bsq`**: `regrid_target_grid` is a
+`geo_raster_file` reader option, and no other reader has it. NSMC raw was
+converted by whatever preset wrapped the raw in that reader, so the claim
+describes intent, not behaviour. Rev V corrects it.
+
+The archive reader must therefore regrid like `geo_raster_file` does,
+reusing the existing `grids.regrid.bilinear_regrid` against the same
+`sparse_land_pixel` destination — not a second implementation. The archive
+is dense 0.1° global; the destination is the sparse M09 land grid. Both the
+normalization (sentinel→NaN) and the regrid stay in `convert`, which is what
+keeps "the archive never makes a decision" true.
+
+**Parity is unchanged and still mandatory.** Converting a slice with
+`reader: "archive"` must still produce a bit-identical store to converting
+the same data through the raw reader on the same config. Rev V adds to that
+obligation: the archive slice's data must now reach the same
+`(T, 1608531)` destination, so the parity test stops being the only thing
+that would have caught defect 2 and becomes the thing that proves the regrid
+path agrees with the raw one cell-for-cell.
+
+**Regression guard.** The archive path must be exercised by a test that
+drives `convert`'s real entry point on a small synthetic slice. The parity
+test's use of `coordinates()` is precisely what let both defects through;
+a test that calls `select` covers the contract conversion actually uses.
 
 ## Code Style
 
@@ -2547,6 +2624,42 @@ Decisions resolved by user confirmation during draft review:
   untouched. No on-disk contract changed. `rust-core` and `align` gain
   no path to the archive.
 
+- **rev V (2026-10-06):** makes the archive path actually usable. Two
+  conformance gaps, both filed as **Task 137** and found while planning the
+  NSMC paper figures ([`docs/intent/nsmc-paper-figures.md`](../docs/intent/nsmc-paper-figures.md)).
+
+  **1. `grid` returned mismatched sequences.** `_build_grid_info` built
+  `gpis` over the full 6 480 000-point cross product but `lons`/`lats` over
+  one axis each (3 600 / 1 800), so `select_gpis`' `zip(strict=True)` raised
+  on every real slice. The accepted fix is **not** to expand `lons`/`lats`:
+  conversion selects a bbox subset, and materialising the globe to then
+  discard it is the cost `coordinates()` exists to avoid. Grid selection is
+  therefore restated as **by description** — a reader must offer
+  `select(bbox)` deriving index ranges arithmetically from its grid
+  description, and **conversion must not depend on `grid`**. `coordinates()`
+  becomes load-bearing rather than incidental. `select_gpis` becomes a thin
+  adapter; readers whose grid *is* their point list (ISMN) fall back to
+  enumeration and are unaffected. Ask-first, discharged by the user on
+  2026-10-06. ADR-0049.
+
+  **2. The archive had no regrid path**, and rev T's sentence claiming the
+  regrid happens "exactly as [it does] for `envi_bsq` and `geotiff_strip`"
+  was **wrong about `envi_bsq`** — `regrid_target_grid` is a
+  `geo_raster_file` option and no other reader has it. Rev V corrects that
+  sentence and requires the archive reader to regrid via the existing
+  `grids.regrid.bilinear_regrid`, not a second implementation.
+
+  **Why it was invisible.** The parity test reads `reader.coordinates()`,
+  which was always correct, so the only test exercising the archive reader
+  never touched the broken surface. Rev V adds the obligation that the
+  archive reach the same `(T, 1608531)` destination, making parity prove the
+  regrid agrees cell-for-cell, plus a test that drives `convert`'s real entry
+  point through `select`.
+
+  **No effect on existing behaviour.** `convert` from raw files is unchanged
+  — `select` is additive and every current reader keeps its behaviour through
+  the enumeration fallback. No on-disk contract changed.
+
 ## Open Questions
 
 None at this revision. Both questions raised by rev I were closed before
@@ -2556,6 +2669,11 @@ implementation: the ISMN depth columns are `depth_from` / `depth_to`
 representations, full-dataset bbox, eager hashing) are v2+
 considerations and should be proposed as new decisions, not
 silently changed in place.
+
+Rev V adds one deferred question, deliberately not resolved here: whether
+`select` should support a bbox that spans the antimeridian, and whether a
+future non-regular source grid needs the same treatment. Neither blocks
+Task 137; both are v2+ by the same rule.
 
 ## Handoff
 

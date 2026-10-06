@@ -14602,8 +14602,28 @@ Fixing the lengths is not sufficient, and fixing it naively is a trap:
 floats per axis is ruinous, which the `grid` docstring already says
 ("measured at 14 425 x 0.2 s, which is most of an hour").
 
-- [ ] Decide the shape: make `grid` lazy / per-gpi, or stop the
+- [x] Decide the shape: make `grid` lazy / per-gpi, or stop the
       converter calling it for the archive path at all.
+      **DECIDED 2026-10-06** — see
+      [`ADR-0049`](../docs/decisions/0049-grid-selection-by-description-not-by-materialisation.md).
+      Grid selection is **by description**: a reader must offer
+      `select(bbox)` computing index ranges arithmetically from its grid
+      description, and conversion must not depend on `grid`. `select_gpis`
+      becomes a thin adapter; `coordinates()` becomes load-bearing;
+      readers whose grid *is* their point list keep working via an
+      enumeration fallback. The user reviewed the recommendation and
+      accepted this route — the Ask-first gate is discharged. Contract:
+      `specs/SPEC-convert.md` § Grid selection (rev V).
+
+- [ ] Implement `ArchiveReader.select` from the grid description, and
+      rewrite `select_gpis` as an adapter over it.
+- [ ] Give the archive reader the regrid path, via the existing
+      `grids.regrid.bilinear_regrid` — not a second implementation.
+      `regrid_target_grid` is currently a `geo_raster_file` option and no
+      other reader has one.
+- [ ] Add a test that drives `convert`'s real entry point through `select`
+      on a small synthetic slice. The parity test's use of
+      `reader.coordinates()` is exactly why both defects survived.
 
 **2. The 0.1 deg -> 9 km regrid exists only in `geo_raster_file`.**
 `regrid_target_grid` is read at `readers/geo_raster_file.py:344` and
