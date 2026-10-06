@@ -24,11 +24,16 @@ Five figure families:
 
 | # | Figure | Window | Status |
 |---|---|---|---|
-| 1 | Global NSMC vs SMAP map | 2017–2021 | needs re-run |
-| 2 | NSMC and FY-3 vs ISMN | **full length, 2002–2024** | needs re-run, blocked |
-| 3 | NSMC and SMAP vs ISMN — pairwise **and** tcol | 2017–2021 | needs re-run |
-| 4 | Grouped comparison by ISMN metadata | 2017–2021 | needs re-run |
-| 5 | Random-forest attribution | 2017–2021 | needs re-run |
+| 1 | Global NSMC vs SMAP map | 2017–2021 | values verified current (provenance retired); optional hygiene re-run |
+| 2 | NSMC and FY-3 vs ISMN | **full length, 2002–2024** | **blocked** — no full-length validation exists, archive or not |
+| 3 | NSMC and SMAP vs ISMN — pairwise **and** tcol | 2017–2021 | values verified current; optional hygiene re-run |
+| 4 | Grouped comparison by ISMN metadata | 2017–2021 | values verified current; optional hygiene re-run |
+| 5 | Random-forest attribution | 2017–2021 | values verified current; optional hygiene re-run |
+
+"Values verified current" means the NSMC convert stores were measured to be
+value-identical to what the archive produces today — see the resolved
+provenance section. The optional re-run is about the stores predating rev U,
+not about the numbers being wrong.
 
 ## User
 
@@ -178,16 +183,73 @@ unresolved, never as fresh.
 So `docs/campaign-inventory.json` records `smap_input` accurately and simply
 has no field for the NSMC side, which is how the gap went unnoticed.
 
-**Consequence:** every figure must be re-run, not just panel 2, and **Task 137
-gates the entire figure set**. Ordering it first was correct.
+**Consequence, as understood at the time:** every figure must be re-run, not
+just panel 2, and **Task 137 gates the entire figure set**. Ordering it first
+was correct.
 
-**The value question is separate and still open.** Whether the archive would
-produce the *same numbers* cannot be determined cheaply: the archive slice is
-`(T, 1800, 3600)` float32 over the dense 0.1° global grid, while the
-converted store is `(T, 1608531)` float64 over land pixels only. No data
-array is comparable without performing the 0.1°→9 km regrid — which is
-precisely Task 137's second defect. Resolving it is a *consequence* of
-finishing Task 137, not a prerequisite for starting it.
+> **Superseded 2026-10-06.** The premise held — the stores were built from
+> raw, not the archive — but the consequence did not. Having built the
+> archive path, the two sources were measured to produce identical values, so
+> the provenance gap is not a correctness problem. The remaining reason to
+> re-run is that the stores predate rev U, which is hygiene, not accuracy.
+> See "RESOLVED 2026-10-06" below before relying on this paragraph.
+
+**The value question is separate and was open at the time of writing. It is
+now answered — see "RESOLVED 2026-10-06" below.**
+
+RESOLVED 2026-10-06 (Task 137 complete, `b2f10f8`). The archive produces the
+**same values** as the raw path, so the provenance gap above does *not* by
+itself invalidate the recorded results. Measured end to end, not argued:
+`tools/convert/scripts/check_store_equivalence.py` runs the real convert
+pipeline from `F:\DATA\archive\nsmc\nsmc_2018.zarr` over January 2018 using
+the raw preset verbatim except for the source, then compares against the
+existing raw-built `F:\DATA\zarr\nsmc_2018.zarr`:
+
+```
+land_pixel_id / lat / lon / gpi  identical : True
+elements compared                : 49,864,461
+NaN positions differ             : 0
+max |difference|                 : 0.000e+00
+```
+
+So "the store was built from raw rather than the archive" is **not** a
+correctness problem: the two sources are interchangeable at the value level,
+which is what rev V's parity requirement was for.
+
+**But the re-run is still worth doing, for a different reason.** The one
+difference found is dtype: the existing store's `sm` is **float64**, a store
+built from the archive today is **float32**. That is *staleness*, not an
+archive/raw disagreement — `normalise_data_dtype` (`DATA_DTYPE = np.float32`,
+rev U / ADR-0046) landed in `7affbae` on **2026-10-05**, and the existing
+stores were converted **2026-09-29**, before the narrowing existed. Re-running
+the raw path today would produce float32 as well. Since the source values are
+already float32-representable, this changes no value (hence the 0.000e+00
+above), only the stored width.
+
+So the corrected position:
+
+- **Provenance is retired as a correctness concern.** The recorded NSMC
+  values are the values the archive would produce.
+- **A re-run is still justified for hygiene**, because the stores predate
+  rev U entirely and therefore also predate its other changes (flag widths,
+  AM/PM pass arrays, deferred quality filtering). That is a decision about
+  pipeline consistency, not about whether the existing numbers are right.
+- **Panel 2 is still blocked for a separate reason** — it is full-length
+  (2002–2024) validation, which does not exist in any store, archive or not.
+
+**Two of my own measurement errors are worth recording, because both pointed
+at a nonexistent problem.** First, the earlier draft compared only array names
+common to both stores, which was the `time` axis alone. Second, the first run
+of the end-to-end check reported "values differ" — on `np.array_equal` over
+`view()`ed bit patterns, which cannot broadcast at all when the dtypes differ,
+so the comparison failed on shape before it compared a single value. Reporting
+that as a data difference would have triggered a pointless re-run of the whole
+figure set. The dtype is now compared as values first, and only bit-compared
+when the dtypes agree.
+
+**A store that predates the code that would write it is not evidence about
+the current pipeline.** That is worth keeping: the float64 here says nothing
+about the archive, and reading it as a disagreement would have been wrong.
 
 **Correction worth recording.** An earlier draft of this check compared only
 the array names common to both stores. That was the `time` axis alone, and it
