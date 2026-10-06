@@ -81,7 +81,7 @@ class _ArchiveGrid:
 
 
 def _index_range(lo: float, hi: float, origin: float, step: float, size: int) -> list[int]:
-    """Indices ``i`` in ``[0, size)`` with ``lo <= origin + i*step <= hi``.
+    """Indices ``i`` in ``[0, size)`` with ``lo <= origin + (i + 0.5)*step <= hi``.
 
     Works for either sign of ``step``: the two indices are solved and then
     ordered, rather than assuming the axis runs upward. An axis with a
@@ -90,11 +90,16 @@ def _index_range(lo: float, hi: float, origin: float, step: float, size: int) ->
     over the endpoints inverts on it, yielding an empty selection that is
     indistinguishable from a genuinely empty bbox.
 
+    The ``- 0.5`` is the pixel-centre offset :meth:`coordinates` applies:
+    ``origin`` is the grid's edge, not the first centre. Without it every
+    selected index is half a cell out, which is invisible in the returned
+    indices and surfaces only as a wrong regrid.
+
     Bounds are inclusive at both ends, matching the filter this replaces.
     """
     if step == 0 or size <= 0:
         return []
-    lo_i, hi_i = sorted(((lo - origin) / step, (hi - origin) / step))
+    lo_i, hi_i = sorted(((lo - origin) / step - 0.5, (hi - origin) / step - 0.5))
     start = max(0, int(np.ceil(lo_i - 1e-9)))
     stop = min(size - 1, int(np.floor(hi_i + 1e-9)))
     return list(range(start, stop + 1))
@@ -311,11 +316,23 @@ class ArchiveReader(BaseReader):
         The subset form of :attr:`grid`, and the single coordinate path:
         :meth:`select` is implemented on top of it, so a caller trading
         speed for a subset and a caller selecting a bbox cannot disagree.
+
+        **Pixel centres, not edges.** The slice's ``lat0``/``lon0`` are
+        the grid's outer bounds, so row ``i``'s centre is
+        ``lat0 + (i + 0.5) * dlat``. ``geo_raster_file`` builds its source
+        axis the same way (``lat_origin - (rows + 0.5) * dy``), and the two
+        paths must agree to the cell or the archive regrid samples the
+        wrong data and rev V's bit-identity promise is unreachable.
+
+        The geometric check: 1800 rows at 0.1 deg spans 180 deg, so centres
+        run 89.95 down to -89.95. Reading ``lat0`` as the first *centre*
+        instead gives 90.0 down to -89.9 -- the north pole in, the south
+        pole out, which no global grid can do.
         """
         g = self._grid
         return (
-            [g.lon0 + (int(i) % g.nlon) * g.dlon for i in gpis],
-            [g.lat0 + (int(i) // g.nlon) * g.dlat for i in gpis],
+            [g.lon0 + ((int(i) % g.nlon) + 0.5) * g.dlon for i in gpis],
+            [g.lat0 + ((int(i) // g.nlon) + 0.5) * g.dlat for i in gpis],
         )
 
     def _build_grid_info(self) -> GridInfo:
@@ -334,8 +351,8 @@ class ArchiveReader(BaseReader):
         "every grid point" and is documented as the expensive path.
         """
         grid = self._grid
-        lats_axis = grid.lat0 + np.arange(grid.nlat, dtype=np.float64) * grid.dlat
-        lons_axis = grid.lon0 + np.arange(grid.nlon, dtype=np.float64) * grid.dlon
+        lats_axis = grid.lat0 + (np.arange(grid.nlat, dtype=np.float64) + 0.5) * grid.dlat
+        lons_axis = grid.lon0 + (np.arange(grid.nlon, dtype=np.float64) + 0.5) * grid.dlon
         # Row-major: row 0's whole axis of lons, then row 1's, and so on.
         lons = np.tile(lons_axis, grid.nlat).tolist()
         lats = np.repeat(lats_axis, grid.nlon).tolist()

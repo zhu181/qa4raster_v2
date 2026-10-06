@@ -14615,15 +14615,52 @@ floats per axis is ruinous, which the `grid` docstring already says
       accepted this route — the Ask-first gate is discharged. Contract:
       `specs/SPEC-convert.md` § Grid selection (rev V).
 
-- [ ] Implement `ArchiveReader.select` from the grid description, and
+- [x] Implement `ArchiveReader.select` from the grid description, and
       rewrite `select_gpis` as an adapter over it.
+      **DONE 2026-10-06** (`72ec05f`). `select` solves row/column index
+      ranges from the grid description via a shared `_index_range` that
+      handles either sign of `dlat`; `select_gpis` is a one-line adapter;
+      `BaseReader.select` defaults to enumerating `grid`, so every other
+      reader is unaffected. `GridInfo` now rejects unequal-length
+      sequences at construction — the guard that would have caught defect 1
+      at the point of the mistake. 14 new tests in
+      `tools/convert/tests/test_archive_grid_selection.py`. Verified on the
+      real slice: `select == grid` exactly across all 6 480 000 points, and
+      a US-sized bbox selects 88 500 (1.37%) in 0.034 s.
 - [ ] Give the archive reader the regrid path, via the existing
       `grids.regrid.bilinear_regrid` — not a second implementation.
       `regrid_target_grid` is currently a `geo_raster_file` option and no
       other reader has one.
-- [ ] Add a test that drives `convert`'s real entry point through `select`
+      **BLOCKED on defect 3 below**, which made bit-parity unreachable.
+- [x] Add a test that drives `convert`'s real entry point through `select`
       on a small synthetic slice. The parity test's use of
       `reader.coordinates()` is exactly why both defects survived.
+      **DONE 2026-10-06** (`72ec05f`).
+
+**3. Archive coordinates were half a source pixel off (found 2026-10-06
+while implementing defect 2).** Not in the original filing, because it is
+invisible until something actually regrids.
+
+`coordinates()` returned `lat0 + i * dlat`. A slice declares `nlat=1800,
+lat0=90.0, dlat=-0.1`, so the rows ran **90.0 down to −89.9** — the north
+pole in, the south pole out, which no global grid can do. `lat0` is the
+grid's outer **edge**; a row's centre is `lat0 + (i + 0.5) * dlat`, which
+runs 89.95 → −89.95, symmetric. `geo_raster_file` already used centres
+(`lat_origin - (rows + 0.5) * dy`) from the identical grid block in
+`presets/convert/nsmc_2017.json`, so the archive and raw paths were
+placing the same data **half a source pixel (~5.5 km) apart in both axes**.
+
+Consequence: rev V's bit-parity requirement was **unreachable by
+construction**, so this is blocking rather than cosmetic.
+
+- [x] Fix `coordinates` and `_build_grid_info` to the centre convention,
+      and `select`'s index range to match (`- 0.5`).
+      **DONE 2026-10-06.**
+- [x] Pin the convention with a test that checks symmetry at the real
+      1800 × 3600 size, not on a 4-row fixture too small for the question.
+- [ ] Re-run the Task 116 parity check after the regrid lands. It is the
+      test that proves the archive and raw paths now agree cell-for-cell,
+      and it cannot be run meaningfully before then.
 
 **2. The 0.1 deg -> 9 km regrid exists only in `geo_raster_file`.**
 `regrid_target_grid` is read at `readers/geo_raster_file.py:344` and

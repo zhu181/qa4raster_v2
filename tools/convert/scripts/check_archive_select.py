@@ -53,8 +53,10 @@ def main() -> int:
     r = reader()
     g = r._grid
     print(f"slice      : {SLICE}")
-    print(f"grid       : {g.nlat} x {g.nlon} = {g.size:,} points, "
-          f"lat0={g.lat0} dlat={g.dlat} lon0={g.lon0} dlon={g.dlon}")
+    print(
+        f"grid       : {g.nlat} x {g.nlon} = {g.size:,} points, "
+        f"lat0={g.lat0} dlat={g.dlat} lon0={g.lon0} dlon={g.dlon}"
+    )
 
     # -- 1. whole globe must equal `grid`, exactly -------------------------
     t0 = time.perf_counter()
@@ -63,6 +65,24 @@ def main() -> int:
     assert gpis == sorted(gpis), "select is not row-major ascending"
     assert len(gpis) == len(lons) == len(lats) == g.size
     print(f"\n[1] whole globe via select : {len(gpis):,} points in {t_sel:.2f}s")
+
+    # Pixel centres, at full 1800x3600 scale. A corner reading puts row 0
+    # at 90.0 and the last at -89.9 -- north pole in, south pole out, which
+    # no global grid can do. The centre reading is symmetric.
+    corners = (lats[0], lats[-1], lons[0], lons[-1])
+    # Float-tolerant: 90.0 + 0.5*(-0.1) and 90.0 + 1799.5*(-0.1) agree to
+    # ~1e-14, not to the last bit.
+    lat_sym = bool(np.isclose(corners[0], -corners[1], atol=1e-9))
+    lon_sym = bool(np.isclose(corners[2], -corners[3], atol=1e-9))
+    print(
+        f"[1] row 0 / row -1 centre  : {corners[0]:.4f} / {corners[1]:.4f}   (symmetric: {lat_sym})"
+    )
+    print(
+        f"[1] col 0 / col -1 centre  : {corners[2]:.4f} / {corners[3]:.4f}   (symmetric: {lon_sym})"
+    )
+    if not (lat_sym and lon_sym):
+        print("    FAIL: the global grid is not symmetric about the equator")
+        return 1
 
     t0 = time.perf_counter()
     grid = r.grid
@@ -79,16 +99,20 @@ def main() -> int:
     sub_gpis, sub_lons, sub_lats = select_gpis(r, LAND_LIKE_BBOX)
     t_sub = time.perf_counter() - t0
     print(f"\n[2] bbox {LAND_LIKE_BBOX}")
-    print(f"    selected {len(sub_gpis):,} of {g.size:,} points "
-          f"({100 * len(sub_gpis) / g.size:.2f}%) in {t_sub:.3f}s")
+    print(
+        f"    selected {len(sub_gpis):,} of {g.size:,} points "
+        f"({100 * len(sub_gpis) / g.size:.2f}%) in {t_sub:.3f}s"
+    )
     if not sub_gpis:
         print("    FAIL: the bbox selected nothing")
         return 1
 
     lats_arr = np.asarray(sub_lats)
     lons_arr = np.asarray(sub_lons)
-    print(f"    lat range {lats_arr.min():.3f}..{lats_arr.max():.3f}  "
-          f"lon range {lons_arr.min():.3f}..{lons_arr.max():.3f}")
+    print(
+        f"    lat range {lats_arr.min():.3f}..{lats_arr.max():.3f}  "
+        f"lon range {lons_arr.min():.3f}..{lons_arr.max():.3f}"
+    )
     inside = (
         (lats_arr >= LAND_LIKE_BBOX[0] - 1e-9)
         & (lats_arr <= LAND_LIKE_BBOX[2] + 1e-9)
@@ -100,19 +124,23 @@ def main() -> int:
         return 1
 
     # -- 3. subsetting must still work off those gpis ----------------------
-    out = r.read(sub_gpis[:200], sub_lons[:200], sub_lats[:200],
-                 (__import__("datetime").datetime(2018, 1, 1),
-                  __import__("datetime").datetime(2018, 1, 31)))
+    out = r.read(
+        sub_gpis[:200],
+        sub_lons[:200],
+        sub_lats[:200],
+        (__import__("datetime").datetime(2018, 1, 1), __import__("datetime").datetime(2018, 1, 31)),
+    )
     arr = out.data["soil_moisture"]
-    print(f"\n[3] read of the first 200 selected points: {arr.shape}, "
-          f"{int(np.isfinite(arr).sum())} finite")
+    print(
+        f"\n[3] read of the first 200 selected points: {arr.shape}, "
+        f"{int(np.isfinite(arr).sum())} finite"
+    )
     if arr.shape[1] != 200:
         print("    FAIL: read returned the wrong width")
         return 1
 
     print("\n" + "=" * 68)
-    print(f"select whole globe {t_sel:.2f}s   |   grid {t_grid:.2f}s   |   "
-          f"bbox {t_sub:.3f}s")
+    print(f"select whole globe {t_sel:.2f}s   |   grid {t_grid:.2f}s   |   bbox {t_sub:.3f}s")
     print("all checks passed")
     return 0
 

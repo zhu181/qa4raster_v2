@@ -362,10 +362,10 @@ def test_grid_is_the_slice_own_grid_on_the_shared_gpi_convention(tmp_path) -> No
     # One entry per grid point, in row-major order: index `i` is
     # (row = i // NLON, col = i % NLON).
     assert len(grid.gpis) == len(grid.lons) == len(grid.lats)
-    assert grid.lons[0] == pytest.approx(-180.0)
-    assert grid.lons[1] == pytest.approx(-179.9)  # column 1 of row 0
-    assert grid.lats[0] == pytest.approx(90.0)
-    assert grid.lats[NLON] == pytest.approx(89.9)  # column 0 of row 1
+    assert grid.lons[0] == pytest.approx(-179.95)  # row 0, col 0 centre
+    assert grid.lons[1] == pytest.approx(-179.85)  # row 0, col 1 centre
+    assert grid.lats[0] == pytest.approx(89.95)  # row 0 centre
+    assert grid.lats[NLON] == pytest.approx(89.85)  # row 1 centre
 
 
 def test_values_come_back_exactly_as_stored(tmp_path) -> None:

@@ -8,7 +8,7 @@
 > load-bearing parts of the Phase 9 campaign and all three ran across 37 (shape, year) pairs with
 > no failures; see `docs/campaign-inventory.json`. "Exercised" is not "validated against a
 > reference": it means the path ran, not that its output was independently confirmed correct.
-> Full revision history: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback; rev T adds the `archive` reader — a dataset source that reads a [`SPEC-archive.md`](SPEC-archive.md) slice instead of raw files — plus an archive provenance link in `.q4r/source.json`; rev U adopts source precision for data arrays, widens flag arrays to the source width, adds the SMAP AM/PM pass as an array-name suffix, adds a static `(N,)` output form, defers quality filtering to validation time, and carries ISO-19139 product metadata — per [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md); rev V restates grid selection as *by description* — `reader.select(bbox)` — so conversion never materialises a full grid, and gives the archive reader the regrid path rev T described but never implemented — per [`ADR-0049`](../docs/decisions/0049-grid-selection-by-description-not-by-materialisation.md))
+> Full revision history: approved (rev H: see Changelog; open questions resolved: Q1=A int64-ns time axis, Q2=A conversion-time bbox, Q3=A cached mtime-gated hashes, Q4=B zarr v3 output; rev D adds #6 regrid-to-SMAP-grid, #7 sparse-land-pixel-only default, #8 ISMN flat 2-D; rev E pins the regrid timestamp convention and the fallback behaviour; rev F freezes the shared M09 land grid as a committed SMAP-derived asset; rev G documents the composite window as a half-width; rev H makes `ismn_stm` keep only quality-`G` observations by default; rev I adds a time-axis `merge` subcommand and moves ISMN metadata to full sensor identity; rev J makes ISMN grid discovery header-only and adds progress reporting; rev K makes `ismn_stm.read` allocate O(T x N) instead of O(observations); rev L adds `reader_options.land_snap` and fixes header parsing for numeric station names and instruments; rev M makes the ISMN store daily via `reader_options.time_aggregation`; rev N makes a `meta` size mismatch in the converter an error rather than a silent fallback; rev T adds the `archive` reader — a dataset source that reads a [`SPEC-archive.md`](SPEC-archive.md) slice instead of raw files — plus an archive provenance link in `.q4r/source.json`; rev U adopts source precision for data arrays, widens flag arrays to the source width, adds the SMAP AM/PM pass as an array-name suffix, adds a static `(N,)` output form, defers quality filtering to validation time, and carries ISO-19139 product metadata — per [`docs/intent/smap-qa-stores.md`](../docs/intent/smap-qa-stores.md); rev V restates grid selection as *by description* — `reader.select(bbox)` — so conversion never materialises a full grid, gives the archive reader the regrid path rev T described but never implemented, and corrects the archive's pixel-centre coordinate convention — per [`ADR-0049`](../docs/decisions/0049-grid-selection-by-description-not-by-materialisation.md))
 
 ## Objective
 
@@ -743,9 +743,10 @@ reaches the archive. `convert` remains the only consumer.
 > reviewed the recommendation on 2026-10-06 and accepted the lazy route.
 > See [`ADR-0049`](../docs/decisions/0049-grid-selection-by-description-not-by-materialisation.md).
 
-Two defects made the archive path unusable in practice. Both are
-**conformance** gaps against contracts that already existed, not new
-capability, and the accepted fix keeps the machinery already in the tree.
+Two defects made the archive path unusable in practice, and a third was
+found while fixing the second. All three are **conformance** gaps against
+contracts that already existed, not new capability, and the accepted fixes
+keep the machinery already in the tree.
 
 **1. `grid` returned mismatched sequences.** `_build_grid_info` built
 `gpis` over the full row-major cross product (6 480 000 for a real slice)
@@ -807,6 +808,40 @@ obligation: the archive slice's data must now reach the same
 `(T, 1608531)` destination, so the parity test stops being the only thing
 that would have caught defect 2 and becomes the thing that proves the regrid
 path agrees with the raw one cell-for-cell.
+
+**3. `lat0`/`lon0` are grid edges, so coordinates are pixel centres.**
+Found while implementing defect 2: the parity requirement above is
+**unreachable** until this is fixed, so it is fixed with it.
+
+`ArchiveReader.coordinates` returned `lat0 + i * dlat`. A slice declares
+`nlat=1800, lat0=90.0, dlat=-0.1` — 1800 × 0.1° = 180° of latitude — so
+under that reading the rows run **90.0 down to −89.9**: the north pole
+included, the south pole missing. No global grid can do that. Reading
+`lat0` as the first **centre** instead gives −89.9 as the last row and
+still reaches 90.0, so it is wrong on both ends; the only consistent
+reading is that `lat0` is the grid's outer **edge** and row `i`'s centre
+is `lat0 + (i + 0.5) * dlat`, which runs 89.95 → −89.95, symmetric.
+
+`geo_raster_file` — which built every existing store from raw — already
+computes its source axis as `lat_origin - (rows + 0.5) * dy`, i.e. centres,
+from the identical `presets/convert/nsmc_2017.json` grid block. So the two
+paths were placing the same data **half a source pixel (~5.5 km) apart**,
+in both axes. A regrid between grids offset by half a cell does not
+degrade gracefully; it samples the wrong cell, everywhere.
+
+- `coordinates` uses the centre convention.
+- `select` derives its index range with the matching `- 0.5`, so the
+  indices it returns are the same ones either way but the *filter* is
+  evaluated at the true centres.
+- `GridInfo` validates that `gpis`/`lons`/`lats` are equal-length and
+  index-aligned at construction. This is the guard that would have caught
+  defect 1 at the point of the mistake rather than as a `zip()` error
+  several layers inside `convert`.
+
+The centre convention is asserted against a full 1800 × 3600 grid
+description in `test_a_global_grid_is_symmetric_about_the_equator`, so the
+symmetry argument is checked at the shipped size rather than on a fixture
+too small for the question to mean anything.
 
 **Regression guard.** The archive path must be exercised by a test that
 drives `convert`'s real entry point on a small synthetic slice. The parity
@@ -2648,6 +2683,19 @@ Decisions resolved by user confirmation during draft review:
   `geo_raster_file` option and no other reader has it. Rev V corrects that
   sentence and requires the archive reader to regrid via the existing
   `grids.regrid.bilinear_regrid`, not a second implementation.
+
+  **3. Archive coordinates were half a pixel off** (found while implementing
+  #2, because the parity requirement makes it blocking). `coordinates`
+  returned `lat0 + i * dlat`; with `nlat=1800, lat0=90.0, dlat=-0.1` that
+  runs 90.0 → −89.9, i.e. the north pole in and the south pole out, which no
+  global grid can do. `lat0` is the grid's **edge**, so a row's centre is
+  `lat0 + (i + 0.5) * dlat` — 89.95 → −89.95, symmetric. `geo_raster_file`
+  already used centres (`lat_origin - (rows + 0.5) * dy`) from the same
+  `presets/convert/nsmc_2017.json` grid block, so the archive and raw paths
+  were placing identical data **half a source pixel (~5.5 km) apart** in both
+  axes. `coordinates` and `select`'s index range are corrected to centres;
+  `GridInfo` now rejects unequal-length sequences at construction, which is
+  the guard that would have caught #1 at the point of the mistake.
 
   **Why it was invisible.** The parity test reads `reader.coordinates()`,
   which was always correct, so the only test exercising the archive reader

@@ -66,6 +66,71 @@ def test_grid_info_allows_an_empty_grid() -> None:
     assert grid.is_empty()
 
 
+# --- the coordinate convention -----------------------------------------------
+
+
+def test_coordinates_are_pixel_centres_not_corners(tmp_path) -> None:
+    """`lat0`/`lon0` are the grid's outer **edges**, so row 0's centre is
+    half a step south of `lat0` — not `lat0` itself.
+
+    This is not cosmetic. `geo_raster_file`, which built every store from
+    raw, computes its source axis as `lat_origin - (rows + 0.5) * dy`. If
+    the archive reader placed the same data half a pixel north, the
+    regrid would sample the wrong cells and the bit-identity that
+    SPEC-convert.md rev V promises would be unreachable by construction.
+
+    Half a 0.1 deg step is ~5.5 km, which matters most exactly where soil
+    moisture gradients are steep.
+    """
+    reader = _reader(_build_slice(tmp_path))
+    g = reader._grid
+    lons, lats = reader.coordinates([0])
+
+    assert lats[0] == pytest.approx(g.lat0 + 0.5 * g.dlat)
+    assert lons[0] == pytest.approx(g.lon0 + 0.5 * g.dlon)
+    assert lats[0] != pytest.approx(g.lat0)
+    assert lons[0] != pytest.approx(g.lon0)
+
+
+def test_a_global_grid_is_symmetric_about_the_equator(tmp_path) -> None:
+    """The invariant that catches the half-pixel without arithmetic.
+
+    A 1800-row 0.1 deg global grid spans 1800 x 0.1 = 180 deg of latitude,
+    so its row centres must run 89.95 down to -89.95 — symmetric, as a
+    global grid must be. Reading ``lat0`` as the first *centre* instead
+    gives 90.0 down to -89.9: the north pole in, the south pole out, which
+    is geometrically impossible.
+
+    The synthetic slice is only 4 rows, so the symmetry is checked against
+    the real 1800-row geometry from the archive's own declared grid rather
+    than against the fixture. That keeps the assertion about the shipped
+    product and costs no data I/O.
+    """
+    reader = _reader(_build_slice(tmp_path))
+    # Same geometry every real slice declares, at full size.
+    object.__setattr__(
+        reader,
+        "_grid",
+        type(reader._grid)(
+            nlat=1800, nlon=3600, lat0=90.0, lon0=-180.0, dlat=-0.1, dlon=0.1, crs="WGS-84"
+        ),
+    )
+
+    _, lats = reader.coordinates([0, (1800 - 1) * 3600])
+    assert lats[0] == pytest.approx(89.95)
+    assert lats[-1] == pytest.approx(-89.95)
+    assert lats[0] == pytest.approx(-lats[-1])
+
+
+def test_select_and_grid_agree_under_the_centre_convention(tmp_path) -> None:
+    """The two surfaces must not drift onto different conventions."""
+    reader = _reader(_build_slice(tmp_path))
+    gpis, lons, lats = reader.select(BBOX_ALL)
+    grid = reader.grid
+    assert lons == [grid.lons[g] for g in gpis]
+    assert lats == [grid.lats[g] for g in gpis]
+
+
 # --- ArchiveReader.select ----------------------------------------------------
 
 
@@ -89,20 +154,20 @@ def test_select_agrees_with_filtering_the_full_grid(tmp_path) -> None:
     """`select` is an optimisation, so it must be an exact one.
 
     Compared against the definition it replaces — walk every gpi, keep the
-    ones inside the bbox — rather than against a second implementation.
+    ones inside the bbox — with coordinates taken from `coordinates()`
+    rather than re-derived here, so the test cannot pin a second copy of
+    the pixel-centre convention.
     """
     reader = _reader(_build_slice(tmp_path))
     south, west, north, east = BBOX_ALL
 
+    every = list(range(NLAT * NLON))
+    all_lons, all_lats = reader.coordinates(every)
+
     got_gpis, got_lons, got_lats = reader.select(BBOX_ALL)
     want = [
         (g, lon, lat)
-        for g, lon, lat in zip(
-            range(NLAT * NLON),
-            [reader._grid.lon0 + (g % NLON) * reader._grid.dlon for g in range(NLAT * NLON)],
-            [reader._grid.lat0 + (g // NLON) * reader._grid.dlat for g in range(NLAT * NLON)],
-            strict=True,
-        )
+        for g, lon, lat in zip(every, all_lons, all_lats, strict=True)
         if south <= lat <= north and west <= lon <= east
     ]
     assert [g for g, _, _ in want] == got_gpis
@@ -134,13 +199,13 @@ def test_select_is_ordered_row_major(tmp_path) -> None:
 
 def test_select_excludes_points_outside_the_bbox(tmp_path) -> None:
     reader = _reader(_build_slice(tmp_path))
-    # The fixture grid is NLAT rows of 0.1 deg from 90.0, so lat >= 89.85
-    # is the northernmost two rows and nothing else.
-    gpis, lons, lats = reader.select([89.85, -180.0, 90.0, 180.0])
-    assert sorted(set(lats)) == [pytest.approx(89.9), pytest.approx(90.0)]
-    assert len(gpis) == 2 * NLON
-    assert min(lons) == pytest.approx(-180.0)
-    assert max(lons) == pytest.approx(-179.5)
+    # Fixture centres are 89.95 / 89.85 / 89.75 / 89.65, so lat >= 89.9
+    # is the northernmost row only.
+    gpis, lons, lats = reader.select([89.9, -180.0, 90.0, 180.0])
+    assert sorted(set(lats)) == [pytest.approx(89.95)]
+    assert len(gpis) == NLON
+    assert min(lons) == pytest.approx(-179.95)
+    assert max(lons) == pytest.approx(-179.45)  # col 5 of 6
 
 
 def test_select_of_an_empty_region_is_empty_not_an_error(tmp_path) -> None:
@@ -165,10 +230,11 @@ def test_select_handles_a_negative_dlat_north_up_grid(tmp_path) -> None:
     reader = _reader(_build_slice(tmp_path))
     assert reader._grid.dlat < 0, "precondition: the axis really is descending"
 
-    gpis, lons, lats = reader.select([89.75, -180.0, 89.85, 180.0])
+    # Centres: 89.95, 89.85, 89.75, 89.65.
+    gpis, lons, lats = reader.select([89.8, -180.0, 89.9, 180.0])
 
-    assert gpis == [2 * NLON + c for c in range(NLON)]
-    assert lats == [pytest.approx(89.8)] * NLON
+    assert gpis == [1 * NLON + c for c in range(NLON)]
+    assert lats == [pytest.approx(89.85)] * NLON
     assert len(lons) == NLON
 
 
