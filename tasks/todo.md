@@ -14572,6 +14572,12 @@ included deliberately as the evidence behind the recorded numbers, at
 **Owner:** unassigned. **Filed 2026-10-06** by Task 138. Two independent
 defects; the first is loud, the second is the one that matters.
 
+> **Blocking scope note (2026-10-06).** This is the critical path for the
+> paper figures in [`docs/intent/nsmc-paper-figures.md`](../docs/intent/nsmc-paper-figures.md).
+> Panel 2 (NSMC and FY-3 vs ISMN, full length) cannot be **re-validated** from
+> the new archive until this lands, so the whole figure set waits on it if the
+> `_qa` stores turn out to have used the old NSMC input. Take this first.
+
 `F:\DATA\archive` holds 48 published slices (nsmc 2002-2024, fy3b
 2010-2019 A, fy3c 2013-2020 D, fy3d 2018-2024 A) covering every NSMC
 and FY-3 year the campaign uses. They are **not** usable as a validate
