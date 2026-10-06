@@ -1,0 +1,1777 @@
+{
+  "generated": "2026-10-06T09:53:42+00:00",
+  "generator": "scripts/scan_results.py",
+  "note": "A record of on-disk state, regenerated rather than hand-edited. A store is only marked removable when the registry says so AND its content is preserved elsewhere -- see docs/results/README.md.",
+  "quarantine": {
+    "groups": {
+      "pre-migration": {
+        "bytes": 11544355,
+        "entries": [
+          {
+            "bytes": 849043,
+            "deleted": false,
+            "name": "ismn_vs_nsmc_smap_2017.zarr",
+            "superseded_by": "ismn_vs_nsmc_smap_2017_qa.zarr",
+            "tree_sha256_16": "724e808766dcdf82"
+          },
+          {
+            "bytes": 2672981,
+            "deleted": false,
+            "name": "ismn_vs_nsmc_smap_2018.zarr",
+            "superseded_by": "ismn_vs_nsmc_smap_2018_qa.zarr",
+            "tree_sha256_16": "0aa470ba56f744b5"
+          },
+          {
+            "bytes": 2672981,
+            "deleted": false,
+            "name": "ismn_vs_nsmc_smap_2019.zarr",
+            "superseded_by": "ismn_vs_nsmc_smap_2019_qa.zarr",
+            "tree_sha256_16": "948b628e80d5b786"
+          },
+          {
+            "bytes": 2672981,
+            "deleted": false,
+            "name": "ismn_vs_nsmc_smap_2020.zarr",
+            "superseded_by": "ismn_vs_nsmc_smap_2020_qa.zarr",
+            "tree_sha256_16": "d45b6cd86f3560a3"
+          },
+          {
+            "bytes": 2672979,
+            "deleted": false,
+            "name": "ismn_vs_nsmc_smap_2021.zarr",
+            "superseded_by": "ismn_vs_nsmc_smap_2021_qa.zarr",
+            "tree_sha256_16": "419766d88ca42f73"
+          }
+        ],
+        "n_entries": 5,
+        "on_disk": [
+          "ismn_vs_nsmc_smap_2017.zarr",
+          "ismn_vs_nsmc_smap_2018.zarr",
+          "ismn_vs_nsmc_smap_2019.zarr",
+          "ismn_vs_nsmc_smap_2020.zarr",
+          "ismn_vs_nsmc_smap_2021.zarr"
+        ]
+      }
+    },
+    "present": true
+  },
+  "root": "F:\\DATA\\zarr\\results",
+  "stores": [
+    {
+      "bytes": 11544355,
+      "duration_seconds": null,
+      "families": [],
+      "kind": "quarantine",
+      "mb": 11.54,
+      "n_arrays": 0,
+      "n_pixels": null,
+      "n_pixels_with_any_metric": null,
+      "name": "_quarantine",
+      "ok_pixels": null,
+      "path": "F:\\DATA\\zarr\\results\\_quarantine",
+      "provenance_intact": true,
+      "provenance_pointers": [],
+      "reason": "moved aside pending removal; see REMOVAL-MANIFEST.json inside, and docs/results/README.md for the runbook. Content frozen in docs/pre-migration-baseline-freeze.json",
+      "removable": false,
+      "status": "quarantine",
+      "tree_sha256_16": "ba8a60859edae6c1"
+    },
+    {
+      "bytes": 0,
+      "duration_seconds": null,
+      "families": [],
+      "kind": "empty",
+      "mb": 0.0,
+      "n_arrays": 0,
+      "n_pixels": null,
+      "n_pixels_with_any_metric": null,
+      "name": "datasets",
+      "ok_pixels": null,
+      "path": "F:\\DATA\\zarr\\results\\datasets",
+      "provenance_intact": true,
+      "provenance_pointers": [],
+      "reason": "no files",
+      "removable": true,
+      "status": "empty",
+      "tree_sha256_16": "e3b0c44298fc1c14"
+    },
+    {
+      "bytes": 14554,
+      "duration_seconds": 0.0497651,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.01,
+      "n_arrays": 13,
+      "n_pixels": 56,
+      "n_pixels_with_any_metric": 26,
+      "name": "fy3_all_vs_ismn.zarr",
+      "ok_pixels": 26,
+      "path": "F:\\DATA\\zarr\\results\\fy3_all_vs_ismn.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3_all_vs_ismn_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "comparison_01.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3_all_vs_ismn_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3_all_vs_ismn_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "n=56, from before the spatial-identity align fix (ADR-0036); superseded by the n=8079 runs",
+      "removable": true,
+      "status": "legacy-pre-align",
+      "tree_sha256_16": "bbe056140228a98f"
+    },
+    {
+      "bytes": 9039,
+      "duration_seconds": 0.0424314,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.01,
+      "n_arrays": 8,
+      "n_pixels": 56,
+      "n_pixels_with_any_metric": 26,
+      "name": "fy3b_vs_ismn.zarr",
+      "ok_pixels": 26,
+      "path": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "n=56, from before the spatial-identity align fix (ADR-0036); superseded by the n=8079 runs",
+      "removable": true,
+      "status": "legacy-pre-align",
+      "tree_sha256_16": "e1c2b52b85f851d9"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 16.5630239,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 1983,
+      "name": "fy3b_vs_ismn_2011.zarr",
+      "ok_pixels": 1982,
+      "path": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2011.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2011_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2011_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "40edffdc23f9a134"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 20.1835667,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2486,
+      "name": "fy3b_vs_ismn_2012.zarr",
+      "ok_pixels": 2483,
+      "path": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2012.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2012_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2012_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "43a0400a72f0b53f"
+    },
+    {
+      "bytes": 522561,
+      "duration_seconds": 20.240385,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2494,
+      "name": "fy3b_vs_ismn_2013.zarr",
+      "ok_pixels": 2493,
+      "path": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2013.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2013_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2013_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "6f238678ca0222f9"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 20.8567226,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2796,
+      "name": "fy3b_vs_ismn_2014.zarr",
+      "ok_pixels": 2794,
+      "path": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2014.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2014_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2014_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "eb554de8d9d835a7"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 21.0675673,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 3027,
+      "name": "fy3b_vs_ismn_2015.zarr",
+      "ok_pixels": 3025,
+      "path": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2015.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2015_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2015_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "ea0bcac1f5b37e55"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 21.0917918,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 3000,
+      "name": "fy3b_vs_ismn_2016.zarr",
+      "ok_pixels": 2993,
+      "path": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2016.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2016_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2016_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "465d09177e2585f1"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 21.0944349,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2955,
+      "name": "fy3b_vs_ismn_2017.zarr",
+      "ok_pixels": 2949,
+      "path": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2017.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2017_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2017_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "c48b63c70adf5e6d"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 20.7975854,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2800,
+      "name": "fy3b_vs_ismn_2018.zarr",
+      "ok_pixels": 2789,
+      "path": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2018.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2018_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3b_vs_ismn_2018_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "af651ff850a39453"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 24.5490133,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2796,
+      "name": "fy3c_vs_ismn_2014.zarr",
+      "ok_pixels": 2794,
+      "path": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2014.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2014_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2014_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "b36e7a7dd1719587"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 17.2420486,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 3028,
+      "name": "fy3c_vs_ismn_2015.zarr",
+      "ok_pixels": 3026,
+      "path": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2015.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2015_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2015_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "e2eca60df847cdd9"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 21.2482606,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 3000,
+      "name": "fy3c_vs_ismn_2016.zarr",
+      "ok_pixels": 2993,
+      "path": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2016.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2016_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2016_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "5eb0279dca1af14a"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 21.0661067,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2955,
+      "name": "fy3c_vs_ismn_2017.zarr",
+      "ok_pixels": 2949,
+      "path": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2017.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2017_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2017_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "23d84154f947cde4"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 17.3575346,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2800,
+      "name": "fy3c_vs_ismn_2018.zarr",
+      "ok_pixels": 2789,
+      "path": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2018.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2018_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2018_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "72cd775af5f6784e"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 20.1092417,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2769,
+      "name": "fy3c_vs_ismn_2019.zarr",
+      "ok_pixels": 2758,
+      "path": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2019.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2019_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3c_vs_ismn_2019_aligned\\ismn_vs_fy3c.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "761c2e8b5bdf883c"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 20.5052734,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2800,
+      "name": "fy3d_vs_ismn_2018.zarr",
+      "ok_pixels": 2789,
+      "path": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2018.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2018_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2018_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "66c4dddab06ca9a0"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 20.1623927,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2769,
+      "name": "fy3d_vs_ismn_2019.zarr",
+      "ok_pixels": 2758,
+      "path": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2019.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2019_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2019_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "a251ebc8a6a2d051"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 19.5873004,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2104,
+      "name": "fy3d_vs_ismn_2020.zarr",
+      "ok_pixels": 2098,
+      "path": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2020.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2020_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2020_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "de9dd70354301e49"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 17.0586246,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2110,
+      "name": "fy3d_vs_ismn_2021.zarr",
+      "ok_pixels": 2103,
+      "path": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2021.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2021_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2021_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "c1cb03e817993543"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 17.9968327,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2237,
+      "name": "fy3d_vs_ismn_2022.zarr",
+      "ok_pixels": 2229,
+      "path": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2022.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2022_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2022_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "bf234a5992dd201d"
+    },
+    {
+      "bytes": 522562,
+      "duration_seconds": 18.6129437,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 1923,
+      "name": "fy3d_vs_ismn_2023.zarr",
+      "ok_pixels": 1919,
+      "path": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2023.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2023_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\fy3d_vs_ismn_2023_aligned\\ismn_vs_fy3d.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "a68edaa40fab985f"
+    },
+    {
+      "bytes": 2672988,
+      "duration_seconds": 29.839192,
+      "families": [
+        "pairwise",
+        "stability",
+        "tcol"
+      ],
+      "kind": "result",
+      "mb": 2.67,
+      "n_arrays": 35,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2957,
+      "name": "ismn_vs_nsmc_smap_2017_qa.zarr",
+      "ok_pixels": 5,
+      "path": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2017_qa.zarr",
+      "provenance_intact": true,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2017_qa_aligned\\ismn_vs_nsmc_2017.zarr",
+          "target_exists": true
+        },
+        {
+          "pointer": "comparison_01.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2017_qa_aligned\\ismn_vs_smap_2017.zarr",
+          "target_exists": true
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2017_qa_aligned\\ismn_vs_nsmc_2017.zarr",
+          "target_exists": true
+        }
+      ],
+      "reason": "post-migration shape-2 result; the active record for this year",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "f3c75905ada146d5"
+    },
+    {
+      "bytes": 96776765,
+      "duration_seconds": null,
+      "families": [],
+      "kind": "intermediate",
+      "mb": 96.78,
+      "n_arrays": 0,
+      "n_pixels": null,
+      "n_pixels_with_any_metric": null,
+      "name": "ismn_vs_nsmc_smap_2017_qa_aligned",
+      "ok_pixels": null,
+      "path": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2017_qa_aligned",
+      "provenance_intact": true,
+      "provenance_pointers": [],
+      "reason": "pair-aligned scratch consumed during a run",
+      "removable": false,
+      "status": "intermediate",
+      "tree_sha256_16": "9d1c22b735d8a736"
+    },
+    {
+      "bytes": 2672990,
+      "duration_seconds": 30.3778136,
+      "families": [
+        "pairwise",
+        "stability",
+        "tcol"
+      ],
+      "kind": "result",
+      "mb": 2.67,
+      "n_arrays": 35,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2803,
+      "name": "ismn_vs_nsmc_smap_2018_qa.zarr",
+      "ok_pixels": 19,
+      "path": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2018_qa.zarr",
+      "provenance_intact": true,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2018_qa_aligned\\ismn_vs_nsmc_2018.zarr",
+          "target_exists": true
+        },
+        {
+          "pointer": "comparison_01.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2018_qa_aligned\\ismn_vs_smap_2018.zarr",
+          "target_exists": true
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2018_qa_aligned\\ismn_vs_nsmc_2018.zarr",
+          "target_exists": true
+        }
+      ],
+      "reason": "post-migration shape-2 result; the active record for this year",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "410e48f50592f268"
+    },
+    {
+      "bytes": 96737320,
+      "duration_seconds": null,
+      "families": [],
+      "kind": "intermediate",
+      "mb": 96.74,
+      "n_arrays": 0,
+      "n_pixels": null,
+      "n_pixels_with_any_metric": null,
+      "name": "ismn_vs_nsmc_smap_2018_qa_aligned",
+      "ok_pixels": null,
+      "path": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2018_qa_aligned",
+      "provenance_intact": true,
+      "provenance_pointers": [],
+      "reason": "pair-aligned scratch consumed during a run",
+      "removable": false,
+      "status": "intermediate",
+      "tree_sha256_16": "b0e4160f84818b17"
+    },
+    {
+      "bytes": 2672990,
+      "duration_seconds": 28.4520927,
+      "families": [
+        "pairwise",
+        "stability",
+        "tcol"
+      ],
+      "kind": "result",
+      "mb": 2.67,
+      "n_arrays": 35,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2773,
+      "name": "ismn_vs_nsmc_smap_2019_qa.zarr",
+      "ok_pixels": 26,
+      "path": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2019_qa.zarr",
+      "provenance_intact": true,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2019_qa_aligned\\ismn_vs_nsmc_2019.zarr",
+          "target_exists": true
+        },
+        {
+          "pointer": "comparison_01.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2019_qa_aligned\\ismn_vs_smap_2019.zarr",
+          "target_exists": true
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2019_qa_aligned\\ismn_vs_nsmc_2019.zarr",
+          "target_exists": true
+        }
+      ],
+      "reason": "post-migration shape-2 result; the active record for this year",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "2fbcc238462a05cf"
+    },
+    {
+      "bytes": 96513029,
+      "duration_seconds": null,
+      "families": [],
+      "kind": "intermediate",
+      "mb": 96.51,
+      "n_arrays": 0,
+      "n_pixels": null,
+      "n_pixels_with_any_metric": null,
+      "name": "ismn_vs_nsmc_smap_2019_qa_aligned",
+      "ok_pixels": null,
+      "path": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2019_qa_aligned",
+      "provenance_intact": true,
+      "provenance_pointers": [],
+      "reason": "pair-aligned scratch consumed during a run",
+      "removable": false,
+      "status": "intermediate",
+      "tree_sha256_16": "f1081349b5fab4e3"
+    },
+    {
+      "bytes": 2672990,
+      "duration_seconds": 27.9553067,
+      "families": [
+        "pairwise",
+        "stability",
+        "tcol"
+      ],
+      "kind": "result",
+      "mb": 2.67,
+      "n_arrays": 35,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2107,
+      "name": "ismn_vs_nsmc_smap_2020_qa.zarr",
+      "ok_pixels": 32,
+      "path": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2020_qa.zarr",
+      "provenance_intact": true,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2020_qa_aligned\\ismn_vs_nsmc_2020.zarr",
+          "target_exists": true
+        },
+        {
+          "pointer": "comparison_01.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2020_qa_aligned\\ismn_vs_smap_2020.zarr",
+          "target_exists": true
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2020_qa_aligned\\ismn_vs_nsmc_2020.zarr",
+          "target_exists": true
+        }
+      ],
+      "reason": "post-migration shape-2 result; the active record for this year",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "046ee3c9da3ee8ed"
+    },
+    {
+      "bytes": 96753044,
+      "duration_seconds": null,
+      "families": [],
+      "kind": "intermediate",
+      "mb": 96.75,
+      "n_arrays": 0,
+      "n_pixels": null,
+      "n_pixels_with_any_metric": null,
+      "name": "ismn_vs_nsmc_smap_2020_qa_aligned",
+      "ok_pixels": null,
+      "path": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2020_qa_aligned",
+      "provenance_intact": true,
+      "provenance_pointers": [],
+      "reason": "pair-aligned scratch consumed during a run",
+      "removable": false,
+      "status": "intermediate",
+      "tree_sha256_16": "5abb02800fae09ce"
+    },
+    {
+      "bytes": 2672989,
+      "duration_seconds": 27.2957088,
+      "families": [
+        "pairwise",
+        "stability",
+        "tcol"
+      ],
+      "kind": "result",
+      "mb": 2.67,
+      "n_arrays": 35,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2111,
+      "name": "ismn_vs_nsmc_smap_2021_qa.zarr",
+      "ok_pixels": 1,
+      "path": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2021_qa.zarr",
+      "provenance_intact": true,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2021_qa_aligned\\ismn_vs_nsmc_2021.zarr",
+          "target_exists": true
+        },
+        {
+          "pointer": "comparison_01.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2021_qa_aligned\\ismn_vs_smap_2021.zarr",
+          "target_exists": true
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2021_qa_aligned\\ismn_vs_nsmc_2021.zarr",
+          "target_exists": true
+        }
+      ],
+      "reason": "post-migration shape-2 result; the active record for this year",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "993edfca22cede83"
+    },
+    {
+      "bytes": 96733779,
+      "duration_seconds": null,
+      "families": [],
+      "kind": "intermediate",
+      "mb": 96.73,
+      "n_arrays": 0,
+      "n_pixels": null,
+      "n_pixels_with_any_metric": null,
+      "name": "ismn_vs_nsmc_smap_2021_qa_aligned",
+      "ok_pixels": null,
+      "path": "F:\\DATA\\zarr\\results\\ismn_vs_nsmc_smap_2021_qa_aligned",
+      "provenance_intact": true,
+      "provenance_pointers": [],
+      "reason": "pair-aligned scratch consumed during a run",
+      "removable": false,
+      "status": "intermediate",
+      "tree_sha256_16": "ae9db309ff1e123d"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 11.7988569,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 1597,
+      "name": "nsmc_vs_ismn_2010.zarr",
+      "ok_pixels": 1597,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2010.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2010_aligned\\ismn_vs_nsmc_2010.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2010_aligned\\ismn_vs_nsmc_2010.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "6574ebc6fb996684"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 12.0626426,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 1850,
+      "name": "nsmc_vs_ismn_2011.zarr",
+      "ok_pixels": 1849,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2011.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2011_aligned\\ismn_vs_nsmc_2011.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2011_aligned\\ismn_vs_nsmc_2011.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "cbf30111c520c425"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 15.3821712,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2340,
+      "name": "nsmc_vs_ismn_2012.zarr",
+      "ok_pixels": 2337,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2012.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2012_aligned\\ismn_vs_nsmc_2012.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2012_aligned\\ismn_vs_nsmc_2012.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "1770195737bf1ba2"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 15.9941222,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2364,
+      "name": "nsmc_vs_ismn_2013.zarr",
+      "ok_pixels": 2363,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2013.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2013_aligned\\ismn_vs_nsmc_2013.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2013_aligned\\ismn_vs_nsmc_2013.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "2ac07e8f59b2cb4c"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 15.9360166,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2638,
+      "name": "nsmc_vs_ismn_2014.zarr",
+      "ok_pixels": 2636,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2014.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2014_aligned\\ismn_vs_nsmc_2014.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2014_aligned\\ismn_vs_nsmc_2014.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "9c1ff64d6f5a86f3"
+    },
+    {
+      "bytes": 522570,
+      "duration_seconds": 16.70258,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2963,
+      "name": "nsmc_vs_ismn_2015.zarr",
+      "ok_pixels": 2961,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2015.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2015_aligned\\ismn_vs_nsmc_2015.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2015_aligned\\ismn_vs_nsmc_2015.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "f28e78fa47dea87e"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 16.6891704,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2962,
+      "name": "nsmc_vs_ismn_2016.zarr",
+      "ok_pixels": 2955,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2016.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2016_aligned\\ismn_vs_nsmc_2016.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2016_aligned\\ismn_vs_nsmc_2016.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "565e01449eef9ac5"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 16.4009539,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2877,
+      "name": "nsmc_vs_ismn_2017.zarr",
+      "ok_pixels": 2870,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2017.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2017_aligned\\ismn_vs_nsmc_2017.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2017_aligned\\ismn_vs_nsmc_2017.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "6bf603f2a532b619"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 16.0678313,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2769,
+      "name": "nsmc_vs_ismn_2018.zarr",
+      "ok_pixels": 2758,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2018.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2018_aligned\\ismn_vs_nsmc_2018.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2018_aligned\\ismn_vs_nsmc_2018.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "5ac0015cd6fa174d"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 16.0791673,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2731,
+      "name": "nsmc_vs_ismn_2019.zarr",
+      "ok_pixels": 2719,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2019.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2019_aligned\\ismn_vs_nsmc_2019.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2019_aligned\\ismn_vs_nsmc_2019.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "b0904f865846c49c"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 17.5302918,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2064,
+      "name": "nsmc_vs_ismn_2020.zarr",
+      "ok_pixels": 2057,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2020.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2020_aligned\\ismn_vs_nsmc_2020.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2020_aligned\\ismn_vs_nsmc_2020.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "ae9eb04c170df6a8"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 15.2124513,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2069,
+      "name": "nsmc_vs_ismn_2021.zarr",
+      "ok_pixels": 2063,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2021.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2021_aligned\\ismn_vs_nsmc_2021.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2021_aligned\\ismn_vs_nsmc_2021.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "b704c125b102c630"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 15.5075676,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 2196,
+      "name": "nsmc_vs_ismn_2022.zarr",
+      "ok_pixels": 2188,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2022.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2022_aligned\\ismn_vs_nsmc_2022.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2022_aligned\\ismn_vs_nsmc_2022.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "789d706acbd2bcc7"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 15.2644622,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 1897,
+      "name": "nsmc_vs_ismn_2023.zarr",
+      "ok_pixels": 1893,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2023.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2023_aligned\\ismn_vs_nsmc_2023.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2023_aligned\\ismn_vs_nsmc_2023.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "efb043d40ef314c0"
+    },
+    {
+      "bytes": 522572,
+      "duration_seconds": 15.9700993,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.52,
+      "n_arrays": 8,
+      "n_pixels": 8079,
+      "n_pixels_with_any_metric": 1914,
+      "name": "nsmc_vs_ismn_2024.zarr",
+      "ok_pixels": 1907,
+      "path": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2024.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2024_aligned\\ismn_vs_nsmc_2024.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\nsmc_vs_ismn_2024_aligned\\ismn_vs_nsmc_2024.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "1804f3bc0c745466"
+    },
+    {
+      "bytes": 167296118,
+      "duration_seconds": 845.7140771,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 167.3,
+      "n_arrays": 13,
+      "n_pixels": 1608531,
+      "n_pixels_with_any_metric": 1165882,
+      "name": "sat_pairwise_2017w01.zarr",
+      "ok_pixels": 4822,
+      "path": "F:\\DATA\\zarr\\results\\sat_pairwise_2017w01.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\sat_pairwise_2017w01_aligned\\nsmc_vs_fy3c.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "comparison_01.txt",
+          "target": "F:\\DATA\\zarr\\results\\sat_pairwise_2017w01_aligned\\nsmc_vs_smap.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\sat_pairwise_2017w01_aligned\\nsmc_vs_fy3c.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "b821598243ad43a2"
+    },
+    {
+      "bytes": 154423354,
+      "duration_seconds": 890.8114205,
+      "families": [
+        "tcol"
+      ],
+      "kind": "result",
+      "mb": 154.42,
+      "n_arrays": 6,
+      "n_pixels": 1608531,
+      "n_pixels_with_any_metric": 20431,
+      "name": "sat_tcol_2017w01.zarr",
+      "ok_pixels": 20431,
+      "path": "F:\\DATA\\zarr\\results\\sat_tcol_2017w01.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\sat_tcol_2017w01_aligned\\nsmc_vs_fy3c.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "comparison_01.txt",
+          "target": "F:\\DATA\\zarr\\results\\sat_tcol_2017w01_aligned\\nsmc_vs_smap.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\sat_tcol_2017w01_aligned\\nsmc_vs_fy3c.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "cf5d566244d2a79a"
+    },
+    {
+      "bytes": 19773,
+      "duration_seconds": 0.089913,
+      "families": [
+        "tcol"
+      ],
+      "kind": "result",
+      "mb": 0.02,
+      "n_arrays": 9,
+      "n_pixels": 56,
+      "n_pixels_with_any_metric": 10,
+      "name": "smap_fy3b_vs_ismn.zarr",
+      "ok_pixels": 10,
+      "path": "F:\\DATA\\zarr\\results\\smap_fy3b_vs_ismn.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\smap_fy3b_vs_ismn_aligned\\ismn_vs_smap.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "comparison_01.txt",
+          "target": "F:\\DATA\\zarr\\results\\smap_fy3b_vs_ismn_aligned\\ismn_vs_fy3b.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\smap_fy3b_vs_ismn_aligned\\ismn_vs_smap.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "n=56, from before the spatial-identity align fix (ADR-0036); superseded by the n=8079 runs",
+      "removable": true,
+      "status": "legacy-pre-align",
+      "tree_sha256_16": "d287e067817492e1"
+    },
+    {
+      "bytes": 167296110,
+      "duration_seconds": 840.3711141,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 167.3,
+      "n_arrays": 13,
+      "n_pixels": 1608531,
+      "n_pixels_with_any_metric": 12794,
+      "name": "smap_qa_2017w01.zarr",
+      "ok_pixels": 3041,
+      "path": "F:\\DATA\\zarr\\results\\smap_qa_2017w01.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\smap_qa_2017w01_aligned\\nsmc_vs_smap_am.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "comparison_01.txt",
+          "target": "F:\\DATA\\zarr\\results\\smap_qa_2017w01_aligned\\nsmc_vs_smap_pm.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\smap_qa_2017w01_aligned\\nsmc_vs_smap_am.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "live record; its inputs are retired, so this cannot be rebuilt",
+      "removable": false,
+      "status": "current",
+      "tree_sha256_16": "28b09b3231a4a39a"
+    },
+    {
+      "bytes": 9039,
+      "duration_seconds": 0.0401495,
+      "families": [
+        "pairwise"
+      ],
+      "kind": "result",
+      "mb": 0.01,
+      "n_arrays": 8,
+      "n_pixels": 56,
+      "n_pixels_with_any_metric": 24,
+      "name": "smap_vs_ismn.zarr",
+      "ok_pixels": 24,
+      "path": "F:\\DATA\\zarr\\results\\smap_vs_ismn.zarr",
+      "provenance_intact": false,
+      "provenance_pointers": [
+        {
+          "pointer": "comparison_00.txt",
+          "target": "F:\\DATA\\zarr\\results\\smap_vs_ismn_aligned\\ismn_vs_smap.zarr",
+          "target_exists": false
+        },
+        {
+          "pointer": "reference.txt",
+          "target": "F:\\DATA\\zarr\\results\\smap_vs_ismn_aligned\\ismn_vs_smap.zarr",
+          "target_exists": false
+        }
+      ],
+      "reason": "n=56, from before the spatial-identity align fix (ADR-0036); superseded by the n=8079 runs",
+      "removable": true,
+      "status": "legacy-pre-align",
+      "tree_sha256_16": "106388fc9043c7db"
+    }
+  ],
+  "totals": {
+    "by_status": {
+      "current": 43,
+      "empty": 1,
+      "intermediate": 5,
+      "legacy-pre-align": 4,
+      "quarantine": 1
+    },
+    "bytes": 1015781043,
+    "bytes_by_status": {
+      "current": 520670346,
+      "empty": 0,
+      "intermediate": 483513937,
+      "legacy-pre-align": 52405,
+      "quarantine": 11544355
+    },
+    "dangling_provenance": 42,
+    "directories": 54
+  }
+}

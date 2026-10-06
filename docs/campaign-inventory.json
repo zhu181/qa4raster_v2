@@ -241,7 +241,12 @@
           "rmsd": "+0.0122 +0.0956 +0.4203",
           "bias": "-0.4181 +0.0021 +0.3938",
           "ubrmsd": "+0.0036 +0.0515 +0.2429"
-        }
+        },
+        "store_status": "pre-migration",
+        "store_path": "F:/DATA/zarr/results/_quarantine/pre-migration/ismn_vs_nsmc_smap_2017.zarr",
+        "superseded_by": "ismn_vs_nsmc_smap_2017_qa.zarr",
+        "content_frozen_in": "docs/pre-migration-baseline-freeze.json",
+        "note": "pre-migration baseline; quarantined 2026-10-06 pending removal. Retained as the control for the migration audit, which established 2018/2019/2021 bit-identical across the migration and 2020's missing four SMAP days."
       },
       {
         "store": "ismn_vs_nsmc_smap_2017.zarr",
@@ -256,7 +261,12 @@
           "rmsd": "+0.0179 +0.0923 +0.5511",
           "bias": "-0.5476 +0.0049 +0.4042",
           "ubrmsd": "+0.0024 +0.0537 +0.2137"
-        }
+        },
+        "store_status": "pre-migration",
+        "store_path": "F:/DATA/zarr/results/_quarantine/pre-migration/ismn_vs_nsmc_smap_2017.zarr",
+        "superseded_by": "ismn_vs_nsmc_smap_2017_qa.zarr",
+        "content_frozen_in": "docs/pre-migration-baseline-freeze.json",
+        "note": "pre-migration baseline; quarantined 2026-10-06 pending removal. Retained as the control for the migration audit, which established 2018/2019/2021 bit-identical across the migration and 2020's missing four SMAP days."
       },
       {
         "store": "ismn_vs_nsmc_smap_2018.zarr",
@@ -271,7 +281,12 @@
           "rmsd": "+0.0091 +0.0942 +0.4369",
           "bias": "-0.4264 -0.0040 +0.3794",
           "ubrmsd": "+0.0039 +0.0527 +0.2192"
-        }
+        },
+        "store_status": "pre-migration",
+        "store_path": "F:/DATA/zarr/results/_quarantine/pre-migration/ismn_vs_nsmc_smap_2018.zarr",
+        "superseded_by": "ismn_vs_nsmc_smap_2018_qa.zarr",
+        "content_frozen_in": "docs/pre-migration-baseline-freeze.json",
+        "note": "pre-migration baseline; quarantined 2026-10-06 pending removal. Retained as the control for the migration audit, which established 2018/2019/2021 bit-identical across the migration and 2020's missing four SMAP days."
       },
       {
         "store": "ismn_vs_nsmc_smap_2018.zarr",
@@ -286,7 +301,12 @@
           "rmsd": "+0.0121 +0.0908 +0.6011",
           "bias": "-0.5999 +0.0049 +0.4226",
           "ubrmsd": "+0.0115 +0.0581 +0.1971"
-        }
+        },
+        "store_status": "pre-migration",
+        "store_path": "F:/DATA/zarr/results/_quarantine/pre-migration/ismn_vs_nsmc_smap_2018.zarr",
+        "superseded_by": "ismn_vs_nsmc_smap_2018_qa.zarr",
+        "content_frozen_in": "docs/pre-migration-baseline-freeze.json",
+        "note": "pre-migration baseline; quarantined 2026-10-06 pending removal. Retained as the control for the migration audit, which established 2018/2019/2021 bit-identical across the migration and 2020's missing four SMAP days."
       },
       {
         "store": "ismn_vs_nsmc_smap_2019.zarr",
@@ -301,7 +321,12 @@
           "rmsd": "+0.0067 +0.0963 +0.4218",
           "bias": "-0.4189 -0.0031 +0.3532",
           "ubrmsd": "+0.0051 +0.0519 +0.2153"
-        }
+        },
+        "store_status": "pre-migration",
+        "store_path": "F:/DATA/zarr/results/_quarantine/pre-migration/ismn_vs_nsmc_smap_2019.zarr",
+        "superseded_by": "ismn_vs_nsmc_smap_2019_qa.zarr",
+        "content_frozen_in": "docs/pre-migration-baseline-freeze.json",
+        "note": "pre-migration baseline; quarantined 2026-10-06 pending removal. Retained as the control for the migration audit, which established 2018/2019/2021 bit-identical across the migration and 2020's missing four SMAP days."
       },
       {
         "store": "ismn_vs_nsmc_smap_2019.zarr",
@@ -316,7 +341,12 @@
           "rmsd": "+0.0066 +0.0905 +0.5279",
           "bias": "-0.5258 +0.0045 +0.3569",
           "ubrmsd": "+0.0025 +0.0577 +0.2178"
-        }
+        },
+        "store_status": "pre-migration",
+        "store_path": "F:/DATA/zarr/results/_quarantine/pre-migration/ismn_vs_nsmc_smap_2019.zarr",
+        "superseded_by": "ismn_vs_nsmc_smap_2019_qa.zarr",
+        "content_frozen_in": "docs/pre-migration-baseline-freeze.json",
+        "note": "pre-migration baseline; quarantined 2026-10-06 pending removal. Retained as the control for the migration audit, which established 2018/2019/2021 bit-identical across the migration and 2020's missing four SMAP days."
       },
       {
         "store": "ismn_vs_nsmc_smap_2020.zarr",
@@ -331,7 +361,12 @@
           "rmsd": "+0.0198 +0.0971 +0.4109",
           "bias": "-0.4084 -0.0064 +0.3486",
           "ubrmsd": "+0.0093 +0.0532 +0.2134"
-        }
+        },
+        "store_status": "pre-migration",
+        "store_path": "F:/DATA/zarr/results/_quarantine/pre-migration/ismn_vs_nsmc_smap_2020.zarr",
+        "superseded_by": "ismn_vs_nsmc_smap_2020_qa.zarr",
+        "content_frozen_in": "docs/pre-migration-baseline-freeze.json",
+        "note": "pre-migration baseline; quarantined 2026-10-06 pending removal. Retained as the control for the migration audit, which established 2018/2019/2021 bit-identical across the migration and 2020's missing four SMAP days."
       },
       {
         "store": "ismn_vs_nsmc_smap_2020.zarr",
@@ -346,7 +381,12 @@
           "rmsd": "+0.0217 +0.0903 +0.5269",
           "bias": "-0.5237 -0.0015 +0.3950",
           "ubrmsd": "+0.0054 +0.0562 +0.1926"
-        }
+        },
+        "store_status": "pre-migration",
+        "store_path": "F:/DATA/zarr/results/_quarantine/pre-migration/ismn_vs_nsmc_smap_2020.zarr",
+        "superseded_by": "ismn_vs_nsmc_smap_2020_qa.zarr",
+        "content_frozen_in": "docs/pre-migration-baseline-freeze.json",
+        "note": "pre-migration baseline; quarantined 2026-10-06 pending removal. Retained as the control for the migration audit, which established 2018/2019/2021 bit-identical across the migration and 2020's missing four SMAP days."
       },
       {
         "store": "ismn_vs_nsmc_smap_2021.zarr",
@@ -361,7 +401,12 @@
           "rmsd": "+0.0163 +0.0945 +0.4034",
           "bias": "-0.4007 -0.0032 +0.3643",
           "ubrmsd": "+0.0016 +0.0530 +0.2372"
-        }
+        },
+        "store_status": "pre-migration",
+        "store_path": "F:/DATA/zarr/results/_quarantine/pre-migration/ismn_vs_nsmc_smap_2021.zarr",
+        "superseded_by": "ismn_vs_nsmc_smap_2021_qa.zarr",
+        "content_frozen_in": "docs/pre-migration-baseline-freeze.json",
+        "note": "pre-migration baseline; quarantined 2026-10-06 pending removal. Retained as the control for the migration audit, which established 2018/2019/2021 bit-identical across the migration and 2020's missing four SMAP days."
       },
       {
         "store": "ismn_vs_nsmc_smap_2021.zarr",
@@ -376,7 +421,12 @@
           "rmsd": "+0.0167 +0.0897 +0.5423",
           "bias": "-0.5376 +0.0020 +0.3947",
           "ubrmsd": "+0.0096 +0.0560 +0.2113"
-        }
+        },
+        "store_status": "pre-migration",
+        "store_path": "F:/DATA/zarr/results/_quarantine/pre-migration/ismn_vs_nsmc_smap_2021.zarr",
+        "superseded_by": "ismn_vs_nsmc_smap_2021_qa.zarr",
+        "content_frozen_in": "docs/pre-migration-baseline-freeze.json",
+        "note": "pre-migration baseline; quarantined 2026-10-06 pending removal. Retained as the control for the migration audit, which established 2018/2019/2021 bit-identical across the migration and 2020's missing four SMAP days."
       },
       {
         "store": "ismn_vs_nsmc_smap_2017_qa.zarr",
@@ -868,6 +918,12 @@
     "shape2_2017_unfrozen": "2017 is no longer frozen. On 2026-10-06 all five shape 2 presets were re-run against the merged SMAP QA store (scripts/merge_smap_qa_yearly.py) with variable sm_am, writing ismn_vs_nsmc_smap_<year>_qa.zarr. The 2017 freeze was caused by the yearly smap_spl3smpe_2017.zarr being overwritten by the Task 131 QA rebuild into a per-pass layout with no sm array, combined with the raw granules being removed. Both are now moot: the convert presets no longer write the yearly namespace (Task 134) and the 2017 quarterly QA stores exist, so the yearly store is rebuildable. 2017 now carries tcol: SNR medians ismn/nsmc/smap +3.24/+7.32/+8.91, 5/8079 fully scorable.",
     "shape2_migration_impact": "The QA migration barely moved the numbers, which is itself a result. Comparing the pre- and post-migration rows pairwise: 9 of the 10 (year, group) rows are BIT-IDENTICAL, and the tcol SNR medians reproduce exactly for 2018, 2019 and 2021. The one row that moved is 2020 smap, in the 4th decimal (pearson median +0.6692 to +0.6686), which is also the only year whose tcol SNR shifted (nsmc +8.48 to +8.50, smap +10.29 to +10.38). 'Fully scorable' counts are identical in all four comparable years (19/26/32/1), and the runs are ~3x faster (28-30 s against 82-94 s).",
     "shape2_tcol_invariants": "All five post-migration stores satisfy the Task 108 invariants: zero negative tcol_snr, zero negative tcol_err_std, tcol_err_std minimum 0.0000, and every beta member exactly 1.0 or NaN.",
-    "shape2_2020_was_missing_four_days": "Why 2020 moved, and it is a fix rather than a change. The retired smap_spl3smpe_2020.zarr holds T=362; 2020 is a leap year, so a complete year is 366. The merged QA store has all 366. The four days the old store was missing are 2020-01-04, 2020-08-29, 2020-09-09 and 2020-09-16 — scattered singles, not a contiguous gap, so the old build dropped individual granules rather than skipping a period. Every other year has an identical time axis across the two pipelines (2018 365, 2019 332, 2021 365), which is why they reproduce exactly. So the migration recovered four days of SMAP for 2020 and changed nothing else. This also makes it unlikely 2017 — the one year with no baseline to compare — was distorted by the switch."
+    "shape2_2020_was_missing_four_days": "Why 2020 moved, and it is a fix rather than a change. The retired smap_spl3smpe_2020.zarr holds T=362; 2020 is a leap year, so a complete year is 366. The merged QA store has all 366. The four days the old store was missing are 2020-01-04, 2020-08-29, 2020-09-09 and 2020-09-16 — scattered singles, not a contiguous gap, so the old build dropped individual granules rather than skipping a period. Every other year has an identical time axis across the two pipelines (2018 365, 2019 332, 2021 365), which is why they reproduce exactly. So the migration recovered four days of SMAP for 2020 and changed nothing else. This also makes it unlikely 2017 — the one year with no baseline to compare — was distorted by the switch.",
+    "pre_migration_baselines_quarantined": {
+      "date": "2026-10-06",
+      "what": "The 5 pre-migration shape-2 result stores were moved to F:/DATA/zarr/results/_quarantine/pre-migration pending removal. Their content is frozen per array in docs/pre-migration-baseline-freeze.json, so the migration audit stays checkable after deletion. Restore by moving each store back; delete by removing the quarantine directory. See docs/results/README.md.",
+      "rows_updated": 10,
+      "audit_result": "2018, 2019 and 2021 are bit-identical across the migration for all 35 shared arrays, stronger than the 9-of-10 pairwise rows first reported. 2020 differs in 17 arrays, every one of them comparison_01 (SMAP) or a tcol/stability array, with comparison_00 (NSMC) bit-identical -- which independently confirms the four missing SMAP days were a SMAP-input problem, not an alignment one. 2017's baseline predates tcol, so the re-run adds 22 arrays rather than differing in any."
+    }
   }
 }
