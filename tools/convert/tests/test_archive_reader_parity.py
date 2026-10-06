@@ -107,7 +107,15 @@ def _raw_dataset(src: Path) -> Dataset:
                 "lon_origin": -180.0,
                 "lat_origin": 90.0,
                 "dx": 0.1,
-                "dy": -0.1,
+                # POSITIVE, as in presets/convert/nsmc_2017.json.
+                # `_GridSpec.lons_lats` computes `lat_origin - (rows + 0.5)
+                # * dy`, so it assumes a positive step and silently mirrors
+                # the latitudes if handed a negative one. This fixture used
+                # `dy: -0.1`, copying the archive presets' `dlat`, and
+                # nothing caught it: the two readers were handed one
+                # reader's coordinates, so the raw reader's own grid was
+                # never compared against the archive's.
+                "dy": 0.1,
             },
             "date_regex": r"SmC_MERG_Day_(\d{8})",
             "date_groups": {"date": 1},
@@ -197,23 +205,67 @@ def both_paths(tmp_path):
 
 
 def _coords(reader, gpi: list[int]) -> tuple[list[float], list[float]]:
-    """Per-gpi ``(lons, lats)`` for the request.
+    """Per-gpi ``(lons, lats)`` for the request, read from ``grid``.
 
-    A reader's ``grid`` exposes ``lons`` **per column** and ``lats``
-    **per row**, not per gpi, so the gpi has to be decomposed before it
-    can be used as a request. Both readers are given the same list, so
-    the comparison stays fair.
+    Indexed **per point** — ``grid.lons[g]``, not ``grid.lats[g // NLON]``.
+    That is the `GridInfo` contract: three equal-length, index-aligned
+    sequences, one entry per grid point.
+
+    This helper used to index per axis, and it worked only by accident:
+    the archive reader's `grid` was per-axis (one lat per row), so
+    `g // NLON` happened to give the right row, while `geo_raster_file`'s
+    was already per-point. When the archive was corrected to per-point
+    (`5e34449`), `g // NLON` silently began returning row 0's latitude for
+    every row — and because the *same* wrong list was handed to both
+    readers, `test_pixel_metadata_is_identical` went on comparing that
+    value to itself and stayed green. A guard that quietly stops guarding
+    is worse than a failure, so the convention is now asserted directly in
+    `test_the_two_readers_agree_on_pixel_coordinates` rather than being an
+    accident of a helper.
     """
     grid = reader.grid
-    lons = [grid.lons[g % NLON] for g in gpi]
-    lats = [grid.lats[g // NLON] for g in gpi]
-    return lons, lats
+    return [grid.lons[g] for g in gpi], [grid.lats[g] for g in gpi]
 
 
 def _read_both(raw, arc, gpi: list[int], period):
     """Read the same pixels through both paths."""
     lons, lats = _coords(arc, gpi)
     return raw.read(gpi, lons, lats, period), arc.read(gpi, lons, lats, period)
+
+
+# --- the coordinates themselves ----------------------------------------------
+
+
+def test_the_two_readers_agree_on_pixel_coordinates(both_paths) -> None:
+    """Each reader's own `grid` must place the same gpi at the same place.
+
+    This is the contract defect 3 was about, pinned at parity level rather
+    than inside one reader. The archive used to put row ``i`` at
+    ``lat0 + i*dlat`` (the grid *edge*) while `geo_raster_file` put it at
+    ``lat_origin - (i + 0.5)*dy`` (the pixel *centre*), so the two paths
+    placed identical data half a source pixel -- about 5.5 km -- apart.
+
+    Each reader is asked for its own coordinates rather than being handed
+    one reader's answer, so a regression in either is visible. Sharing a
+    single coordinate list, as this file's helper used to, compares a value
+    with itself and cannot fail.
+    """
+    raw, arc = both_paths
+    gpi = [0, NLON, 2 * NLON + 1, (NLAT - 1) * NLON + NLON - 1]
+
+    raw_lons, raw_lats = _coords(raw, gpi)
+    arc_lons, arc_lats = _coords(arc, gpi)
+
+    np.testing.assert_allclose(arc_lons, raw_lons, err_msg="lon disagrees between paths")
+    np.testing.assert_allclose(arc_lats, raw_lats, err_msg="lat disagrees between paths")
+
+    # And the values are centres, not edges: 4 rows of 0.1 deg from 90.0
+    # put row 0 at 89.95. An edge reading would give 90.0. (This fixture
+    # covers only 0.4 deg from the pole, so it cannot speak to symmetry;
+    # the full 1800-row check lives in test_archive_grid_selection.py.)
+    assert arc_lats[0] == pytest.approx(89.95)
+    assert arc_lats[-1] == pytest.approx(89.65)  # row 3 of the 4-row fixture
+    assert arc_lons[0] == pytest.approx(-179.95)
 
 
 # --- the parity itself ------------------------------------------------------

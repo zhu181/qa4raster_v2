@@ -49,6 +49,44 @@ def _regrid_reader(slice_path, **opts) -> ArchiveReader:
     )
 
 
+# --- the raw reader's grid spec: signed step vs pixel size -------------------
+
+
+def test_the_raw_grid_spec_rejects_a_negative_step() -> None:
+    """`GridSpec.dx`/`dy` are pixel *sizes*, and a negative one mirrors the
+    axis instead of erroring.
+
+    `lons_lats` walks north to south by subtracting `(index + 0.5) * dy`, so
+    `dy: -0.1` sends row 0 to 90.05 and the whole grid north — an array
+    that still looks like data. Three fixtures in this suite spelled it
+    `dy: -0.1`, copying the archive presets' `dlat`, and none of them
+    noticed, because each was handed coordinates rather than computing
+    them. Rejecting the value is the only place this can be caught.
+    """
+    from next_qa4raster_convert.readers.geo_raster_file import GridSpec
+
+    with pytest.raises(ValueError, match="positive pixel size"):
+        GridSpec(n_cols=2, n_rows=2, lon_origin=-180.0, lat_origin=90.0, dx=0.1, dy=-0.1)
+    with pytest.raises(ValueError, match="positive pixel size"):
+        GridSpec(n_cols=2, n_rows=2, lon_origin=-180.0, lat_origin=90.0, dx=-0.1, dy=0.1)
+
+
+def test_the_raw_grid_spec_still_accepts_the_shipped_presets() -> None:
+    """The guard must not break the presets that exist.
+
+    Every shipped `reader_options.grid` uses a positive step — audited
+    across `presets/convert/` — so this only guards against a future
+    preset that assumes the signed-step convention.
+    """
+    from next_qa4raster_convert.readers.geo_raster_file import GridSpec
+
+    spec = GridSpec(n_cols=3600, n_rows=1800, lon_origin=-180.0, lat_origin=90.0, dx=0.1, dy=0.1)
+    lons, lats = spec.lons_lats()
+    assert lons[0] == pytest.approx(-179.95)
+    assert lats[0] == pytest.approx(89.95)
+    assert lats[3599 * 1800] == pytest.approx(-89.95)
+
+
 # --- defect 4: normalisation parity -----------------------------------------
 
 

@@ -188,7 +188,22 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass
 class GridSpec:
-    """Static geographic layout used to compute ``gpi <-> (row, col)``."""
+    """Static geographic layout used to compute ``gpi <-> (row, col)``.
+
+    ``dx`` and ``dy`` are **pixel sizes**, not signed steps. ``lons_lats``
+    subtracts ``(rows + 0.5) * dy`` to walk north to south, so a negative
+    ``dy`` walks the wrong way and mirrors every latitude while still
+    producing a plausible-looking array. That is not hypothetical: both
+    parity fixtures spelled it ``dy: -0.1``, copying the archive presets'
+    ``dlat``, and neither noticed for as long as the tests existed --
+    because both readers were handed one reader's coordinates, so the raw
+    reader's own grid was never compared against the archive's.
+
+    `__post_init__` therefore rejects a non-positive step. A caller who
+    genuinely has a south-to-north source can express it by transposing
+    the grid, which is visible, rather than by a sign that silently
+    mirrors.
+    """
 
     n_cols: int
     n_rows: int
@@ -197,6 +212,16 @@ class GridSpec:
     dx: float
     dy: float
     crs: str = "EPSG:4326"
+
+    def __post_init__(self) -> None:
+        for name, value in (("dx", self.dx), ("dy", self.dy)):
+            if not value > 0:
+                raise ValueError(
+                    f"reader_options.grid.{name} must be a positive pixel size; "
+                    f"got {value!r}. This reader walks north-to-south by "
+                    f"subtracting (index + 0.5) * {name}, so a negative step "
+                    f"mirrors the axis rather than erroring."
+                )
 
     def gpi(self, row: int, col: int) -> int:
         return int(row) * int(self.n_cols) + int(col)
@@ -246,8 +271,7 @@ class VarSpec:
     def __post_init__(self) -> None:
         if self.kind not in ("measurement", "flag"):
             raise ValueError(
-                f"geo_raster_file: variable kind must be 'measurement' or "
-                f"'flag', got {self.kind!r}"
+                f"geo_raster_file: variable kind must be 'measurement' or 'flag', got {self.kind!r}"
             )
 
 
@@ -1464,11 +1488,7 @@ class GeoRasterFileReader(BaseReader):
             # actually yielded this variable; a variable absent from
             # every file falls back to float32 and stays all-NaN.
             source_dtype = next(
-                (
-                    arrs[var_name].dtype
-                    for _d, _p, arrs in loaded
-                    if arrs.get(var_name) is not None
-                ),
+                (arrs[var_name].dtype for _d, _p, arrs in loaded if arrs.get(var_name) is not None),
                 None,
             )
             if source_dtype is not None and np.issubdtype(source_dtype, np.integer):
@@ -1541,10 +1561,7 @@ class GeoRasterFileReader(BaseReader):
             # The config is authoritative about what is a measurement and
             # what is a bitfield; the converter should not have to infer
             # it from the output name.
-            kinds={
-                name: spec.kind for name, spec in self._opts.extras.items()
-            }
-            or None,
+            kinds={name: spec.kind for name, spec in self._opts.extras.items()} or None,
         )
 
     def _unreadable_by_file(

@@ -934,6 +934,34 @@ the value measurement above, but the whole-pipeline check is Task 116's
 parity test and must be re-run now that the regrid exists. That is the
 one remaining item on Task 137.
 
+**6. Two parity fixtures were comparing a value to itself.** Found by
+extending the parity test to compare the two readers' *own* coordinates,
+which nothing had done.
+
+`test_archive_reader_parity._coords` built the request's coordinates as
+`grid.lats[g // NLON]` — per **axis** — and handed that one list to both
+readers. That was only ever correct by accident: the archive reader's
+`grid` was per-axis, so `g // NLON` happened to give the right row, while
+`geo_raster_file`'s has always been per-point. Once defect 3 made the
+archive per-point, `g // NLON` began returning row 0's latitude for every
+row, and because the *same* wrong list went to both readers,
+`test_pixel_metadata_is_identical` went on comparing it to itself and
+stayed green. A guard that quietly stops guarding is worse than a
+failure, so the convention is now asserted directly: each reader supplies
+its own coordinates and they must agree
+(`test_the_two_readers_agree_on_pixel_coordinates`).
+
+That test then failed immediately, exposing a second problem:
+`GridSpec.lons_lats` computes `lat_origin - (rows + 0.5) * dy`, so it
+assumes `dy` is **positive**, and the fixture's `dy: -0.1` mirrored every
+latitude to 90.05, 90.15, 90.25. Three fixtures spelled it that way,
+copying the archive presets' `dlat`; the third read a single row, so a
+mirrored latitude could not show up in anything it asserted. Production
+was never affected — every shipped `reader_options.grid` uses a positive
+step, audited across `presets/convert/` — but the trap was one config
+edit away and invisible until now. `GridSpec.__post_init__` rejects a
+non-positive `dx`/`dy` at construction.
+
 ## Code Style
 
 ```python

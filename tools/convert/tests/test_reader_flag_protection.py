@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+
 from next_qa4raster_convert.readers.geo_raster_file import GeoRasterFileReader
 from next_qa4raster_convert.readers.models import Dataset, DatasetVariable
 
@@ -61,13 +62,12 @@ def smap_reader(tmp_path):
                 "lon_origin": -180.0,
                 "lat_origin": 90.0,
                 "dx": 0.1,
-                "dy": -0.1,
+                # Positive: GridSpec.lons_lats subtracts (row + 0.5) * dy.
+                # This test only reads one row, so a negative step changed
+                # nothing it asserted and went unnoticed.
+                "dy": 0.1,
             },
-            "extras": {
-                "surface_flag": {
-                    "path": "Soil_Moisture_Retrieval_Data_AM/surface_flag"
-                }
-            },
+            "extras": {"surface_flag": {"path": "Soil_Moisture_Retrieval_Data_AM/surface_flag"}},
             "valid_range": VALID_RANGE,
             "fill_value": FILL,
         },
@@ -108,9 +108,7 @@ def test_the_primary_variable_still_gets_valid_range(smap_reader) -> None:
     out = smap_reader._sanitize(moisture, "soil_moisture")
 
     np.testing.assert_allclose(out, [[0.0, 0.25, 1.0, np.nan, np.nan]])
-    assert np.isnan(out).sum() == 2, (
-        "valid_range and fill_value must still apply to a measurement"
-    )
+    assert np.isnan(out).sum() == 2, "valid_range and fill_value must still apply to a measurement"
 
 
 def test_the_two_branches_sanitise_extras_identically(smap_reader) -> None:
@@ -130,8 +128,7 @@ def test_negative_control_valid_range_would_destroy_the_field(smap_reader) -> No
     damaged = smap_reader._sanitize(BITFIELD, "surface_flag")
     destroyed = int(np.count_nonzero(np.isnan(damaged)))
     assert destroyed > 0, (
-        "the old path must still destroy the field, or this file cannot "
-        "detect its return"
+        "the old path must still destroy the field, or this file cannot detect its return"
     )
     # NaN stands for a destroyed value, so read the survivors off the
     # input side rather than bit-twiddling the float result.

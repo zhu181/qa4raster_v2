@@ -14654,6 +14654,37 @@ floats per axis is ruinous, which the `grid` docstring already says
       the whole-pipeline comparison is the last unproven claim and is now
       runnable.
 
+**6. Two parity fixtures were vacuous, and a mirrored-latitude trap was
+underneath (found 2026-10-06, closing the item above).** Not in the
+original filing.
+
+`test_archive_reader_parity._coords` built request coordinates as
+`grid.lats[g // NLON]` — per axis — and gave that one list to **both**
+readers. Correct only by accident: the archive's `grid` used to be
+per-axis so `g // NLON` gave the right row, while `geo_raster_file`'s has
+always been per-point. Defect 3's fix made the archive per-point, at which
+point `g // NLON` returned row 0's latitude for every row — and because
+the same wrong list went to both readers, `test_pixel_metadata_is_identical`
+compared it to itself and stayed green. Task 116's main guard was no
+longer guarding.
+
+- [x] Compare the two readers' **own** coordinates instead of sharing one
+      list, and index per point.
+- [x] That immediately failed, exposing a second issue:
+      `GridSpec.lons_lats` computes `lat_origin - (rows + 0.5) * dy` and so
+      assumes `dy` is **positive**. Three fixtures passed `dy: -0.1`,
+      mirroring every latitude (90.05, 90.15, 90.25); one read a single
+      row, so it could never have noticed. Production was never affected
+      — every shipped `presets/convert/*.json` uses a positive step.
+- [x] `GridSpec.__post_init__` rejects non-positive `dx`/`dy`, and the
+      three fixtures are corrected.
+- [x] Re-verify real-slice parity after the change: still bit-identical,
+      max |difference| = 0.000e+00.
+
+**Lesson worth keeping:** a test that hands both sides of a comparison the
+same input proves only that both sides echo it. Every parity check here
+that means anything must let each side compute its own answer first.
+
 **3. Archive coordinates were half a source pixel off (found 2026-10-06
 while implementing defect 2).** Not in the original filing, because it is
 invisible until something actually regrids.

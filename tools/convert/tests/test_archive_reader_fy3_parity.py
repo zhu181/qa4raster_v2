@@ -140,7 +140,11 @@ def _raw_dataset(src: Path) -> Dataset:
                 "lon_origin": -180.0,
                 "lat_origin": 90.0,
                 "dx": 0.1,
-                "dy": -0.1,
+                # POSITIVE: `_GridSpec.lons_lats` computes
+                # `lat_origin - (rows + 0.5) * dy`, so a negative step
+                # mirrors every latitude. See the same note in
+                # test_archive_reader_parity.py.
+                "dy": 0.1,
             },
             "date_regex": r"FY3C_MWRI_D_(\d{8})",
             "date_groups": {"date": 1},
