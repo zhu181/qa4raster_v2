@@ -57,18 +57,27 @@ the ambiguity is where this kind of split goes wrong.
 | What | From |
 |---|---|
 | `ResultReader`, selectors, figure primitives | `src/next_qa4raster/analysis/` |
-| Panel and check scripts | `scripts/figures/` |
-| Reader tests | `tests/analysis_reader/` |
+| 5 panels, 2 checks, 1 seasonal trace | `scripts/figures/` |
+| `test_reader.py` + its fixtures (43 tests) | `tests/analysis_reader/` |
 | The spec that defines that surface | `specs/SPEC-analysis-reader.md` |
 
 ### Stays
 
 | What | Why |
 |---|---|
-| `config.py` (pydantic models, deprecation adapter) | Also backs the pipeline CLI's own schema; taking it would recreate the coupling being removed |
+| `config/` (pydantic models, deprecation adapter) | Also backs the pipeline CLI's own schema; taking it would recreate the coupling being removed |
 | The pipeline CLI | Reads configs, runs the pipeline — the opposite of the boundary |
 | convert / align / preprocess | They *produce* stores; they do not read results |
 | `crates/` | The kernel, which the new package consumes only through its output |
+| **93 of the 136 tests in `tests/analysis_reader/`** | They exercise the pipeline, not the reader — see below |
+
+**`tests/analysis_reader/` did not move as a block.** It looks like one
+thing and is two. `test_ismn_aggregates.py` (47), `test_config.py` (29),
+`test_e2e.py` (9) and `test_cli.py` (8) all import `pipeline`, `config`
+or `errors`, or shell out to `python -m next_qa4raster validate`. They
+are named `analysis_reader` because they were written beside the reader,
+not because they test it. `test_cli.py` is the clearest case — it imports
+nothing from the package and still stays.
 
 The new package's dependency set is therefore `numpy`, `zarr`, `pandas`,
 `xarray`, `pytesmo` — and crucially **not** the compiled extension. That
@@ -119,25 +128,32 @@ Named here so they are not discovered at review.
    deprecation shim for one release — was considered and declined, since
    a shim would keep a permanent indirection alive in the repository the
    split exists to lighten.
-2. **This repository's suite shrinks by 136 tests** (measured 2026-10-07,
-   against a 486-test main suite — a 28% reduction). That will look like a
-   coverage regression in CI and is not one.
-3. **Two specs describe one codebase** briefly, if the new repository is
+2. **This repository's suite shrinks by 43 tests**, not 136 — a 9%
+   reduction against the 486-test main suite. The first draft of this
+   document claimed 136 and was wrong; it assumed the test directory moved
+   whole. Measurement corrected it before any code moved.
+3. **`tests/analysis_reader/` keeps a name that no longer fits.** After the
+   split it holds four pipeline tests and no reader tests. Renaming it is
+   deliberately left undone rather than done silently inside a move commit.
+4. **Two specs describe one codebase** briefly, if the new repository is
    created before the code moves. During the transition
    `specs/SPEC-analysis-reader.md` in this repository is authoritative;
    once the code moves, the copy in the new repository is.
 
 ## Scale of the move
 
-Measured 2026-10-07, so the estimate is a count and not an impression.
+Measured 2026-10-07 by import inspection, not by directory listing —
+listing the directory would have said 19 files and been wrong.
 
 | What | Files | Lines |
 |---|---|---|
 | `src/next_qa4raster/analysis/` | 4 | 1 344 |
-| `tests/analysis_reader/` | 8 | 2 925 |
-| `scripts/figures/` | 6 | 1 014 |
+| `scripts/figures/` | 8 | 1 458 |
+| `tests/analysis_reader/` (moves) | 4 | 1 211 |
 | `specs/SPEC-analysis-reader.md` | 1 | — |
-| **total** | **19** | **5 283** |
+| **total moving** | **17** | **4 013** |
+
+And what stays behind: 4 test files, 1 714 lines, 93 tests.
 
 ## Open
 

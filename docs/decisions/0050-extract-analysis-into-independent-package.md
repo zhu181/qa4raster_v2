@@ -52,10 +52,52 @@ running the pipeline?**
 
 | Moves | Stays |
 |---|---|
-| `src/next_qa4raster/analysis/` | `config.py` (also backs the pipeline CLI schema) |
-| `scripts/figures/` | the pipeline CLI |
-| `tests/analysis_reader/` | convert / align / preprocess |
+| `src/next_qa4raster/analysis/` (4 files, 1 344 lines) | `config/` (pydantic models, deprecation adapter) |
+| `scripts/figures/` (8 files, 1 458 lines) | `pipeline/`, convert, align, preprocess |
+| `tests/analysis_reader/test_reader.py`, `build_fixtures.py`, `conftest.py` | the pipeline CLI |
 | `specs/SPEC-analysis-reader.md` | `crates/` |
+| | **the other 4 test files in `tests/analysis_reader/`** — see below |
+
+**The test suite did not move as a block, and that is the finding.**
+`tests/analysis_reader/` looks like one thing and is actually two. Only
+`test_reader.py` imports the analysis surface; the rest exercise the
+pipeline and belong here:
+
+| Test file | Tests | Imports | Goes |
+|---|---|---|---|
+| `test_reader.py` | **43** | `analysis` | **moves** |
+| `test_ismn_aggregates.py` | 47 | `pipeline`, `config`, `errors` | stays |
+| `test_config.py` | 29 | `config`, `errors` | stays |
+| `test_e2e.py` | 9 | `pipeline`, `config`, `errors` | stays |
+| `test_cli.py` | 8 | none — subprocess `python -m next_qa4raster validate` | stays |
+
+**93 of the 136 tests do not move.** They are named
+`analysis_reader` because they were written alongside the reader, not
+because they test it. `test_cli.py` is the sharpest case: it imports
+nothing from the package at all, and it stays behind because it exercises
+the *pipeline* CLI by subprocess.
+
+### The source surface is clean, and that is verified, not assumed
+
+`reader.py` is the only moving module with an outward import, and it is
+`if TYPE_CHECKING:` only:
+
+```python
+if TYPE_CHECKING:
+    import pandas as pd
+    import xarray as xr
+    from next_qa4raster._native import RunSummary as NativeRunSummary
+```
+
+So the reader's compiled-extension dependency is erased at runtime by
+the type checker. This is the single fact that makes the install light,
+and it is why ADR-0050's original claim — that the whole of
+`tests/analysis_reader/` moves — was wrong. The *source* never touched
+the pipeline; the *tests* did.
+
+**Corrected consequence.** This repository loses **43 tests**, not 136,
+against a 486-test main suite — a 9% reduction. The earlier figure of 136
+would have been a 28% drop, and it would have been wrong.
 
 **Four properties of the split, each decided deliberately:**
 
@@ -133,11 +175,16 @@ downstream external consumer of this repository's output.
 - **Negative:** the import path `next_qa4raster.analysis` breaks. Anyone
   on it gets an `ImportError` with no deprecation message, because there
   is no shim to carry one. This is the accepted cost.
-- **Negative:** this repository's test suite loses
-  `tests/analysis_reader/` — **136 tests**, measured 2026-10-07, against a
-  current main-suite total of 486. That is a 28% reduction and it will
-  look like a coverage regression in CI; it is not, it is the move. The
-  same commit that removes them adds them to the new repository.
+- **Negative:** this repository's test suite loses **43 tests**
+  (`test_reader.py` only), measured 2026-10-07 against a current
+  main-suite total of 486 — a 9% reduction. The remaining 93 tests in
+  `tests/analysis_reader/` stay, because they exercise the pipeline rather
+  than the reader.
+- **Negative:** `tests/analysis_reader/` is left as a directory whose name
+  is now wrong. It holds `test_config`, `test_e2e`, `test_ismn_aggregates`
+  and `test_cli`, none of which test the reader. Renaming it is out of
+  scope here and is flagged in `tasks/todo.md` rather than done
+  silently.
 - **Negative:** the reader's schema history becomes greppable and reviewed
   rather than `git blame`-able. See the rejected `filter-repo` alternative.
 - **Negative:** two documents briefly describe one codebase if the new
@@ -155,8 +202,11 @@ downstream external consumer of this repository's output.
 - [`specs/SPEC-convert.md`](../specs/SPEC-convert.md) § Boundaries — the
   reader does not convert, which is what makes the boundary clean
 - `src/next_qa4raster/analysis/` — `reader.py`, `selectors.py`,
-  `figures.py` (4 files, 1 344 lines)
-- `tests/analysis_reader/` — moves with the code (8 files, 2 925 lines,
-  **136 tests**)
-- `scripts/figures/` — panel and check scripts (6 files, 1 014 lines)
+  `figures.py`, `__init__.py` (4 files, 1 344 lines)
+- `tests/analysis_reader/` — `test_reader.py`, `build_fixtures.py`,
+  `conftest.py` move (**43 tests**, 1 211 lines); `test_config.py`,
+  `test_e2e.py`, `test_ismn_aggregates.py`, `test_cli.py` stay
+  (93 tests, 1 714 lines)
+- `scripts/figures/` — 5 panels, 2 checks, 1 seasonal trace (8 files,
+  1 458 lines)
 - `pyproject.toml` — gains no dependency on the new package, by decision
