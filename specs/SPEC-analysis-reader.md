@@ -406,13 +406,24 @@ The engineering surface is free to redesign. New canonical schema:
 ```
 
 
-### ISMN re-bucketing config (rev per ADR-0031)
+### ISMN re-bucketing config (rev per ADR-0031, ADR-0050)
 
 `ismn_aggregate_by` is a list of one or more of `"station"`,
-`"network"`, `"pixel"` (default `["station"]`). It controls
-which of the new `ResultReader.aggregate_by_*` methods are
-pre-computed and written to the result zarr's
-`.q4r/ismn_aggregates.json` sidecar during `run_validation`.
+`"network"`, `"pixel"` (default `["station"]`). It names the
+`ResultReader.aggregate_by_*` re-buckets that were requested for the run.
+
+**`run_validation` records this field but no longer computes the
+sidecar.** Before ADR-0050 it wrote `.q4r/ismn_aggregates.json` itself,
+using `ResultReader` methods — a dependency from the pipeline back into
+the analysis surface that would have survived the extraction of this
+module. ADR-0050 resolved that by moving the contract: the aggregates
+are now produced by an explicit call in the analysis package.
+
+```python
+from next_qa4raster_analysis import write_ismn_aggregates
+write_ismn_aggregates(result_zarr, aggregate_by=["station", "network"])
+```
+
 For each entry, the analysis layer reads
 `.q4r/ismn_stations.json` (per `SPEC-convert.md` rev D) and
 `.q4r/land_mask.json` and emits a per-N re-bucketing of the
@@ -422,13 +433,12 @@ This field has no effect on non-ISMN comparisons — for SMAP,
 NSMC, and FY-3, the per-pixel aggregate is the single metric
 value at that pixel and no aggregation is needed.
 
-#### `.q4r/ismn_aggregates.json` payload (pinned, Task 44)
+#### `.q4r/ismn_aggregates.json` payload (pinned, Task 44; producer moved per ADR-0050)
 
-`run_validation` writes `.q4r/ismn_aggregates.json` into the result
-zarr after the kernel returns, but only when `ismn_aggregate_by` is
-non-empty **and** at least one comparison is ISMN-derived (the
-comparison's `dataset_zarr` carries `.q4r/ismn_stations.json`).
-The payload is a JSON object:
+`write_ismn_aggregates` writes `.q4r/ismn_aggregates.json` into the
+result zarr, but only when `aggregate_by` is non-empty **and** at least
+one comparison is ISMN-derived (the comparison's `dataset_zarr` carries
+`.q4r/ismn_stations.json`). The payload is a JSON object:
 
 ```json
 {
@@ -479,11 +489,11 @@ The payload is a JSON object:
 
 #### Limitation: ISMN must be a comparison, not the reference (option (A))
 
-Every ISMN-specific feature in this module — `ismn_aggregate_by`,
-`aggregate_by_station`, `aggregate_by_network`, and the
-`.q4r/ismn_aggregates.json` sidecar — keys off an ISMN-derived
-**comparison**. ADR-0032 fixed that deliberately: the aggregation
-re-buckets the *comparison* index onto the sensor identity
+Every ISMN-specific feature in this module — `aggregate_by_station`,
+`aggregate_by_network`, and the `.q4r/ismn_aggregates.json` sidecar —
+keys off an ISMN-derived **comparison**. ADR-0032 fixed that
+deliberately: the aggregation re-buckets the *comparison* index onto the
+sensor identity
 `(land_pixel_id, network, depth_from, depth_to, sensor_type,
 station_id)`, which is what makes the per-station and per-network tables
 meaningful.
@@ -496,9 +506,8 @@ An **ISMN-referenced** run therefore has none of them. In
 ```
 
 ISMN occupies the reference slot, the comparison is the satellite, and
-`ismn_aggregate_by` is inert — the run writes **no**
-`.q4r/ismn_aggregates.json`, and the log says so explicitly. This is
-expected, not a defect.
+`write_ismn_aggregates` writes **no** `.q4r/ismn_aggregates.json`, and
+logs so explicitly. This is expected, not a defect.
 
 The reason is structural, not a missing feature. In a reference-referenced
 run the result's `N` axis is already one row per ISMN station

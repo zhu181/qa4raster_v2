@@ -172,6 +172,60 @@ downstream external consumer of this repository's output.
 - **Positive:** the dependency graph in `SPEC.md` stops pretending to be
   closed. Making an external consumer explicit is more honest than an
   in-repo module that happens to be a consumer.
+
+### Found during implementation: the pipeline used the reader back
+
+The "no dependency in either direction" property above **could not be
+achieved as first written.** Surveying call sites before moving anything
+turned up two runtime imports of `ResultReader` from
+`pipeline/run_validation.py`, which stays:
+
+```python
+# RunResult.reader — a convenience property
+from next_qa4raster.analysis.reader import ResultReader
+
+# _write_ismn_aggregate_sidecar — writes .q4r/ismn_aggregates.json
+from next_qa4raster.analysis.reader import ResultReader
+```
+
+The second is not a convenience. The pipeline **writes
+`.q4r/ismn_aggregates.json` using `ResultReader` methods**, and that was
+deliberate: the docstring says the tables are *"produced by the same
+`ResultReader` methods users call, so the sidecar and an interactive
+`result.open()` can never disagree"*, and `SPEC-analysis-reader.md` and
+`SPEC-align.md` both pin the producer.
+
+**So the analysis surface is not purely downstream. The pipeline consumes
+it to produce data.** The premise behind this ADR — that the reader sits
+below the pipeline and nothing flows back — was wrong, and the interview
+that produced the intent inherited it.
+
+Three options were put to the owner on 2026-10-07:
+
+| Option | Effect |
+|---|---|
+| **A — move the sidecar contract to the analysis package** | **Chosen.** `run_validation` stops writing it; `next_qa4raster_analysis.write_ismn_aggregates(result_zarr, aggregate_by=...)` does |
+| B — let the pipeline depend on the analysis package | Preserves both specs; reverses the independence being bought |
+| C — duplicate the aggregation routine in the pipeline | Preserves both specs and the independence; reintroduces exactly the drift the "can never disagree" design prevented |
+
+**A was chosen.** It is the only option that delivers the independence
+this ADR exists to create, and the invariant it trades away was defended
+by duplication rather than by architecture — with a single producer,
+"can never disagree" becomes structural instead of maintained.
+
+**What A costs, stated plainly:** a result store written by
+`run_validation` **no longer contains `.q4r/ismn_aggregates.json`.** That
+is a user-visible output change. `ismn_aggregate_by` stays in the config
+schema and is still recorded, so a run stays reproducible — the
+aggregates are now an explicit post-hoc step rather than a by-product.
+
+`SPEC-analysis-reader.md` § *ISMN re-bucketing config* and
+`SPEC-align.md` § *ISMN must be a comparison* were updated in the same
+commit as the producer moved, per AGENTS.md "update the spec before
+changing the code". `RunResult.reader` is removed for the same reason as
+the sidecar: it is the other half of the same back-dependency, and
+keeping it would have left the pipeline importing the analysis package for
+convenience.
 - **Negative:** the import path `next_qa4raster.analysis` breaks. Anyone
   on it gets an `ImportError` with no deprecation message, because there
   is no shim to carry one. This is the accepted cost.

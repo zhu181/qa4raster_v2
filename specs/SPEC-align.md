@@ -860,9 +860,11 @@ Decisions resolved by user confirmation during draft review:
    oversight to patch over:
 
    - `pipeline/run_validation.py::_ismn_comparison_indices` scans
-     `cfg.comparisons` only, so `_write_ismn_aggregates` logs
+     `cfg.comparisons` only, so `write_ismn_aggregates` logs
      "no ISMN-derived comparison; skipping
-     `.q4r/ismn_aggregates.json`".
+     `.q4r/ismn_aggregates.json`". Per ADR-0050 that call now lives in
+     `next_qa4raster_analysis`, not in the pipeline; the
+     comparison-only scan it relies on is unchanged.
    - `analysis/reader.py::_resolve_station_table` walks
      `comparison_<ci>.txt` pointers only, so
      `aggregate_by_station` / `aggregate_by_network` raise `KeyError`
