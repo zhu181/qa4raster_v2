@@ -128,6 +128,7 @@ references and supersedes the old one (use the `Supersedes` /
 | 0047 | [SMAP is out of scope for `tools/archive`, permanently](0047-smap-is-out-of-scope-for-archive.md) | `specs/SPEC-archive.md` § 639 (adding a product beyond NSMC and FY-3 is Ask first); `docs/intent/smap-qa-stores.md` — **ACCEPTED** 2026-10-05 |
 | 0048 | [Track `presets/` as device-specific settings](0048-track-presets-as-device-specific-settings.md) | `presets/DEVICE-SPECIFIC.md`; `tasks/todo.md` — Task 136; supersedes the `.gitignore` policy that left the preset tests un-runnable in CI — **ACCEPTED** 2026-10-06, branch `device-specific-presets` |
 | 0049 | [Grid selection by description, not by materialisation](0049-grid-selection-by-description-not-by-materialisation.md) | `specs/SPEC-convert.md` § Grid selection (rev V); `tasks/todo.md` — Task 137; `docs/intent/nsmc-paper-figures.md` — **ACCEPTED** 2026-10-06; discharges Task 137's open decision |
+| 0050 | [Extract the analysis surface into `next_qa4raster_analysis`](0050-extract-analysis-into-independent-package.md) | `docs/intent/next-qa4raster-analysis.md`; `specs/SPEC-analysis-reader.md`; `specs/SPEC.md` capability map — **ACCEPTED** 2026-10-07; module 7 of 8 leaves this repository |
 
 > **Note — ADR numbering.** `0034` was assigned to the vendoring decision
 > above, which was originally written as a second `0030` by a different
