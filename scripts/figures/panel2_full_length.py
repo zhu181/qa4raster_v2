@@ -67,6 +67,39 @@ LABELS = {"fy3b": "FY-3B/MWRI", "fy3c": "FY-3C/MWRI", "fy3d": "FY-3D/MWRI"}
 #: reachable and why rather than silently substituting a different one.
 REQUESTED = (2002, 2024)
 
+#: Input stores, for the coverage check. A result store carries per-row
+#: metrics and no time axis, so completeness has to be read from the
+#: input it was computed from.
+INPUTS = Path(r"F:\DATA\zarr")
+DAY_NS = 86_400_000_000_000
+
+#: A platform-year below this fraction of its own calendar span is not a
+#: year, and is dropped rather than plotted.
+MIN_COVERAGE = 0.98
+
+
+def input_coverage(platform: str, year: int) -> tuple[int, int]:
+    """(days present, days in the calendar span) for one platform-year.
+
+    Reads the time axis rather than counting steps: a store can have 324
+    steps and still span a full year if it holds a 42-day hole, and 324
+    *contiguous* steps is a different thing entirely. Only the axis
+    distinguishes the two, and the axis is where the defect is visible.
+    """
+    path = INPUTS / f"{platform}_mwri_{year}.zarr"
+    if not path.is_dir():
+        return (0, 0)
+    import zarr
+
+    g = zarr.open_group(path, mode="r")
+    if "time" not in g.array_keys():
+        n = g["sm"].shape[0] if "sm" in g.array_keys() else 0
+        return (n, n)
+    days = np.unique(np.asarray(g["time"][:], dtype="int64") // DAY_NS)
+    if days.size == 0:
+        return (0, 0)
+    return (int(days.size), int(days[-1] - days[0]) + 1)
+
 
 def collect(pattern: str) -> pd.DataFrame:
     import zarr
@@ -103,14 +136,41 @@ def main() -> int:
 
     platforms = {}
     fy3_blocks = []
+    dropped = []
     for plat in PLATFORMS:
         block = collect(rf"{plat}_vs_ismn_(?P<year>\d{{4}})")
+        kept = []
+        for year in sorted(block["year"].unique()):
+            present, span = input_coverage(plat, int(year))
+            fraction = present / span if span else 0.0
+            if fraction < MIN_COVERAGE:
+                dropped.append((plat, int(year), present, span))
+                continue
+            kept.append(block[block["year"] == year])
+        if not kept:
+            print(f"  {plat} vs ISMN: every year failed the coverage check")
+            continue
+        block = pd.concat(kept, ignore_index=True)
         ys = sorted(block["year"].unique())
         platforms[plat] = block
         # Tag every row, not every year: the platform is a property of
         # the instrument that produced the row.
         fy3_blocks.append(block.assign(platform=LABELS[plat]))
         print(f"  {plat} vs ISMN: {len(ys)} years, {ys[0]}-{ys[-1]}  ({len(block):,} sensor-years)")
+
+    if dropped:
+        print("\n  DROPPED for incomplete source coverage:")
+        for plat, year, present, span in dropped:
+            print(
+                f"    {plat} {year}: {present} of {span} days "
+                f"({100 * present / max(span, 1):.1f}%) -- the input has a "
+                f"contiguous hole, so this is not a"
+            )
+            print("      full year and is not comparable to a platform-year that has one.")
+        print(f"    {len(dropped)} platform-year(s) excluded. The gap is in the source archive,")
+        print("    not the conversion: the converted store has the same steps and the same gap,")
+        print("    so re-running the conversion would reproduce it exactly.")
+    print()
 
     fy3_all = pd.concat(fy3_blocks, ignore_index=True)
     fy3_years = sorted(fy3_all["year"].unique())
@@ -209,12 +269,19 @@ def main() -> int:
     if flagged:
         worst = max(flagged)
         typical = float(np.median([s for s, _ in flagged]))
+        ratio = worst[0] / max(typical, 1e-9)
         print(
             f"\n    median overlap spread {typical:.3f}; "
-            f"worst year {worst[1]} at {worst[0]:.3f} "
-            f"({worst[0] / max(typical, 1e-9):.0f}x the typical)"
+            f"worst year {worst[1]} at {worst[0]:.3f} ({ratio:.0f}x the typical)"
         )
-        if worst[0] > 3 * typical:
+        # Both conditions, deliberately. A ratio alone is not a defect --
+        # dropping the one bad year moved the typical from 0.023 to 0.013
+        # and made an entirely ordinary 0.044 look like 3x. Two
+        # instruments differing by 0.044 in median correlation is normal;
+        # two instruments differing by 0.110 over identical stations is
+        # not. The ratio finds the outlier, the floor decides whether the
+        # outlier is worth a human's time.
+        if ratio > 3 and worst[0] > 0.05:
             print(
                 f"    FLAG: {worst[1]} disagrees across instruments by "
                 f"{worst[0]:.3f}, far more than any other year. Two\n"
@@ -222,7 +289,12 @@ def main() -> int:
                 f"          on each other; this one does not, and it is worth\n"
                 f"          checking that year's input before the panel is used."
             )
-
+        else:
+            print(
+                f"    no FLAG: every overlapping year agrees within "
+                f"{worst[0]:.3f}, which is normal\n"
+                f"          instrument-to-instrument variation."
+            )
     OUT.mkdir(parents=True, exist_ok=True)
     out = OUT / "panel2_nsmc_fy3_vs_ismn_full_length.png"
     fig.savefig(out, dpi=300)

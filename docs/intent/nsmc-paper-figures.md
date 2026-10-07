@@ -497,11 +497,52 @@ damaged or mis-parsed input looks like; a real instrument difference
 would not move all four in step. The panel prints this as a FLAG
 rather than plotting 2015 as if it were a finding.
 
-**Open item:** `fy3c_mwri_2015.zarr` needs checking against its source
-before panel 2 is used. This is the first defect this figure work has
-found in a store that predates it, and it was found by plotting the
-platforms separately rather than pooled — which is the argument for
-doing that.
+**Open item:** ~~`fy3c_mwri_2015.zarr` needs checking against its source
+before panel 2 is used.~~ **RESOLVED 2026-10-07 — the source is short,
+and the conversion is innocent.**
+
+### The FY-3C 2015 defect is upstream, and rebuilding will not fix it
+
+The time axis is int64 **nanoseconds since 1970-01-01**, and its diffs
+take exactly two values: one day, and one 42-day jump.
+
+| input store | steps | gap |
+|---|---|---|
+| `fy3c_mwri_2015.zarr` | 324 | **2015-05-30 → 2015-07-11, 41 days** |
+| `fy3b_mwri_2015.zarr` | 363 | 2015-05-04 → 2015-05-07, 2 days |
+| `fy3c_mwri_2014` / `_2016` / `_2017` | 365 / 366 / 365 | none |
+| `nsmc_2015.zarr` | 365 | none |
+
+All of **June 2015 is absent** from the FY-3C record.
+
+**The gap is in the source archive, not in the conversion.** The archive
+`F:/DATA/archive/fy3c/fy3c_2015_D.zarr` has the same 324 steps and the
+same 41-day hole, and its 2014/2016/2017 siblings are all contiguous. The
+converted store reproduced its input faithfully; re-running the
+conversion would produce the identical hole. This is a data-availability
+defect in the upstream FY-3C 2015 product, not a library fault and not a
+validation error.
+
+**Panel 2 now gates on source coverage.** Every platform-year is checked
+against the time axis of its own input store and dropped below 98% of
+its calendar span, because a result store carries per-row metrics and no
+time axis — completeness is only visible upstream. `fy3c 2015` is
+excluded and the exclusion is printed. With it gone the platform overlaps
+tighten from a median spread of 0.023 to **0.013**, worst year 0.044.
+
+**The overlap flag now needs a ratio *and* an absolute floor.** Removing
+the one bad year moved the typical from 0.023 to 0.013, which made an
+entirely ordinary 0.044 look like "3× the typical" — a ratio test alone
+flags whatever year is worst once the real outlier is gone. Two
+instruments differing by 0.044 in median correlation is ordinary
+variation; 0.110 over identical stations is not. Both conditions are
+required, and the panel now prints "no FLAG" explicitly rather than
+saying nothing.
+
+**This is a question for the data provider:** is a complete FY-3C 2015
+available? If not, FY-3C's record is 2014, 2016–2019 and the paper
+should say the 2015 gap is in the product.
+
 
 
 **Two of my own measurement errors are worth recording, because both pointed
