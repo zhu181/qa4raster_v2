@@ -32,21 +32,27 @@ are `sat_pairwise_<Y>_qa.zarr`, one per year, written by
 is a single week and is used only for a year with no full-year store.
 
 **Why the window length decided whether this panel means anything.**
-`sat_pairwise_2017w01` covers 2017-01-01..07, and
-`check_correlation_noise.py` measures what that costs: a per-pixel r from
-seven points has a sampling sd of 1/sqrt(n-3) = 0.50, and the observed r
-across scorable pixels had sd 0.458 -- 0.92x the null. The map's spread
-was sampling noise, full stop. Over a full year the null sd falls to
+A per-pixel r from seven points has a sampling sd of 1/sqrt(n-3) = 0.50.
+Over `sat_pairwise_2017_seasonal_jan` the observed r across scorable
+pixels had sd 0.377 -- 0.75x the null, so at a week the map's spread is
+indistinguishable from noise. Over a full year the null sd falls to
 0.053 while the observed sd is 0.175, a ratio of 3.33, and no single
-true correlation explains the quantiles -- which is the evidence that the
-true correlation genuinely varies from pixel to pixel. Same metric, same
-code, opposite conclusions, purely because of the window.
+true correlation explains the quantiles -- which is the evidence that
+the true correlation genuinely varies from pixel to pixel. Same metric,
+same code, opposite conclusions, purely because of the window.
 
-The median correlation rises from +0.350 over the January week to +0.864
-over the year. Part of that is the noise leaving, and part of it is that
-January 1-7 is snow and frozen soil, where a thermal-infrared retrieval
-behaves very differently from an active-microwave one. The two are not
-separated here and should not be quoted as one number.
+**The +0.350 this panel was first built on was the wrong column.** An
+earlier version compared the full year against the legacy
+`sat_pairwise_2017w01` store, and that store's `pairwise_cmp0_*` is NSMC
+vs **FY-3C**, not NSMC vs SMAP: its config lists fy3c first and smap
+second. NSMC vs SMAP over the identical 2017-01-01..07 window is
+**+0.896** on 8 711 scorable pixels, not +0.350 on 1 162 091, and
+`seasonal_trace.py` shows +0.896 is the *highest* of four seasonal
+windows rather than the lowest. The seasonal weakness this docstring
+used to describe was a comparison-index error, not a season.
+
+The +0.864 over the year and the +0.896 over a January week are the
+same quantity within the noise of both, and the figure uses the year.
 """
 
 from __future__ import annotations

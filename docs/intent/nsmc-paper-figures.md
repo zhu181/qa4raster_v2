@@ -333,20 +333,10 @@ over 2017–2021 that has not been executed.
 **And one week cannot carry a global map at all.** This was measured, not
 assumed (`scripts/figures/check_correlation_noise.py`). A per-pixel
 Pearson r from seven points has a sampling sd of `1/sqrt(n-3)` = 0.50.
-Across the 1 153 602 scorable pixels:
-
-| | value |
-|---|---|
-| observed sd of r | 0.458 |
-| null sampling sd at n=7 | 0.500 |
-| observed median r | +0.350 |
-| best-fitting **true** r | **≈ 0.25 – 0.30** (SSE 0.028, against 0.502 for true r = 0) |
-
-So the agreement signal is real but modest; the observed median of
-+0.350 **overstates** it, because a small-n median is biased away from
-zero; and the map's spatial texture is almost entirely sampling noise.
-Publishing that map as NSMC data quality would be reading noise as
-geography.
+The 7-day NSMC-vs-SMAP window has 1 161 861 land pixels of which 98.5%
+are scorable, and its observed sd of r is 0.377 — **0.75× the null**, so
+its spread is indistinguishable from sampling noise. See the correction
+below: the +0.350 originally quoted here was the wrong column.
 
 ### RESOLVED 2026-10-07 — the run exists, and the window was the whole story
 
@@ -354,12 +344,12 @@ geography.
 `scripts/run_sat_pairwise_2017_2021.py` in 6.2 h (not the 61 h projected —
 the cost is dominated by per-run overhead, not by day count).
 
-| | 7-day winter week | 2017–2021 |
+| | 7-day window | 2017–2021 |
 |---|---|---|
-| scorable land pixels | 71.7% | **97.8%** |
-| median r | +0.350 | **+0.864** |
+| scorable land pixels | 98.5% | **97.8%** |
+| median r | +0.865 | **+0.864** |
 | p05 of r | **−0.570** | **+0.462** |
-| observed sd of r / null sd | 0.92× | **3.33×** |
+| observed sd of r / null sd | 0.75× | **3.33×** |
 | what the spread is | sampling noise | **real spatial structure** |
 
 At 365 days the observed dispersion is 3.33× the sampling null and no
@@ -367,15 +357,72 @@ single true correlation explains the quantiles — which is itself the
 evidence that the true correlation genuinely varies from pixel to pixel.
 That is what makes the map readable. Panel 1 now renders on this data.
 
-**A caveat that should not be dropped.** The median correlation rises
-from +0.350 to +0.864, but two effects are confounded and are not
-separated by this run: noise leaving the estimate, and 2017-01-01…07 being
-snow and frozen soil, where a thermal-infrared retrieval behaves very
-differently from an active-microwave one. January is a plausible worst
-case for NSMC specifically. The seasonal component is not measured — a
-few 7-day runs at other times of year would trace it at roughly 15 min
-each — so **+0.864 must not be quoted as the year-round agreement**, and
-neither may +0.350 be quoted as NSMC's typical skill.
+### CORRECTION 2026-10-07 — the +0.350 was the wrong column
+
+The comparison above originally read against `sat_pairwise_2017w01.zarr`
+and reported a 7-day median of **+0.350** on 1 153 602 scorable pixels,
+against a best-fitting true r of ≈ 0.25–0.30. **Those numbers are NSMC
+vs FY-3C, not NSMC vs SMAP.**
+
+`examples/from_F_DATA/validate_sat_pairwise_2017w01.json` lists its
+comparisons in the order `fy3c`, then `smap`. So in that store
+`pairwise_cmp0_*` is NSMC vs **FY-3C** and `pairwise_cmp1_*` is NSMC vs
+**SMAP**. The reading was right, the column was not, and it produced a
+number 0.55 below the truth for the panel's own subject.
+
+NSMC vs SMAP over the identical 2017-01-01…07 window:
+
+| | legacy `2017w01` **cmp1** | re-run `seasonal_jan` **cmp0** |
+|---|---|---|
+| scorable pixels | 8 711 | 8 711 |
+| median r | +0.896 | +0.896 |
+| p05 of r | −0.164 | −0.164 |
+
+Two builds from different code paths — the legacy one reading a
+pre-extracted weekly NSMC store, the re-run filtering the full-year store
+by `time_range` — agree exactly, and the correlation between them on
+their shared pixels is **+1.0000**. So the corrected value is not in
+doubt.
+
+**Everything the +0.350 was used to argue is retracted.** There was no
+winter collapse, no "January is a plausible worst case for NSMC", and no
+confound between season and window length. The genuine finding survives
+and is the one panel 1 was built on: at 7 days the map's spread is
+below its own noise null, and at 365 days it is 3.33× above it. That is a
+statement about **window length**, and it never needed the seasonal
+story to make it.
+
+`check_correlation_noise.py` now defaults to
+`sat_pairwise_2017_seasonal_jan`, and its docstring records the error so
+the next reader does not repeat it.
+
+### The seasonal trace, after the correction
+
+`scripts/run_sat_pairwise_seasonal.py` ran four 7-day windows in 2017
+(68–75 min each, not the ~15 min projected). All four carry the same
+sampling sd of 0.500, so differences between them are seasonal rather
+than statistical.
+
+| window | scorable | median r | obs sd ÷ null |
+|---|---|---|---|
+| jan (01-01…07) | 8 393 | **+0.896** | 0.75× |
+| apr (04-01…07) | 42 403 | +0.725 | 0.86× |
+| jul (07-01…07) | 301 392 | +0.804 | 0.70× |
+| oct (10-01…07) | 192 213 | +0.838 | 0.73× |
+| full year | 1 577 735 | +0.865 | 3.33× |
+
+**January is the best window, not the worst.** The seasonal spread is
+0.171 and the weeks bracket the full year rather than falling below it.
+
+**The caveat that matters more than the spread: the windows do not
+measure the same ground.** January has 8 393 scorable pixels against
+July's 301 392 — a 36× difference. A week with no retrievals over snow
+and frozen soil is not a week where NSMC did well; it is a week measured
+only where NSMC produced anything at all. January's +0.896 describes a
+small selected subset and **must not be quoted as winter skill**.
+
+The seasonal question is now answered, and the answer is that season was
+never the problem. Window length was.
 
 **Panels 3–5 have the data they need** — the shape-2 ISMN stores, whose
 metrics are computed over 2017–2021 rather than a week, so they are not

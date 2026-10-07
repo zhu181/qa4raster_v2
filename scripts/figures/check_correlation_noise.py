@@ -1,11 +1,21 @@
 """How much of a satellite-vs-satellite correlation map is sampling noise?
 
-`sat_pairwise_2017w01` covers 2017-01-01..07 -- seven days, chosen as a
-deliberate winter week. A per-pixel Pearson r from 7 points has a sampling
-standard deviation of 1/sqrt(n-3) = 0.50, so the map's spread is dominated
-by how few days it saw rather than by how the products behave. That has to
-be measured, not asserted, because the map reads as a spatial data-quality
-signal.
+The default store is `sat_pairwise_2017_seasonal_jan`, covering
+2017-01-01..07 -- seven days, chosen as a deliberate winter week. A
+per-pixel Pearson r from 7 points has a sampling standard deviation of
+1/sqrt(n-3) = 0.50, so the map's spread is dominated by how few days it
+saw rather than by how the products behave. That has to be measured, not
+asserted, because the map reads as a spatial data-quality signal.
+
+**The default is not `sat_pairwise_2017w01`, and that is a correction.**
+That store was used here for weeks under the belief that its
+`pairwise_cmp0_*` was NSMC vs SMAP. It is not: the config
+`examples/from_F_DATA/validate_sat_pairwise_2017w01.json` lists fy3c
+first and smap second, so cmp0 is NSMC vs FY-3C and cmp1 is NSMC vs
+SMAP. Every number this script previously reported for the "7-day
+NSMC-vs-SMAP" case -- including the 0.92x noise ratio and the +0.350
+median -- was NSMC vs FY-3C. The NSMC-vs-SMAP case is a different store
+and a different result.
 
 Method: simulate r for bivariate normals at known true correlation over
 the same n, and find which true correlation reproduces the observed
@@ -13,7 +23,6 @@ quantiles. The map's *shape* is what is fitted, not its mean -- if one
 true-r curve lines up with the observed quantiles across the whole range,
 the spread is sampling noise around that r.
 
-Defaults to the 7-day store because that is the case that needed proving.
 Re-run the same test on the full-year runs with:
 
     python scripts/figures/check_correlation_noise.py \
@@ -36,7 +45,11 @@ QUANTILES = (1, 5, 10, 25, 50, 75, 90, 95, 99)
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
-        "--store", default="sat_pairwise_2017w01", help="store stem under F:/DATA/zarr/results"
+        "--store",
+        default="sat_pairwise_2017_seasonal_jan",
+        help="store stem under F:/DATA/zarr/results; the default is "
+        "NSMC vs SMAP over 2017-01-01..07, NOT sat_pairwise_2017w01 "
+        "whose cmp0 is NSMC vs FY-3C",
     )
     ap.add_argument("--days", type=int, default=7, help="days in the window the store covers")
     ap.add_argument(
