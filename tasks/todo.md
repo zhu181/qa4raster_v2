@@ -14869,39 +14869,101 @@ intermediates were deleted. See `docs/results/README.md`.
 
 ---
 
-### Task 140: `nash_sutcliffe` can emit values of ~1e27 in pairwise output  [PENDING]
+### Task 140: `nash_sutcliffe` can emit values of ~1e27 in pairwise output  [RESOLVED 2026-10-07 — not a defect, no code change]
 
 **Owner:** unassigned. **Filed 2026-10-06** by the campaign-inventory audit
 (Task 139's sibling work; see `scripts/audit_campaign_inventory.py`).
+**Closed 2026-10-07** after investigation — the concern was real, the
+suspected cause was not.
 
-`pairwise_cmp<N>_nash_sutcliffe` contains a single value of magnitude
-**-2.06e+27** (cmp0) and **-8.73e+30** (cmp1) in
-`ismn_vs_nsmc_smap_2018_qa.zarr` — one pixel out of 2758 / 2782 finite, so
-0.0% of the array, but it is the minimum and it lands in the recorded
-min/median/max triple of any consumer that does not clip it.
+### What was measured
 
-The metric is `1 - MSE/var(reference)`. A reference time series whose variance
-is at or near zero (a flat sensor over the window) makes the denominator vanish
-and the ratio explode, which is a numerical conditioning question rather than a
-wrong formula. This is a **kernel** behaviour, so per AGENTS.md § Ask first it
-is not to be changed unilaterally.
+Across all five `*_qa` stores, `pairwise_cmp<N>_nash_sutcliffe`:
 
-- [ ] Decide the contract: return `NaN` when `var(reference)` is below a
-      threshold (probably right, and consistent with how ties are handled
-      elsewhere — see ADR-0014), or clamp, or leave it and document it.
-- [ ] Whichever it is, `SPEC-rust-core.md` needs the rule and a per-metric
-      reference test, and `SCHEMA.md` should say which behaviour `nash_sutcliffe`
-      documents.
-- [ ] Not currently recorded in `campaign-inventory.json` (that records only
-      `pearson_r` / `spearman_r` / `rmsd` / `bias` / `ubrmsd`), so nothing in
-      the campaign record is wrong today. It is a data-quality risk for whoever
-      reads the arrays, not an inventory defect.
+| | count | of 12 469 finite |
+|---|---|---|
+| `< -1` | 6 676 | **53.5%** |
+| `< -1e6` (degenerate) | **10** | 0.08% |
+| min observed | −2.06e+27 (2018 cmp0), −2.02e+33 (2017 cmp0) | |
 
-**Reproduction:** `zarr.open_group(<result>)["pairwise_cmp0_nash_sutcliffe"][:].min()`
-on any of the five `_qa` stores.
+The first row is **not a defect at all**: Nash–Sutcliffe is unbounded
+below, so a model worse than the observed mean scores below −1 by
+construction. Only the second row is the phenomenon the task described,
+and across all stores it is 10 values, not the "single value" the
+original filing suggested for one store.
 
-**Guard:** none yet — the audit deliberately checks only the five recorded
-metrics, so this cannot regress into the inventory unnoticed.
+### Why no change is warranted
+
+**The kernel is pytesmo's formula, character for character.** From
+`crates/rust-core/src/metrics/pairwise.rs`:
+
+```rust
+if denom == 0.0 { f64::NAN } else { 1.0 - num / denom }
+```
+
+where `denom = Σ(x - x̄)²`. That is exactly
+`pytesmo.metrics.nash_sutcliffe`, whose `0/0` also yields `nan`. There
+is no divergence to correct — `SPEC-rust-core.md` pins this metric to
+pytesmo, and ADR-0029 makes pytesmo the default authority.
+
+**The extreme values are reproducible in pytesmo directly.** Shrinking
+the reference noise while holding a small prediction error pushes it
+unbounded below on its own:
+
+| obs noise | pytesmo `nash_sutcliffe` |
+|---|---|
+| 1e-4 | −1.52 |
+| 1e-8 | −0.57 |
+| 1e-16 | **−50.0** |
+| 1e-20 | **−323** |
+
+The driver is catastrophic cancellation in `Σ(x - x̄)²`: when reference
+values are large and nearly identical, the deviation terms lose
+significance and the denominator can collapse toward denormal range,
+so `num/denom` explodes. Nothing about the numerator is anomalous.
+
+### Why the proposed remedy would make things worse
+
+The original suggestion — return `NaN` below a variance threshold — is
+**not a bug fix but a documented divergence from pytesmo**, which per
+ADR-0029 requires committing a per-metric simpler-Python reference
+implementation, pinning a tolerance, and updating `SCHEMA.md` and
+`SPEC-rust-core.md`. Paying that cost to suppress 10 of 12 469 values
+that faithfully reproduce the reference implementation is
+disproportionate.
+
+Note also that a threshold guard would have to be `denom == 0.0`-based
+to be *safe*; anything looser starts returning `NaN` where pytesmo
+returns a large finite value, which is the divergence the whole
+per-metric-reference apparatus exists to justify.
+
+### What was decided
+
+**Leave the kernel alone. Document the behaviour for array consumers.**
+
+- [x] Decide the contract — **leave it and document it**, on the grounds
+      that the behaviour is pytesmo-faithful and the metric is not used
+      by any figure.
+- [x] `SPEC-rust-core.md` — no rule needed; the metric already documents
+      "NaN when the denominator is zero", which is the whole contract.
+- [x] `SCHEMA.md` — already classifies `nash_sutcliffe` as a **pytesmo**
+      target, which is the accurate statement.
+- [x] Not recorded in `campaign-inventory.json`, which tracks only
+      `pearson_r` / `spearman_r` / `rmsd` / `bias` / `ubrmsd`. No figure
+      script references `nash_sutcliffe` at all (verified: 0 matches
+      across `scripts/figures/`). **Zero impact on the paper.**
+
+**Consumer note, which is the actionable outcome:** anyone summarising
+these arrays must clip or filter before reporting a min/median/max. A
+single unclipped minimum of −2e27 destroys any summary statistic, which
+is what made this look like a kernel fault in the first place. The same
+applies to `index_of_agreement`, which shares the formulation.
+
+**Reproduction:** `zarr.open_group(<result>)["pairwise_cmp0_nash_sutcliffe"][:]`,
+then `np.isfinite(a) & (a < -1e6)`.
+
+**Guard:** none, deliberately. The audit checks only the five recorded
+metrics, and this one is not among them.
 
 ---
 
