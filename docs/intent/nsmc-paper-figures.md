@@ -259,7 +259,7 @@ Across the 1 153 602 scorable pixels:
 | | value |
 |---|---|
 | observed sd of r | 0.458 |
-| null sampling sd at n = 7 | 0.500 |
+| null sampling sd at n=7 | 0.500 |
 | observed median r | +0.350 |
 | best-fitting **true** r | **≈ 0.25 – 0.30** (SSE 0.028, against 0.502 for true r = 0) |
 
@@ -269,13 +269,34 @@ zero; and the map's spatial texture is almost entirely sampling noise.
 Publishing that map as NSMC data quality would be reading noise as
 geography.
 
-The uRMSD panel 1 actually maps does not suffer the correlation's sign
-flips, but it is built from the same seven days and one-pair pixels
-still collapse to zero, so its geography is not trustworthy either until
-the window is long. Sampling sd of r falls from **0.50 at 7 days to
-0.023 at 1 826 days**, a 21× reduction. The multi-year run is what turns
-this panel from decorative into interpretable, which is why it is the
-gating item rather than a nice-to-have.
+### RESOLVED 2026-10-07 — the run exists, and the window was the whole story
+
+`sat_pairwise_<Y>_qa.zarr` for 2017–2021, 1 826 days, written by
+`scripts/run_sat_pairwise_2017_2021.py` in 6.2 h (not the 61 h projected —
+the cost is dominated by per-run overhead, not by day count).
+
+| | 7-day winter week | 2017–2021 |
+|---|---|---|
+| scorable land pixels | 71.7% | **97.8%** |
+| median r | +0.350 | **+0.864** |
+| p05 of r | **−0.570** | **+0.462** |
+| observed sd of r / null sd | 0.92× | **3.33×** |
+| what the spread is | sampling noise | **real spatial structure** |
+
+At 365 days the observed dispersion is 3.33× the sampling null and no
+single true correlation explains the quantiles — which is itself the
+evidence that the true correlation genuinely varies from pixel to pixel.
+That is what makes the map readable. Panel 1 now renders on this data.
+
+**A caveat that should not be dropped.** The median correlation rises
+from +0.350 to +0.864, but two effects are confounded and are not
+separated by this run: noise leaving the estimate, and 2017-01-01…07 being
+snow and frozen soil, where a thermal-infrared retrieval behaves very
+differently from an active-microwave one. January is a plausible worst
+case for NSMC specifically. The seasonal component is not measured — a
+few 7-day runs at other times of year would trace it at roughly 15 min
+each — so **+0.864 must not be quoted as the year-round agreement**, and
+neither may +0.350 be quoted as NSMC's typical skill.
 
 **Panels 3–5 have the data they need** — the shape-2 ISMN stores, whose
 metrics are computed over 2017–2021 rather than a week, so they are not

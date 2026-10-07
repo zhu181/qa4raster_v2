@@ -24,29 +24,29 @@ because a reader who assumed 2002-2024 would misread what is shown.
 
 **No metadata, no random forest.** Those are panels 4 and 5.
 
-**What the data supports today.** The only satellite-vs-satellite result
-store is `sat_pairwise_2017w01.zarr` -- the right *shape* (1 608 531 land
-pixels, per-pixel bias / rmsd / pearson_r) but a single week. The five
-`ismn_vs_nsmc_smap_*_qa.zarr` stores are point-reference results: 8 079
-ISMN sensor rows at 56 stations, which cannot make a global map. So this
-script pools whatever satellite-vs-satellite windows exist and **states
-the window it actually covered on the figure**, rather than labelling a
-week of data as five years.
+**What the data supports.** The five `ismn_vs_nsmc_smap_*_qa.zarr` stores
+are point-reference results -- 8 079 ISMN sensor rows at 56 stations,
+which cannot make a global map. Satellite-vs-satellite land-pixel stores
+are `sat_pairwise_<Y>_qa.zarr`, one per year, written by
+`scripts/run_sat_pairwise_2017_2021.py`. A `sat_pairwise_<Y>w<WW>` store
+is a single week and is used only for a year with no full-year store.
 
-**Why one week cannot be read as a map.** `check_correlation_noise.py`
-measures it: 2017w01 is seven days, and a per-pixel Pearson r from seven
-points has a sampling sd of 1/sqrt(n-3) = 0.50. The observed r across
-1 153 602 scorable pixels has sd 0.458 and quantiles that match a
-simulated **true r of about 0.25-0.30** (SSE 0.028, against 0.502 for a
-true r of zero). So the agreement signal is real but modest, the
-observed median of +0.350 overstates it, and the map's spatial texture is
-almost entirely sampling noise.
+**Why the window length decided whether this panel means anything.**
+`sat_pairwise_2017w01` covers 2017-01-01..07, and
+`check_correlation_noise.py` measures what that costs: a per-pixel r from
+seven points has a sampling sd of 1/sqrt(n-3) = 0.50, and the observed r
+across scorable pixels had sd 0.458 -- 0.92x the null. The map's spread
+was sampling noise, full stop. Over a full year the null sd falls to
+0.053 while the observed sd is 0.175, a ratio of 3.33, and no single
+true correlation explains the quantiles -- which is the evidence that the
+true correlation genuinely varies from pixel to pixel. Same metric, same
+code, opposite conclusions, purely because of the window.
 
-That is why the panel is not finished rather than merely re-scaled. The
-uRMSD mapped here does not suffer the correlation's sign flips, but it is
-built from the same seven days and one-pair pixels still collapse to
-zero, so its geography is not trustworthy either until the window is
-long. A 2017-2021 run takes r's sampling sd from 0.50 to 0.023.
+The median correlation rises from +0.350 over the January week to +0.864
+over the year. Part of that is the noise leaving, and part of it is that
+January 1-7 is snow and frozen soil, where a thermal-infrared retrieval
+behaves very differently from an active-microwave one. The two are not
+separated here and should not be quoted as one number.
 """
 
 from __future__ import annotations
@@ -71,11 +71,13 @@ RESULTS = Path(r"F:\DATA\zarr\results")
 REQUESTED = (2017, 2021)
 OUT = Path(r"D:\1_Sources\nsmc-paper\figures")
 
-#: Satellite-vs-satellite stores, named `sat_pairwise_<YYYY>w<WW>`. The
-#: metric is named rather than positional: an index that silently means a
-#: different dataset is the exact failure that would make this figure
-#: wrong without looking wrong.
-STORE_RE = re.compile(r"^sat_pairwise_(\d{4})w(\d{2})$")
+#: Two store shapes, same metric. `sat_pairwise_<Y>_qa` covers the full
+#: year; `sat_pairwise_<Y>w<WW>` is a single week, built as the
+#: adversarial regression test. The long window is what makes this panel
+#: readable (see `check_correlation_noise.py`), so a weekly store is used
+#: only for a year that has no full-year one.
+FULL_YEAR_RE = re.compile(r"^sat_pairwise_(\d{4})_qa$")
+WEEK_RE = re.compile(r"^sat_pairwise_(\d{4})w(\d{2})$")
 
 #: uRMSD rather than RMSD. RMSD includes the bias component, so a region
 #: where NSMC is consistently offset reads as error even though the
@@ -98,23 +100,34 @@ METRIC = "pairwise_cmp0_ubrmsd"
 SCORABILITY = "pairwise_cmp0_pearson_r"
 
 
-def available_windows() -> list[tuple[int, int]]:
-    """Every satellite-vs-satellite window that exists on disk."""
+def available_windows() -> list[tuple[str, str, int]]:
+    """Every satellite-vs-satellite window on disk, as (key, stem, days).
+
+    A full-year store supersedes that year's weekly one. The two cannot be
+    pooled: the median would give one January week the same weight as 365
+    days, and the weekly store is a deliberately harsh winter slice, so it
+    would drag the map toward a condition that is not annual.
+    """
+    stems = {d.name.removesuffix(".zarr") for d in RESULTS.iterdir() if d.is_dir()}
+    full_years = {m.group(1) for m in (FULL_YEAR_RE.match(s) for s in stems) if m}
+
     out = []
-    for d in sorted(RESULTS.iterdir()):
-        if not d.is_dir():
-            continue
-        # The stores are directories named `<stem>.zarr`; match the stem.
-        m = STORE_RE.match(d.name.removesuffix(".zarr"))
+    for stem in sorted(stems):
+        m = FULL_YEAR_RE.match(stem)
         if m:
-            out.append((int(m.group(1)), int(m.group(2))))
+            year = int(m.group(1))
+            out.append((str(year), stem, 366 if year % 4 == 0 else 365))
+            continue
+        m = WEEK_RE.match(stem)
+        if m and m.group(1) not in full_years:
+            out.append((f"{m.group(1)}w{m.group(2)}", stem, 7))
     return out
 
 
-def load_window(year: int, week: int) -> dict[str, np.ndarray]:
+def load_window(stem: str) -> dict[str, np.ndarray]:
     import zarr
 
-    path = RESULTS / f"sat_pairwise_{year}w{week:02d}.zarr"
+    path = RESULTS / f"{stem}.zarr"
     group = zarr.open_group(path, mode="r")
     if METRIC not in group.array_keys():
         raise KeyError(f"{path.name}: no {METRIC!r}. Available: {sorted(group.array_keys())}")
@@ -147,23 +160,27 @@ def main() -> int:
         )
         return 1
 
-    covered = sorted(windows)
-    print(f"satellite-vs-satellite windows found: {[f'{y}w{w:02d}' for y, w in covered]}")
-    if covered[-1][0] < REQUESTED[1]:
+    covered = available_windows()
+    print(
+        "satellite-vs-satellite windows found: "
+        + ", ".join(f"{key} ({days}d)" for key, _, days in covered)
+    )
+    total_days = sum(days for _, _, days in covered)
+    years = sorted({int(key) for key, _, _ in covered})
+    if (years[0], years[-1]) != REQUESTED:
         print(
-            f"\nNOTE: the figure spec asks for {REQUESTED[0]}-{REQUESTED[1]}. "
-            f"Only {covered[0][0]}w{covered[0][1]:02d} exists so far.\n"
-            "      The figure will state the window it actually covers, and the\n"
-            "      run over 2017-2021 is still outstanding.",
+            f"\nNOTE: the figure spec asks for {REQUESTED[0]}-{REQUESTED[1]}; "
+            f"stores cover {years[0]}-{years[-1]} ({total_days} days).\n"
+            "      The figure states the window it actually covered.",
             file=sys.stderr,
         )
 
-    parts = [load_window(y, w) for y, w in covered]
+    parts = [load_window(stem) for _, stem, _ in covered]
     lat, lon = parts[0]["lat"], parts[0]["lon"]
-    for (y, w), part in zip(covered, parts, strict=True):
+    for (key, _, _), part in zip(covered, parts, strict=True):
         if not (np.array_equal(lat, part["lat"]) and np.array_equal(lon, part["lon"])):
             print(
-                f"STOP: {y}w{w:02d}'s lat/lon axis differs from the first window's.\n"
+                f"STOP: {key}'s lat/lon axis differs from the first window's.\n"
                 "      Pooling would compare different pixels under one colour scale.",
                 file=sys.stderr,
             )
@@ -189,7 +206,7 @@ def main() -> int:
     vals = masked[finite]
     lim = float(np.percentile(vals, 99))
     n_land = int(masked.size)
-    print(f"\npooled over {len(parts)} window(s)")
+    print(f"\npooled over {len(parts)} window(s), {total_days} days")
     print(f"  M09 land pixels         : {n_land:,}")
     print(f"  mapped (scorable)       : {n_finite:,} ({100 * n_finite / n_land:.1f}%)")
     print(
@@ -201,9 +218,9 @@ def main() -> int:
         f"max {vals.max():.4f}   (colour clipped at p99 = {lim:.4f})"
     )
 
-    window = ", ".join(f"{y}w{w:02d}" for y, w in covered)
-    if len(covered) == 1 and covered[0][1] == 1:
-        window = f"{covered[0][0]} week 1 (ONLY; spec asks {REQUESTED[0]}-{REQUESTED[1]})"
+    window = f"{years[0]}-{years[-1]} ({total_days} days)"
+    if (years[0], years[-1]) != REQUESTED:
+        window += f"  PARTIAL -- spec asks {REQUESTED[0]}-{REQUESTED[1]}"
 
     fig = value_map(
         lon,
