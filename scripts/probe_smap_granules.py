@@ -76,8 +76,7 @@ def probe(path: Path, flag_hist: bool, ref_names: set[str] | None = None) -> boo
             if not missing and not extra:
                 print(f"  schema vs reference   : identical ({len(present)} datasets)")
             else:
-                print(f"  schema vs reference   : {len(missing)} MISSING, "
-                      f"{len(extra)} EXTRA")
+                print(f"  schema vs reference   : {len(missing)} MISSING, {len(extra)} EXTRA")
                 for m in missing:
                     print(f"      - {m}")
                 for e in extra:
@@ -113,8 +112,9 @@ def probe(path: Path, flag_hist: bool, ref_names: set[str] | None = None) -> boo
             key = "soil_moisture" if "soil_moisture" in g else "soil_moisture_pm"
             sm = g[key]
             fill = sm.attrs["_FillValue"]
-            qual_key = "retrieval_qual_flag" if "retrieval_qual_flag" in g \
-                else "retrieval_qual_flag_pm"
+            qual_key = (
+                "retrieval_qual_flag" if "retrieval_qual_flag" in g else "retrieval_qual_flag_pm"
+            )
             qual = g[qual_key]
             # Read row-chunk by row-chunk: one (1624, 3856) float32
             # plane is 25 MB, four of them plus the flag is fine, but
@@ -139,42 +139,47 @@ def probe(path: Path, flag_hist: bool, ref_names: set[str] | None = None) -> boo
             print(
                 f"    {name:<38} grid={str(tuple(sm.shape)):<14}"
                 f" valid={n_valid:>9,} / {n_total:>10,} ({pct:5.2f}%)"
-                + (f"  flag-bit0={gated:,} ({100.0 * gated / n_total:5.2f}%)"
-                   if flag_hist else "")
+                + (f"  flag-bit0={gated:,} ({100.0 * gated / n_total:5.2f}%)" if flag_hist else "")
             )
             if flag_hist:
                 top = sorted(flag_counts.items(), key=lambda kv: -kv[1])[:6]
-                print("        flag values: " + ", ".join(
-                    f"0x{v:04x}x{c:,}" for v, c in top))
+                print("        flag values: " + ", ".join(f"0x{v:04x}x{c:,}" for v, c in top))
 
         meta = fh.get("Metadata/DatasetIdentification")
         if meta is not None:
             print("  identification:")
-            for k in ("shortName", "SMAPShortName", "CompositeReleaseID",
-                      "ECSVersionID", "creationDate", "fileName", "UUID"):
+            for k in (
+                "shortName",
+                "SMAPShortName",
+                "CompositeReleaseID",
+                "ECSVersionID",
+                "creationDate",
+                "fileName",
+                "UUID",
+            ):
                 if k in meta.attrs:
                     v = meta.attrs[k]
-                    print(f"      {k:<20} = "
-                          f"{v.decode() if isinstance(v, bytes) else v}")
+                    print(f"      {k:<20} = {v.decode() if isinstance(v, bytes) else v}")
     return ok
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("paths", nargs="*", type=Path, help="granule .h5 files")
-    ap.add_argument("--from-list", type=Path,
-                    help="text file with one granule path per line")
-    ap.add_argument("--flag-hist", action="store_true",
-                    help="also count retrieval_qual_flag bit-0 population")
-    ap.add_argument("--ref", type=Path, default=None,
-                    help="granule whose dataset set is the schema reference")
+    ap.add_argument("--from-list", type=Path, help="text file with one granule path per line")
+    ap.add_argument(
+        "--flag-hist", action="store_true", help="also count retrieval_qual_flag bit-0 population"
+    )
+    ap.add_argument(
+        "--ref", type=Path, default=None, help="granule whose dataset set is the schema reference"
+    )
     args = ap.parse_args(argv)
 
     paths = list(args.paths)
     if args.from_list:
         paths += [
-            Path(line.strip()) for line in
-            args.from_list.read_text(encoding="utf-8").splitlines()
+            Path(line.strip())
+            for line in args.from_list.read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.startswith("#")
         ]
     if not paths:

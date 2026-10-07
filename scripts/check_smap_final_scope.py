@@ -32,16 +32,27 @@ GROUP = "Soil_Moisture_Retrieval_Data_AM"
 COLS = 3856
 SM_FILL = -9999.0
 FLAG_FILL = 65534
-BITS = {0: "Retrieval_recommended", 1: "Retrieval_attempted",
-        2: "Retrieval_success", 3: "FT_retrieval_success"}
+BITS = {
+    0: "Retrieval_recommended",
+    1: "Retrieval_attempted",
+    2: "Retrieval_success",
+    3: "FT_retrieval_success",
+}
 
 # surface_flag bit -> reason, from flag_meanings
 SURFACE_BITS = {
-    0: "static_water_body", 1: "radar_water_body_detection",
-    2: "coastal_proximity", 3: "urban_area", 4: "precipitation",
-    5: "snow_or_ice", 6: "permanent_snow_or_ice",
-    7: "radiometer_frozen_ground", 8: "model_frozen_ground",
-    9: "mountainous_terrain", 10: "dense_vegetation", 11: "nadir_region",
+    0: "static_water_body",
+    1: "radar_water_body_detection",
+    2: "coastal_proximity",
+    3: "urban_area",
+    4: "precipitation",
+    5: "snow_or_ice",
+    6: "permanent_snow_or_ice",
+    7: "radiometer_frozen_ground",
+    8: "model_frozen_ground",
+    9: "mountainous_terrain",
+    10: "dense_vegetation",
+    11: "nadir_region",
 }
 N_PIX = 1_608_531
 
@@ -49,9 +60,11 @@ N_PIX = 1_608_531
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("granules", nargs="+", type=Path)
-    ap.add_argument("--asset", type=Path, default=Path(
-        "tools/convert/src/next_qa4raster_convert/grids/assets/"
-        "m09_land_pixels.npz"))
+    ap.add_argument(
+        "--asset",
+        type=Path,
+        default=Path("tools/convert/src/next_qa4raster_convert/grids/assets/m09_land_pixels.npz"),
+    )
     args = ap.parse_args()
 
     ids = np.load(args.asset)["ids"].astype(np.int64)
@@ -65,20 +78,23 @@ def main() -> int:
         print("=" * 88)
         print("1. IS retrieval_qual_flag REDUNDANT GIVEN THE soil_moisture FILL?")
         print("=" * 88)
-        print(f"{'granule':<14}{'valid sm':>10}{'bit2 set':>10}"
-              f"{'bit2 & !sm':>12}{'!bit2 & sm':>12}{'agree':>10}")
+        print(
+            f"{'granule':<14}{'valid sm':>10}{'bit2 set':>10}"
+            f"{'bit2 & !sm':>12}{'!bit2 & sm':>12}{'agree':>10}"
+        )
         for path, g in zip(args.granules, groups, strict=True):
             sm = g["soil_moisture"][...]
             rq = g["retrieval_qual_flag"][...]
             valid = sm[rows, cols] != SM_FILL
-            bit2 = ((rq[rows, cols] != FLAG_FILL)
-                    & ((rq[rows, cols].astype("int64") & 4) != 0))
+            bit2 = (rq[rows, cols] != FLAG_FILL) & ((rq[rows, cols].astype("int64") & 4) != 0)
             only_bit2 = int((bit2 & ~valid).sum())
             only_sm = int((~bit2 & valid).sum())
             agree = int((bit2 == valid).sum())
-            print(f"{path.name[12:20]:<14}{int(valid.sum()):>10,}"
-                  f"{int(bit2.sum()):>10,}{only_bit2:>12,}{only_sm:>12,}"
-                  f"{100.0 * agree / ids.size:>9.2f}%")
+            print(
+                f"{path.name[12:20]:<14}{int(valid.sum()):>10,}"
+                f"{int(bit2.sum()):>10,}{only_bit2:>12,}{only_sm:>12,}"
+                f"{100.0 * agree / ids.size:>9.2f}%"
+            )
         print()
         print("  'bit2 & !sm' = pixels flagged Retrieval_success with no soil")
         print("  moisture value. If ~0, the fill value already carries the")
@@ -104,18 +120,21 @@ def main() -> int:
         print(f"{'bit':>4}  {'reason':<28}{'mean px/granule':>17}{'of valid':>10}")
         for b, name in SURFACE_BITS.items():
             c = agg[b] / n
-            print(f"{b:>4}  {name:<28}{c:>17,.0f}"
-                  f"{100.0 * c / max(tot_valid // n, 1):>9.1f}%")
+            print(f"{b:>4}  {name:<28}{c:>17,.0f}{100.0 * c / max(tot_valid // n, 1):>9.1f}%")
         any_set = sum(agg.get(b, 0) for b in SURFACE_BITS) / n
         print()
-        print(f"  (bits overlap, so 'any' > 100% is expected; the sum of "
-              f"per-bit counts is {any_set:,.0f} of "
-              f"{tot_valid // n:,} valid)")
+        print(
+            f"  (bits overlap, so 'any' > 100% is expected; the sum of "
+            f"per-bit counts is {any_set:,.0f} of "
+            f"{tot_valid // n:,} valid)"
+        )
         clean = tot_valid / n
         for b, name in SURFACE_BITS.items():
             clean -= agg.get(b, 0) / n
-        print(f"  pixels with NO surface_flag bit set: ~{clean:,.0f} "
-              f"({100.0 * clean / max(tot_valid / n, 1):.1f}% of valid)")
+        print(
+            f"  pixels with NO surface_flag bit set: ~{clean:,.0f} "
+            f"({100.0 * clean / max(tot_valid / n, 1):.1f}% of valid)"
+        )
     finally:
         for h in handles:
             h.close()

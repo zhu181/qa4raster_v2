@@ -39,11 +39,17 @@ GROUPS = (
 
 # Layer-name -> role. Roles drive the dump's dtype policy and what
 # gets carried into the output as a first-class column vs a sidecar.
-COORD = {"latitude", "longitude", "latitude_centroid", "longitude_centroid",
-         "latitude_pm", "longitude_pm", "latitude_centroid_pm",
-         "longitude_centroid_pm"}
-INDEX = {"EASE_row_index", "EASE_column_index",
-         "EASE_row_index_pm", "EASE_column_index_pm"}
+COORD = {
+    "latitude",
+    "longitude",
+    "latitude_centroid",
+    "longitude_centroid",
+    "latitude_pm",
+    "longitude_pm",
+    "latitude_centroid_pm",
+    "longitude_centroid_pm",
+}
+INDEX = {"EASE_row_index", "EASE_column_index", "EASE_row_index_pm", "EASE_column_index_pm"}
 
 
 def classify(name: str) -> str:
@@ -51,8 +57,12 @@ def classify(name: str) -> str:
         return "coordinate"
     if name in INDEX:
         return "index"
-    if "flag" in name or name in ("surface_flag", "surface_flag_pm",
-                                  "grid_surface_status", "grid_surface_status_pm"):
+    if "flag" in name or name in (
+        "surface_flag",
+        "surface_flag_pm",
+        "grid_surface_status",
+        "grid_surface_status_pm",
+    ):
         return "quality_flag"
     if name.startswith("soil_moisture"):
         return "science"
@@ -62,8 +72,7 @@ def classify(name: str) -> str:
 
 
 def _decode(v):
-    return v.decode() if isinstance(v, bytes) else (
-        v.item() if isinstance(v, np.generic) else v)
+    return v.decode() if isinstance(v, bytes) else (v.item() if isinstance(v, np.generic) else v)
 
 
 def _canonical_name(names: list[str]) -> str:
@@ -107,8 +116,9 @@ def layer_records(grp: h5py.Group) -> list[dict]:
             "long_name": _decode(a["long_name"]) if "long_name" in a else None,
         }
         if "flag_masks" in a:
-            rec["flag_masks"] = [int(m.strip().rstrip("s"))
-                                 for m in _decode(a["flag_masks"]).split(",") if m.strip()]
+            rec["flag_masks"] = [
+                int(m.strip().rstrip("s")) for m in _decode(a["flag_masks"]).split(",") if m.strip()
+            ]
             rec["flag_meanings"] = _decode(a["flag_meanings"]).split()
         records.append(rec)
     return sorted(records, key=lambda r: r["canonical"])
@@ -117,10 +127,8 @@ def layer_records(grp: h5py.Group) -> list[dict]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("path", type=Path)
-    ap.add_argument("-o", "--out", type=Path, default=None,
-                    help="write the catalogue as JSON")
-    ap.add_argument("--all-granules", action="store_true",
-                    help="print the per-group table too")
+    ap.add_argument("-o", "--out", type=Path, default=None, help="write the catalogue as JSON")
+    ap.add_argument("--all-granules", action="store_true", help="print the per-group table too")
     args = ap.parse_args()
 
     catalogue: dict = {"source": str(args.path), "groups": {}}
@@ -134,6 +142,7 @@ def main() -> int:
             canonical_sets[g] = {r["canonical"] for r in recs}
 
     base = canonical_sets[GROUPS[0]]
+
     # The four groups carry the SAME 46 layers; the PM groups just spell
     # every name with a "_pm" suffix. Compare on the suffix-stripped
     # names, or the equality check reports a 46-vs-46 naming diff as if
@@ -142,8 +151,7 @@ def main() -> int:
         return name[:-3] if name.endswith("_pm") else name
 
     base_norm = {unpm(n) for n in base}
-    identical = all({unpm(n) for n in canonical_sets[g]} == base_norm
-                    for g in GROUPS[1:])
+    identical = all({unpm(n) for n in canonical_sets[g]} == base_norm for g in GROUPS[1:])
     catalogue["canonical_layer_count"] = len(base)
     catalogue["all_groups_identical_modulo_pm_suffix"] = identical
     catalogue["canonical_layers"] = sorted(base)
@@ -155,10 +163,11 @@ def main() -> int:
     print(f"  named datasets per group   : {named_per_group[GROUPS[0]]}")
     print(f"  hard-link aliases collapsed: {n_alias}")
     print(f"  CANONICAL LAYERS PER GROUP  : {len(base)}")
-    print(f"  distinct arrays per granule: {len(base) * 4}  "
-          f"({len(base)} x 4 half-orbit grids)")
-    print(f"  all 4 groups same 46 layers: {identical}"
-          "   (PM groups spell every name with a '_pm' suffix)")
+    print(f"  distinct arrays per granule: {len(base) * 4}  ({len(base)} x 4 half-orbit grids)")
+    print(
+        f"  all 4 groups same 46 layers: {identical}"
+        "   (PM groups spell every name with a '_pm' suffix)"
+    )
     if not identical:
         for g in GROUPS[1:]:
             here = {unpm(n) for n in canonical_sets[g]}
@@ -176,8 +185,9 @@ def main() -> int:
     print("  roles: " + ", ".join(f"{k}={v}" for k, v in sorted(roles.items())))
     print(f"  uncompressed bytes per group plane: {raw_bytes / 1e6:.0f} MB")
     print(f"  uncompressed per granule (x4)     : {raw_bytes * 4 / 1e9:.2f} GB")
-    print(f"  full store (1793 granules)        : "
-          f"{raw_bytes * 4 * 1793 / 1e12:.2f} TB uncompressed")
+    print(
+        f"  full store (1793 granules)        : {raw_bytes * 4 * 1793 / 1e12:.2f} TB uncompressed"
+    )
 
     if args.all_granules:
         for g in GROUPS:
@@ -186,17 +196,20 @@ def main() -> int:
             print(f"  {g}")
             print("=" * 78)
             for r in catalogue["groups"][g]:
-                alias = (f"  (+{', '.join(r['aliases'])})"
-                         if r["aliases"] else "")
+                alias = f"  (+{', '.join(r['aliases'])})" if r["aliases"] else ""
                 fill = r["fill"] if r["has_fill"] else "none"
                 units = r["units"] or "-"
                 flags = ""
                 if "flag_meanings" in r:
                     flags = "  bits=" + ",".join(
-                        m for m, w in zip(r["flag_meanings"], r["flag_masks"],
-                                          strict=False) if w == 1)
-                print(f"    {r['canonical']:<36} {r['dtype']:<8} "
-                      f"fill={str(fill):<9} units={units:<14} {r['role']}{alias}{flags}")
+                        m
+                        for m, w in zip(r["flag_meanings"], r["flag_masks"], strict=False)
+                        if w == 1
+                    )
+                print(
+                    f"    {r['canonical']:<36} {r['dtype']:<8} "
+                    f"fill={str(fill):<9} units={units:<14} {r['role']}{alias}{flags}"
+                )
 
     if args.out:
         args.out.write_text(json.dumps(catalogue, indent=2), encoding="utf-8")

@@ -150,8 +150,7 @@ def _profile(ds: h5py.Dataset, n_rows: int) -> dict[str, Any]:
         vals, counts = np.unique(a, return_counts=True)
         order = np.argsort(counts)[::-1][:8]
         prof["top_values"] = [
-            [float(vals[i]), int(counts[i]), round(100.0 * counts[i] / a.size, 3)]
-            for i in order
+            [float(vals[i]), int(counts[i]), round(100.0 * counts[i] / a.size, 3)] for i in order
         ]
     else:
         vals, counts = np.unique(arr, return_counts=True)

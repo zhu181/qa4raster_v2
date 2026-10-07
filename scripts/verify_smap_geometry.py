@@ -74,19 +74,16 @@ def check_groups(path: Path) -> None:
             c_ok = bool(np.all(c[seen] == np.broadcast_to(expect_c, c.shape)[seen]))
             r_rng = (int(r[seen].min()), int(r[seen].max())) if n else None
             c_rng = (int(c[seen].min()), int(c[seen].max())) if n else None
-            print(
-                f"  {g}")
-            print(
-                f"      grid          {str(tuple(sm.shape))}"
-                f"   valid px {int(valid.sum()):,}")
-            print(
-                f"      EASE rows     range={r_rng}  matches arange(rows)? {r_ok}")
-            print(
-                f"      EASE cols     range={c_rng}  matches arange(cols)? {c_ok}")
+            print(f"  {g}")
+            print(f"      grid          {str(tuple(sm.shape))}   valid px {int(valid.sum()):,}")
+            print(f"      EASE rows     range={r_rng}  matches arange(rows)? {r_ok}")
+            print(f"      EASE cols     range={c_rng}  matches arange(cols)? {c_ok}")
             if not (r_ok and c_ok) and n:
                 bad = int((r[seen] != np.broadcast_to(expect_r, r.shape)[seen]).sum())
-                print(f"      !! {bad:,} row-index mismatches "
-                      f"(EASE indices may be remapped, not positional)")
+                print(
+                    f"      !! {bad:,} row-index mismatches "
+                    f"(EASE indices may be remapped, not positional)"
+                )
 
         # Coordinate layers: naming is asymmetric between AM and PM.
         print()
@@ -95,10 +92,7 @@ def check_groups(path: Path) -> None:
             if g not in fh:
                 continue
             grp = fh[g]
-            coords = sorted(
-                k for k in grp
-                if k.startswith(("latitude", "longitude"))
-            )
+            coords = sorted(k for k in grp if k.startswith(("latitude", "longitude")))
             print(f"      {g}: {coords}")
 
 
@@ -114,15 +108,19 @@ def check_asset(path: Path, asset: Path | None) -> None:
     print(f"  asset keys      : {sorted(z.files)}")
     for k in z.files:
         arr = z[k]
-        print(f"    {k:<12} {str(arr.dtype):<8} shape={arr.shape} "
-              f"min={arr.min() if arr.size else None} max={arr.max() if arr.size else None}")
+        print(
+            f"    {k:<12} {str(arr.dtype):<8} shape={arr.shape} "
+            f"min={arr.min() if arr.size else None} max={arr.max() if arr.size else None}"
+        )
     if "ids" not in z.files:
         return
     ids = z["ids"]
     print(f"  asset N         : {len(ids):,}")
     print(f"  id range        : {ids.min()} .. {ids.max()}")
-    print(f"  implied grid    : {GLOBAL_SHAPE[0]} x {GLOBAL_SHAPE[1]} "
-          f"= {GLOBAL_SHAPE[0] * GLOBAL_SHAPE[1]:,} cells")
+    print(
+        f"  implied grid    : {GLOBAL_SHAPE[0]} x {GLOBAL_SHAPE[1]} "
+        f"= {GLOBAL_SHAPE[0] * GLOBAL_SHAPE[1]:,} cells"
+    )
     if ids.max() >= GLOBAL_SHAPE[0] * GLOBAL_SHAPE[1]:
         print("  !! asset ids exceed the 1624x3856 global grid — key formula differs")
 
@@ -134,20 +132,17 @@ def check_asset(path: Path, asset: Path | None) -> None:
         valid = sm[...] != sm.attrs["_FillValue"]
         full_id = r.astype("int64") * GLOBAL_SHAPE[1] + c.astype("int64")
         granule_land = np.unique(full_id[valid & (r != FILL) & (c != FILL)])
-        print(f"  granule land px : {granule_land.size:,} "
-              f"(valid SM retrievals on 2017-07-01 AM)")
+        print(f"  granule land px : {granule_land.size:,} (valid SM retrievals on 2017-07-01 AM)")
         inter = np.intersect1d(ids, granule_land)
         print(f"  asset ∩ granule : {inter.size:,}")
         pct_granule = 100.0 * inter.size / max(granule_land.size, 1)
         print(f"  asset ∩ granule / granule  = {pct_granule:.2f}%")
-        print(f"  asset coverage of granule land set: "
-              f"{100.0 * inter.size / max(ids.size, 1):.2f}%")
+        print(f"  asset coverage of granule land set: {100.0 * inter.size / max(ids.size, 1):.2f}%")
         missing = np.setdiff1d(granule_land, ids)
         print(f"  granule land px NOT in asset: {missing.size:,}")
         if missing.size:
             print(f"      first few ids: {missing[:10].tolist()}")
-            print(f"      -> rows {missing // GLOBAL_SHAPE[1]} "
-                  f"cols {missing % GLOBAL_SHAPE[1]}")
+            print(f"      -> rows {missing // GLOBAL_SHAPE[1]} cols {missing % GLOBAL_SHAPE[1]}")
 
         # Coordinate agreement at shared ids.
         if {"lat", "lon", "ids"} <= set(z.files):
@@ -155,11 +150,9 @@ def check_asset(path: Path, asset: Path | None) -> None:
             lon_ds = g["longitude"][...]
             rows = (ids // GLOBAL_SHAPE[1]).clip(0, lat_ds.shape[0] - 1)
             cols = (ids % GLOBAL_SHAPE[1]).clip(0, lat_ds.shape[1] - 1)
-            ok = (r[rows, cols] != FILL)
-            dlat = np.abs(lat_ds[rows, cols][ok].astype("float64")
-                          - z["lat"][ok].astype("float64"))
-            dlon = np.abs(lon_ds[rows, cols][ok].astype("float64")
-                          - z["lon"][ok].astype("float64"))
+            ok = r[rows, cols] != FILL
+            dlat = np.abs(lat_ds[rows, cols][ok].astype("float64") - z["lat"][ok].astype("float64"))
+            dlon = np.abs(lon_ds[rows, cols][ok].astype("float64") - z["lon"][ok].astype("float64"))
             dlat = np.minimum(dlat, 360 - dlat)
             dlon = np.minimum(dlon, 360 - dlon)
             print(f"  lat/lon agreement at {int(ok.sum()):,} shared asset ids:")
@@ -170,8 +163,11 @@ def check_asset(path: Path, asset: Path | None) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("path", type=Path)
-    ap.add_argument("--asset", type=Path, default=Path(
-        "tools/convert/src/next_qa4raster_convert/grids/assets/m09_land_pixels.npz"))
+    ap.add_argument(
+        "--asset",
+        type=Path,
+        default=Path("tools/convert/src/next_qa4raster_convert/grids/assets/m09_land_pixels.npz"),
+    )
     args = ap.parse_args()
     check_groups(args.path)
     check_asset(args.path, args.asset)

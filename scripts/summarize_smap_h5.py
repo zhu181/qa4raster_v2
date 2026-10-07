@@ -58,8 +58,10 @@ def main() -> int:
         for m in members:
             kinds[m["kind"]] += 1
         size = sum(m["layout"]["storage_size_bytes"] for m in members)
-        print(f"  {g['path']}   ({kinds['group']} subgroups, {kinds['dataset']} datasets, "
-              f"{size / 1e6:.1f} MB on disk)")
+        print(
+            f"  {g['path']}   ({kinds['group']} subgroups, {kinds['dataset']} datasets, "
+            f"{size / 1e6:.1f} MB on disk)"
+        )
         for k, v in g["attrs"].items():
             s = str(v["value"])
             if len(s) > 160:

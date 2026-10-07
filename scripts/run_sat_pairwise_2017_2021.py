@@ -99,10 +99,15 @@ def run_year(year: int, *, dry_run: bool, overwrite: bool) -> tuple[bool, float]
     config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
 
     cmd = [
-        sys.executable, "-m", "next_qa4raster", "validate",
+        sys.executable,
+        "-m",
+        "next_qa4raster",
+        "validate",
         str(config_path),
-        "--output", str(output),
-        "--dataset-cache", str(DATASET_CACHE),
+        "--output",
+        str(output),
+        "--dataset-cache",
+        str(DATASET_CACHE),
     ]
     # An either/or here has to be built as a branch, not as a conditional
     # expression inside the list: `"--dry-run" if dry_run else "--log-level", "INFO"`
@@ -118,7 +123,10 @@ def run_year(year: int, *, dry_run: bool, overwrite: bool) -> tuple[bool, float]
 
     started = time.monotonic()
     proc = subprocess.run(
-        cmd, cwd=REPO, capture_output=not dry_run, text=True,
+        cmd,
+        cwd=REPO,
+        capture_output=not dry_run,
+        text=True,
     )
     elapsed = time.monotonic() - started
     if proc.returncode != 0:
@@ -133,15 +141,16 @@ def run_year(year: int, *, dry_run: bool, overwrite: bool) -> tuple[bool, float]
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dry-run", action="store_true",
-                    help="parse and plan every year, compute nothing")
-    ap.add_argument("--overwrite", action="store_true",
-                    help="re-run align even if the pair-aligned zarrs exist")
+    ap.add_argument(
+        "--dry-run", action="store_true", help="parse and plan every year, compute nothing"
+    )
+    ap.add_argument(
+        "--overwrite", action="store_true", help="re-run align even if the pair-aligned zarrs exist"
+    )
     ap.add_argument("--years", type=int, nargs="*", default=list(YEARS))
     args = ap.parse_args()
 
-    log(f"=== sat_pairwise {args.years} "
-        f"({'dry-run' if args.dry_run else 'compute'}) ===")
+    log(f"=== sat_pairwise {args.years} ({'dry-run' if args.dry_run else 'compute'}) ===")
 
     todo = []
     for year in args.years:
@@ -175,11 +184,15 @@ def main() -> int:
         ok, elapsed = run_year(year, dry_run=False, overwrite=args.overwrite)
         grand += elapsed
         if ok:
-            log(f"[{i}/{len(todo)}] {year} done in {elapsed / 60:.1f} min "
-                f"(elapsed total {grand / 3600:.1f} h)")
+            log(
+                f"[{i}/{len(todo)}] {year} done in {elapsed / 60:.1f} min "
+                f"(elapsed total {grand / 3600:.1f} h)"
+            )
         else:
-            log(f"[{i}/{len(todo)}] {year} FAILED; stopping so the failure "
-                "is visible rather than buried under four more days of logs")
+            log(
+                f"[{i}/{len(todo)}] {year} FAILED; stopping so the failure "
+                "is visible rather than buried under four more days of logs"
+            )
             return 1
 
     log(f"all done in {grand / 3600:.1f} h")

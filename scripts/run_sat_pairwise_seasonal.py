@@ -87,11 +87,21 @@ def run_one(label: str, window: tuple[str, str], *, dry_run: bool) -> bool:
     output = RESULTS / f"sat_pairwise_2017_seasonal_{label}.zarr"
     config_path = REPO / "logs" / f"sat_pairwise_seasonal_{label}.json"
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(json.dumps(build_config(label, window, output), indent=2),
-                           encoding="utf-8")
+    config_path.write_text(
+        json.dumps(build_config(label, window, output), indent=2), encoding="utf-8"
+    )
 
-    cmd = [sys.executable, "-m", "next_qa4raster", "validate", str(config_path),
-           "--output", str(output), "--dataset-cache", str(DATASET_CACHE)]
+    cmd = [
+        sys.executable,
+        "-m",
+        "next_qa4raster",
+        "validate",
+        str(config_path),
+        "--output",
+        str(output),
+        "--dataset-cache",
+        str(DATASET_CACHE),
+    ]
     if dry_run:
         cmd.append("--dry-run")
     else:

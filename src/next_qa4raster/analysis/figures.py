@@ -311,56 +311,113 @@ def attribution_panel(
     *,
     feature_names: list[str],
     title: str,
-    n_splits: int = 5,
+    folds: list[tuple[np.ndarray, np.ndarray]] | None = None,
     random_state: int = 42,
     max_display: int = 2,
+    cv_label: str | None = None,
 ) -> plt.Figure:
     """Panel 5: partial dependence for the two strongest features.
 
     Deliberately **not** in-sample. `model.score(X, y)` fitted and scored
     on the same pixels describes the fit, not the skill, and
     `feature_importances_` is biased toward high-cardinality splits. So
-    the score here is cross-validated and the importance is permutation
-    based; the caller is expected to have blocked the folds spatially,
-    and this function does not pretend otherwise.
+    the score is cross-validated and the importance is permutation
+    based.
+
+    **Pass `folds`.** When folds are supplied as `(train, test)` index
+    pairs, each estimator is refitted on its training split and
+    permuted against its own held-out split, so the Δr² is out-of-fold
+    and any spatial blocking in the folds carries through to the number
+    in the footer. Without folds this falls back to a single fitted
+    estimator scored in-sample, and the footer says *so* rather than
+    claiming a cross-validation that did not happen -- an earlier
+    version of this function printed "5-fold spatial-blocked" in the
+    footer while permuting once over all of X, which is a claim the code
+    did not support.
 
     `max_display=2` matches the agreed panel: two PDPs, each with the
     feature's marginal distribution behind it, because a partial
     dependence line without the distribution hides the fact that the
     line is an average over a narrow and possibly lumpy support.
     """
-    from sklearn.inspection import PartialDependenceDisplay, permutation_importance
+    from sklearn.base import clone
+    from sklearn.metrics import r2_score
 
-    perm = permutation_importance(
-        estimator, X, y, n_repeats=10, random_state=random_state, scoring="r2"
-    )
-    order = np.argsort(perm.importances_mean)[::-1][:max_display]
-    # The ranking is the point of the panel as much as the curves are, and
-    # a reader who cannot see the numbers has to trust the ordering.
-    ranking = ", ".join(f"{feature_names[i]} ({perm.importances_mean[i]:+.3f})" for i in order)
+    label = cv_label or (f"{len(folds)}-fold" if folds else "in-sample")
 
-    fig, ax = plt.subplots(figsize=(6.0, 7.0))
-    PartialDependenceDisplay.from_estimator(
-        estimator,
-        X,
-        y,
-        features=[int(i) for i in order],
-        feature_names=feature_names,
-        target="_blank_panel" if max_display > 1 else None,
-        plot_type="pdp",
-        ax=ax,
-        ice=False,
-        overlay=False,
-        custom_lines={
-            int(i): (_SERIES_COLOURS[j % len(_SERIES_COLOURS)]) for j, i in enumerate(order)
-        },
+    if folds:
+        # Out-of-fold permutation importance. Every Δr² is measured on
+        # data the estimator for that fold never saw.
+        per_feature = np.zeros(len(feature_names))
+        for train, test in folds:
+            fitted = clone(estimator).fit(X[train], y[train])
+            base = r2_score(y[test], fitted.predict(X[test]))
+            rng = np.random.default_rng(random_state)
+            for i in range(len(feature_names)):
+                drops = []
+                for _ in range(10):
+                    Xp = X[test].copy()
+                    rng.shuffle(Xp[:, i])
+                    drops.append(base - r2_score(y[test], fitted.predict(Xp)))
+                per_feature[i] += np.mean(drops) / len(folds)
+        ranking_text = ", ".join(
+            f"{feature_names[i]} ({per_feature[i]:+.3f})"
+            for i in np.argsort(per_feature)[::-1][:max_display]
+        )
+        order = np.argsort(per_feature)[::-1][:max_display]
+        full = clone(estimator).fit(X, y)
+    else:
+        from sklearn.inspection import permutation_importance
+
+        perm = permutation_importance(
+            estimator, X, y, n_repeats=10, random_state=random_state, scoring="r2"
+        )
+        per_feature = perm.importances_mean
+        order = np.argsort(per_feature)[::-1][:max_display]
+        # The ranking is the point of the panel as much as the curves are,
+        # and a reader who cannot see the numbers has to trust the ordering.
+        ranking_text = ", ".join(f"{feature_names[i]} ({per_feature[i]:+.3f})" for i in order)
+        full = estimator
+
+    # Drawn from the stable `partial_dependence` results object rather
+    # than `PartialDependenceDisplay.from_estimator`, whose signature has
+    # moved twice already (scikit-learn 1.9 dropped `y`, `plot_type`,
+    # `ice`, `overlay` and `custom_lines`). This way the two features keep
+    # their own colour and each keeps the marginal distribution behind
+    # the curve, which is what the panel is for.
+    from sklearn.inspection import partial_dependence
+
+    n = len(order)
+    fig, (tops, bottoms) = plt.subplots(
+        2,
+        n,
+        figsize=(3.6 * n, 5.4),
+        squeeze=False,
+        gridspec_kw={"height_ratios": [3, 1], "hspace": 0.12, "wspace": 0.28},
     )
-    fig.suptitle(title, y=0.97)
+    for j, i in enumerate(order):
+        colour = _SERIES_COLOURS[j % len(_SERIES_COLOURS)]
+        pd_res = partial_dependence(full, X, features=[int(i)], kind="average")
+        grid = np.asarray(pd_res["grid_values"][0], dtype=np.float64)
+        average = np.asarray(pd_res["average"][0], dtype=np.float64)
+
+        tops[j].plot(grid, average, color=colour, lw=2.0)
+        tops[j].set_title(f"{feature_names[i]}\nΔr² = {per_feature[i]:+.3f}", fontsize=10, pad=8)
+        tops[j].set_ylabel("predicted r (partial dependence)")
+        tops[j].axhline(np.mean(y), color="#999999", lw=0.8, ls="--")
+        tops[j].grid(alpha=0.25)
+
+        values = np.asarray(X[:, int(i)], dtype=np.float64)
+        bottoms[j].hist(values, bins=40, color=colour, alpha=0.55, density=True)
+        bottoms[j].set_xlabel(feature_names[i])
+        bottoms[j].set_ylabel("density", fontsize=8)
+        bottoms[j].grid(alpha=0.25)
+
+    fig.suptitle(title, y=0.98)
     fig.text(
         0.5,
         0.035,
-        f"permutation importance (Δr², {n_splits}-fold spatial-blocked, "
-        f"seed {random_state}):  {ranking}",
+        f"permutation importance (Δr², {label}, seed {random_state}):  {ranking_text}",
         ha="center",
         fontsize=7,
         color="#555555",

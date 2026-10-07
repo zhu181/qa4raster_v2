@@ -77,8 +77,10 @@ def report_names(parsed, problems) -> None:
     print(f"  first / last          : {dates[0]} .. {dates[-1]}")
     span_days = (dates[-1] - dates[0]).days + 1
     print(f"  span                  : {span_days} calendar days")
-    print(f"  coverage              : {len(set(dates))} distinct days "
-          f"({100.0 * len(set(dates)) / span_days:.1f}% of span)")
+    print(
+        f"  coverage              : {len(set(dates))} distinct days "
+        f"({100.0 * len(set(dates)) / span_days:.1f}% of span)"
+    )
 
     dupes = [d for d, n in Counter(dates).items() if n > 1]
     if dupes:
@@ -112,9 +114,7 @@ def report_names(parsed, problems) -> None:
                 else:
                     runs.append((d, d))
             total = sum((b - a).days + 1 for a, b in runs)
-            preview = ", ".join(
-                f"{a}" if a == b else f"{a}..{b}" for a, b in runs[:6]
-            )
+            preview = ", ".join(f"{a}" if a == b else f"{a}..{b}" for a, b in runs[:6])
             more = f" (+{len(runs) - 6} more)" if len(runs) > 6 else ""
             print(f"    {y}: {len(missing)} days in {len(runs)} run(s) [{total}d]  {preview}{more}")
 
@@ -125,9 +125,11 @@ def report_names(parsed, problems) -> None:
             print(f"    {field:<8} = {val:<16} x{n}")
 
     sizes = np.array([f.stat().st_size for _, f, _ in parsed], dtype="int64")
-    print(f"  file size (bytes)     : min={sizes.min():,} "
-          f"median={int(np.median(sizes)):,} max={sizes.max():,} "
-          f"total={sizes.sum() / 1e12:.3f} TB")
+    print(
+        f"  file size (bytes)     : min={sizes.min():,} "
+        f"median={int(np.median(sizes)):,} max={sizes.max():,} "
+        f"total={sizes.sum() / 1e12:.3f} TB"
+    )
     print(f"  mean size             : {sizes.mean() / 1e6:.1f} MB")
 
     if problems:
@@ -163,9 +165,7 @@ def _signature(path: Path) -> dict:
                 "fill": float(a["_FillValue"]) if "_FillValue" in a else None,
                 "vmin": float(a["valid_min"]) if "valid_min" in a else None,
                 "vmax": float(a["valid_max"]) if "valid_max" in a else None,
-                "long_name": (
-                    a["long_name"].decode() if "long_name" in a else None
-                ),
+                "long_name": (a["long_name"].decode() if "long_name" in a else None),
             }
 
         for name in fh:
@@ -182,13 +182,13 @@ def report_structure(root: Path, parsed, n_sample: int, ref_day: str | None) -> 
         return
 
     by_date = {d: f for d, f, _ in parsed}
-    ref = (Path(ref_day).resolve() if ref_day
-           else sorted(by_date.values())[len(by_date) // 2])
+    ref = Path(ref_day).resolve() if ref_day else sorted(by_date.values())[len(by_date) // 2]
     print(f"  reference granule     : {ref.name}")
 
     base = _signature(ref)
-    print(f"  reference schema      : {len(base['groups'])} groups, "
-          f"{len(base['datasets'])} datasets")
+    print(
+        f"  reference schema      : {len(base['groups'])} groups, {len(base['datasets'])} datasets"
+    )
 
     # Spread the sample across the archive rather than clustering it.
     dates = sorted(by_date)
@@ -212,11 +212,13 @@ def report_structure(root: Path, parsed, n_sample: int, ref_day: str | None) -> 
             for name in b.keys() & s.keys():
                 if b[name] != s[name]:
                     drift_datasets[name].add(
-                        tuple(sorted(
-                            f"{k}:{b[name][k]!r}->{s[name][k]!r}"
-                            for k in b[name]
-                            if b[name][k] != s[name][k]
-                        ))
+                        tuple(
+                            sorted(
+                                f"{k}:{b[name][k]!r}->{s[name][k]!r}"
+                                for k in b[name]
+                                if b[name][k] != s[name][k]
+                            )
+                        )
                     )
         mark = "." if (not drift_groups and not drift_datasets) else "!"
         print(f"    {d}  {by_date[d].name[:38]:<40} {mark}")
@@ -237,10 +239,12 @@ def report_structure(root: Path, parsed, n_sample: int, ref_day: str | None) -> 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("root", type=Path, help="raw SMAP store root (F:/DATA/smap)")
-    ap.add_argument("--sample", type=int, default=10,
-                    help="granules to open for the structure check (0 = skip)")
-    ap.add_argument("--ref", type=str, default=None,
-                    help="reference granule path for the structure check")
+    ap.add_argument(
+        "--sample", type=int, default=10, help="granules to open for the structure check (0 = skip)"
+    )
+    ap.add_argument(
+        "--ref", type=str, default=None, help="reference granule path for the structure check"
+    )
     args = ap.parse_args()
 
     if not args.root.is_dir():

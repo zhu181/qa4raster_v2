@@ -35,8 +35,7 @@ import numpy as np
 
 COLS = 3856
 N_PIX = 1_608_531
-ASSET = Path("tools/convert/src/next_qa4raster_convert/grids/assets/"
-             "m09_land_pixels.npz")
+ASSET = Path("tools/convert/src/next_qa4raster_convert/grids/assets/m09_land_pixels.npz")
 PASSES = ("AM", "PM")
 
 # 5-year (T, N) cost measured from the existing stores: smap_spl3smpe
@@ -93,8 +92,7 @@ def main() -> int:
         for names in by_object.values():
             canon = canonical_of(sorted(names))
             ds = am[canon]
-            v = [h["Soil_Moisture_Retrieval_Data_AM"][canon][...][rows, cols]
-                 for h in handles]
+            v = [h["Soil_Moisture_Retrieval_Data_AM"][canon][...][rows, cols] for h in handles]
 
             same = all(np.array_equal(v[0], x) for x in v[1:])
             common = is_valid(v[0]).copy()
@@ -102,29 +100,36 @@ def main() -> int:
                 common &= is_valid(x)
             static = same
             if not static and common.any():
-                static = all(np.array_equal(v[0][common], x[common])
-                             for x in v[1:])
+                static = all(np.array_equal(v[0][common], x[common]) for x in v[1:])
 
             itemsize = ds.dtype.itemsize
             dense = FLOAT64_5YR_BYTES * (itemsize / 8.0)
             cost = (N_PIX * itemsize) if static else dense
-            records.append({
-                "name": canon,
-                "aliases": sorted(n for n in names if n != canon),
-                "class": classify(canon),
-                "dtype": str(ds.dtype),
-                "static": static,
-                "bytes_5yr_per_pass": cost,
-                "bytes_5yr_all_passes": cost * len(PASSES),
-                "shared_valid": int(common.sum()),
-            })
+            records.append(
+                {
+                    "name": canon,
+                    "aliases": sorted(n for n in names if n != canon),
+                    "class": classify(canon),
+                    "dtype": str(ds.dtype),
+                    "static": static,
+                    "bytes_5yr_per_pass": cost,
+                    "bytes_5yr_all_passes": cost * len(PASSES),
+                    "shared_valid": int(common.sum()),
+                }
+            )
             del v
     finally:
         for h in handles:
             h.close()
 
-    order = {"science": 0, "quality": 1, "brightness_temp": 2,
-             "ancillary": 3, "coordinate": 4, "index": 5}
+    order = {
+        "science": 0,
+        "quality": 1,
+        "brightness_temp": 2,
+        "ancillary": 3,
+        "coordinate": 4,
+        "index": 5,
+    }
     records.sort(key=lambda r: (order[r["class"]], not r["static"], r["name"]))
 
     tot = sum(r["bytes_5yr_all_passes"] for r in records)
@@ -134,8 +139,7 @@ def main() -> int:
     print("=" * 96)
     print("SMAP L3 DROP-DECISION TABLE  (AM+PM, 2017-2021, source precision)")
     print("=" * 96)
-    print(f"{'layer':<34}{'class':<15}{'dtype':<9}{'kind':<8}"
-          f"{'GB/5yr':>9}{'share':>8}  note")
+    print(f"{'layer':<34}{'class':<15}{'dtype':<9}{'kind':<8}{'GB/5yr':>9}{'share':>8}  note")
     print("-" * 96)
     cur = None
     for r in records:
@@ -146,21 +150,27 @@ def main() -> int:
         gb = r["bytes_5yr_all_passes"] / 1e9
         share = 100.0 * r["bytes_5yr_all_passes"] / tot
         alias = f"  = {','.join(r['aliases'])}" if r["aliases"] else ""
-        print(f"  {r['name']:<32}{r['class']:<15}{r['dtype']:<9}{kind:<8}"
-              f"{gb:>9.3f}{share:>7.1f}%{alias}")
+        print(
+            f"  {r['name']:<32}{r['class']:<15}{r['dtype']:<9}{kind:<8}"
+            f"{gb:>9.3f}{share:>7.1f}%{alias}"
+        )
     print("-" * 96)
     print(f"  {'TOTAL (all 46 layers, AM+PM)':<64}{tot / 1e9:>9.2f} GB")
-    print(f"  {'  of which static (N,) vectors':<64}{stat / 1e9:>9.3f} GB "
-          f"({100.0 * stat / tot:.1f}%)")
-    print(f"  {'  of which dense (T, N) arrays':<64}{vary / 1e9:>9.2f} GB "
-          f"({100.0 * vary / tot:.1f}%)")
+    print(
+        f"  {'  of which static (N,) vectors':<64}{stat / 1e9:>9.3f} GB ({100.0 * stat / tot:.1f}%)"
+    )
+    print(
+        f"  {'  of which dense (T, N) arrays':<64}{vary / 1e9:>9.2f} GB ({100.0 * vary / tot:.1f}%)"
+    )
     print()
     print("Today the store holds 2 of these (sm + qual, AM only, float64):")
     today = 2 * FLOAT64_5YR_BYTES
-    print(f"  {today / 1e9:.2f} GB -> the full set is "
-          f"{tot / today:.0f}x that, and at source precision the two "
-          f"already-shipped layers alone would cost "
-          f"{2 * FLOAT64_5YR_BYTES * (4 / 8 + 2 / 8) / 1e9:.2f} GB.")
+    print(
+        f"  {today / 1e9:.2f} GB -> the full set is "
+        f"{tot / today:.0f}x that, and at source precision the two "
+        f"already-shipped layers alone would cost "
+        f"{2 * FLOAT64_5YR_BYTES * (4 / 8 + 2 / 8) / 1e9:.2f} GB."
+    )
 
     if any(r["name"] == "soil_moisture" and r["static"] for r in records):
         print("\nSELF-CHECK FAILED: soil_moisture reported static.")

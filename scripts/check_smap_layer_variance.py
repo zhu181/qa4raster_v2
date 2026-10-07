@@ -29,7 +29,7 @@ def hash_layer(ds: h5py.Dataset) -> str:
     """Content hash of a whole plane, read in row chunks."""
     h = hashlib.sha256()
     for r0 in range(0, ds.shape[0], ROW_CHUNK):
-        block = ds[r0:r0 + ROW_CHUNK]
+        block = ds[r0 : r0 + ROW_CHUNK]
         h.update(np.ascontiguousarray(block).tobytes())
     return h.hexdigest()[:16]
 
@@ -66,8 +66,7 @@ def main() -> int:
         print(f"  {k}")
 
     print()
-    print(f"A dense (N, T) array costs T x a static layer's worth of bytes "
-          f"for nothing.")
+    print(f"A dense (N, T) array costs T x a static layer's worth of bytes for nothing.")
     print(f"Static share of the layer set: {100.0 * len(static) / len(digests):.0f}%")
     return 0
 

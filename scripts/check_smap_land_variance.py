@@ -33,13 +33,11 @@ import numpy as np
 
 GROUP = "Soil_Moisture_Retrieval_Data_AM"
 COLS = 3856
-ASSET = Path("tools/convert/src/next_qa4raster_convert/grids/assets/"
-             "m09_land_pixels.npz")
+ASSET = Path("tools/convert/src/next_qa4raster_convert/grids/assets/m09_land_pixels.npz")
 
 #: A layer that must never be reported static. If it is, the gather or
 #: the comparison is wrong, not the data.
-MUST_VARY = ("soil_moisture", "surface_temperature",
-             "vegetation_water_content", "tb_h_corrected")
+MUST_VARY = ("soil_moisture", "surface_temperature", "vegetation_water_content", "tb_h_corrected")
 
 
 def is_valid(a: np.ndarray) -> np.ndarray:
@@ -94,8 +92,7 @@ def main() -> int:
                 spread = float("nan")
                 if rn is not None and n_common:
                     spread = max(
-                        float(np.max(np.abs(x[common].astype("float64")
-                                             - rn[common])))
+                        float(np.max(np.abs(x[common].astype("float64") - rn[common])))
                         for x in v[1:]
                     )
                 dynamic.append((name, n_common, spread))
@@ -108,8 +105,7 @@ def main() -> int:
         for n in static_all:
             print(f"  {n}")
         for n, c in static_valid:
-            print(f"  {n}   (fill pattern moves; the {c:,} shared "
-                  f"valid values do not)")
+            print(f"  {n}   (fill pattern moves; the {c:,} shared valid values do not)")
         print()
         print("=" * 78)
         print(f"VARIES ON THE LAND SET ({len(dynamic)} layers)")
@@ -123,15 +119,16 @@ def main() -> int:
     frozen = set(static_all) | {n for n, _ in static_valid}
     total = len(names)
     print()
-    print(f"static on land: {len(frozen)} of {total} layers "
-          f"({100.0 * len(frozen) / total:.0f}%)")
+    print(f"static on land: {len(frozen)} of {total} layers ({100.0 * len(frozen) / total:.0f}%)")
 
     bad = [n for n in MUST_VARY if n in frozen]
     if bad:
         print()
-        print(f"SELF-CHECK FAILED: {bad} reported static. "
-              f"Soil moisture cannot be time-invariant -- the gather "
-              f"or comparison is broken; do not trust this table.")
+        print(
+            f"SELF-CHECK FAILED: {bad} reported static. "
+            f"Soil moisture cannot be time-invariant -- the gather "
+            f"or comparison is broken; do not trust this table."
+        )
         return 1
     print("self-check OK: soil_moisture and friends reported as varying.")
     return 0

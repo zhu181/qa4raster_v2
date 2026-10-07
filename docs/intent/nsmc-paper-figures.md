@@ -109,6 +109,85 @@ dpi 300.
 Note the ISMN CSV carries its columns **triplicated** per variable block, so
 it is long-format and needs deduplication before joining.
 
+### The triplication is not duplication, and the feature list was wrong
+
+Both premises above turned out false once the files were opened, and the
+correction is load-bearing for how panel 5 may be read.
+
+**The three copies are three different source files, not the same one
+three times.** They are not duplicates to be deduplicated — they differ
+in units, and picking the wrong one silently changes every value by
+100×:
+
+| copy | clay median | sand median | join keys? |
+|---|---|---|---|
+| `clay_fraction` | 0 | 0 | no |
+| `clay_fraction.1` | 0.3 | 0.3 | no |
+| `clay_fraction.2` | **22** | **38** | **yes** |
+
+Only `.2` carries `station` / `network` / `latitude` / `longitude`, and
+its three fractions sum to exactly 100 per row (p05, median and p95 are
+all 100.000) — percentages, not fractions. The first two copies are
+near-empty and their clay/sand/silt are the *same* column, so "dedupe
+the triplicated columns" would have kept one arbitrary copy and most
+likely the wrong one.
+
+**Three of the eight specified features are not on disk.** A recursive
+search of `F:/DATA` found no NDVI, no ERA5-Land and no roughness file
+anywhere, and `qa4sm_supplementary/inputs/metadata/` does not exist. So
+panel 5 uses five features, not eight:
+
+    clay / sand / silt / organic carbon   HWSD v1.1, IIASA, 30 arc-seconds
+    saturation                            HWSD v1.1
+    NDVI, temperature, precipitation,
+    roughness_trans                       ABSENT
+
+What is present is better sourced than what was specified. The feature
+table is built from the per-station `*_static_variables.csv` files
+(3 267 of them) rather than the concatenated metadata table, because
+those carry HWSD with a named provider and a recorded resolution.
+
+**Sentinels, which were the real hazard.** The static files use `-99.90`
+as a depth fill value, and the value columns contain physical
+impossibilities that are *not* sentinels — organic carbon reaches
+7 000 %, saturation 3.82. Left alone these would have driven the model.
+Every feature is range-filtered against physical bounds and the count
+removed is reported; dropping the depth sentinel alone removed 425 rows
+and with them almost all of the garbage (organic carbon went from one
+bad row to 7 438 good ones).
+
+**Rows are aggregated to station-year before fitting.** The result store
+has 8 079 sensor rows but only ~3 100 stations, and every sensor at a
+station shares that station's soil. Fitting on sensor rows would treat
+~3 correlated copies of each station as independent evidence.
+
+### Panel 5 result [2026-10-07]
+
+    6,334 station-years across 1,773 stations, 5 features
+    10-degree spatial blocks, 5 folds
+
+    out-of-fold R², real target      +0.0542
+    out-of-fold R², shuffled target  -0.0236  (median of 20 runs)
+    real R² beats 20 of 20 shuffled-target runs
+
+    marginal correlations with r
+      organic carbon  -0.143      silt  -0.136
+      saturation      -0.120      clay  +0.079      sand  +0.040
+
+**Soil properties explain about 5% of the variance in NSMC's
+disagreement with ISMN, and that is more than nothing.** The shuffled
+null is the load-bearing part: a random forest returns a positive R²
+against any target, so +0.054 only means something because 20 shuffled
+targets under identical folds all came in *negative* (median −0.024).
+
+**This must not be written up as "soil does not matter", and it must not
+be written up as "soil explains NSMC error".** It is a small real effect
+from the five features that happen to be on disk, and the three
+features that would plausibly dominate a soil-moisture retrieval —
+vegetation state and climate — are absent. The honest statement is that
+the attribution is incomplete by construction.
+
+
 **Targets.** The pairwise metrics (`pearson_r`, `ubrmsd`) and the tcol
 family (`tcol_snr`, `tcol_beta`, `tcol_err_std`), since panel 3 asks for
 tcol explicitly. *Assumed, not explicitly confirmed — correct on first use.*

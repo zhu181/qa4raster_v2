@@ -17,6 +17,14 @@ target/
 # history. The script that writes them is committed; the output is not.
 logs/
 
+# Derived analysis tables. scripts/build_ismn_feature_table.py rebuilds
+# outputs/ismn_station_features.csv from the ISMN static_variables files
+# in about a minute, and the cleaning decisions that make it correct (the
+# -99.90 depth sentinel, the physical-range filters) are in the script's
+# docstring, not in the CSV. Same call as logs/ above: commit the
+# generator, not the artefact.
+outputs/
+
 # Python
 .venv/
 venv/

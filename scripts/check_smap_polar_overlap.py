@@ -38,8 +38,7 @@ M09_ROWS, M09_COLS = 1624, 3856
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("path", type=Path)
-    ap.add_argument("--n", type=int, default=20_000,
-                    help="polar pixels to sample (default 20 000)")
+    ap.add_argument("--n", type=int, default=20_000, help="polar pixels to sample (default 20 000)")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
@@ -65,12 +64,13 @@ def main() -> int:
 
         # --- 1. latitude coverage -------------------------------------
         print("latitude coverage (valid pixels only):")
-        for nm, lat, v in (("AM   ", am_lat, am_valid),
-                           ("Polar", pol_lat, pol_valid)):
+        for nm, lat, v in (("AM   ", am_lat, am_valid), ("Polar", pol_lat, pol_valid)):
             la = lat[v]
-            print(f"  {nm} lat {la.min():8.3f} .. {la.max():8.3f}   "
-                  f"|lat|>50: {100.0 * (np.abs(la) > 50).mean():5.1f}%   "
-                  f"|lat|>60: {100.0 * (np.abs(la) > 60).mean():5.1f}%")
+            print(
+                f"  {nm} lat {la.min():8.3f} .. {la.max():8.3f}   "
+                f"|lat|>50: {100.0 * (np.abs(la) > 50).mean():5.1f}%   "
+                f"|lat|>60: {100.0 * (np.abs(la) > 60).mean():5.1f}%"
+            )
             del la
         print()
 
@@ -82,13 +82,14 @@ def main() -> int:
         cmax = int(pol_c[v].max())
         print("polar EASE index ranges (valid pixels):")
         print(f"  row 0 .. {rmax}   col 0 .. {cmax}")
-        print(f"  M09 declares      row 0 .. {M09_ROWS - 1}"
-              f"   col 0 .. {M09_COLS - 1}")
+        print(f"  M09 declares      row 0 .. {M09_ROWS - 1}   col 0 .. {M09_COLS - 1}")
         within = rmax <= M09_ROWS - 1 and cmax <= M09_COLS - 1
         print(f"  inside M09's range: {within}")
-        print("  => polar indices are STORAGE indices of the 2000x2000"
-              " array, not M09 cell ids" if not within else
-              "  => polar indices ARE M09 cell ids")
+        print(
+            "  => polar indices are STORAGE indices of the 2000x2000 array, not M09 cell ids"
+            if not within
+            else "  => polar indices ARE M09 cell ids"
+        )
         print()
 
         # --- 3. sample polar pixels, find them in the AM grid ----------
@@ -96,8 +97,7 @@ def main() -> int:
         # "found" hit means a real retrieval rather than an ocean cell.
         rows, cols = np.nonzero(am_valid)
         print(f"building KD-tree over {rows.size:,} AM cells with retrievals...")
-        tree = cKDTree(np.column_stack((am_lat[rows, cols],
-                                        am_lon[rows, cols])))
+        tree = cKDTree(np.column_stack((am_lat[rows, cols], am_lon[rows, cols])))
         # h5py rejects unsorted fancy indices, so read the plane once
         # (25 MB) and gather with numpy rather than through the dataset.
         am_vals = am_sm[...].ravel()[rows * M09_COLS + cols]
@@ -124,19 +124,26 @@ def main() -> int:
 
         print(f"sampled {n:,} valid polar pixels, matched into the AM grid:")
         if near.any():
-            print(f"  median match distance : {np.median(dist[near]):.4f} deg "
-                  f"(~{np.median(dist[near]) * 111:.1f} km)")
+            print(
+                f"  median match distance : {np.median(dist[near]):.4f} deg "
+                f"(~{np.median(dist[near]) * 111:.1f} km)"
+            )
         print(f"  polar pixel HAS AM data: {both:>7,} ({100.0 * both / n:.1f}%)")
         print(f"  polar pixel has NO AM  : {only_pol:>7,} ({100.0 * only_pol / n:.1f}%)")
         if both:
-            print(f"  retrievals agree       : {agree:>7,} "
-                  f"({100.0 * agree / both:.1f}% of the matched set)")
+            print(
+                f"  retrievals agree       : {agree:>7,} "
+                f"({100.0 * agree / both:.1f}% of the matched set)"
+            )
         print()
         ratio = both / max(n, 1)
-        print("  VERDICT: DUPLICATE coverage on the same cells -- the polar"
-              " grids restate cells AM already has" if ratio > 0.9 else
-              "  VERDICT: ADDITIVE coverage -- the polar grid reaches cells"
-              " the global groups do not")
+        print(
+            "  VERDICT: DUPLICATE coverage on the same cells -- the polar"
+            " grids restate cells AM already has"
+            if ratio > 0.9
+            else "  VERDICT: ADDITIVE coverage -- the polar grid reaches cells"
+            " the global groups do not"
+        )
     return 0
 
 

@@ -95,18 +95,29 @@ def report_flags(path: Path, group: str, layers: list[str]) -> None:
                 assert derived == bit, f"mask {m} -> bit {derived}, listed at {bit}"
                 print(f"    {m:>{width}}  bit {bit:<3} = {meaning}")
             n = len(masks)
-            print(f"  ({n} documented bits in a {ds.dtype.itemsize * 8}-bit word; "
-                  f"{ds.dtype.itemsize * 8 - n} bits unassigned)")
+            print(
+                f"  ({n} documented bits in a {ds.dtype.itemsize * 8}-bit word; "
+                f"{ds.dtype.itemsize * 8 - n} bits unassigned)"
+            )
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("path", type=Path)
     ap.add_argument("--group", default="Soil_Moisture_Retrieval_Data_AM")
-    ap.add_argument("--flags", nargs="*", default=[
-        "retrieval_qual_flag", "surface_flag", "grid_surface_status",
-        "tb_qual_flag_h", "tb_qual_flag_v", "tb_qual_flag_3", "tb_qual_flag_4",
-    ])
+    ap.add_argument(
+        "--flags",
+        nargs="*",
+        default=[
+            "retrieval_qual_flag",
+            "surface_flag",
+            "grid_surface_status",
+            "tb_qual_flag_h",
+            "tb_qual_flag_v",
+            "tb_qual_flag_3",
+            "tb_qual_flag_4",
+        ],
+    )
     args = ap.parse_args()
 
     report_links(args.path, args.group)
