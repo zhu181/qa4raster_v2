@@ -52,8 +52,11 @@ def _quantiles(values: np.ndarray) -> tuple[float, float, float, int]:
 def summarize_year(store: Path) -> dict:
     """Reduce one result zarr to per-comparison metric summaries."""
     # Imported here so --help works without zarr/xarray on the path.
-    from next_qa4raster.analysis import selectors
-    from next_qa4raster.analysis.reader import ResultReader
+    # ADR-0050: the reader is a separate distribution now — this script
+    # reads a result store, so it needs `next_qa4raster_analysis`
+    # installed, not `next_qa4raster`.
+    from next_qa4raster_analysis import selectors
+    from next_qa4raster_analysis.reader import ResultReader
 
     reader = ResultReader(store, None)  # type: ignore[arg-type]
     out: dict = {"store": store.name, "comparisons": {}}

@@ -30,7 +30,7 @@ Per ``SPEC-analysis-reader.md`` § Boundaries:
   bare ``Exception``.
 - ``logging`` only, no ``print``.
 - The reader never writes to the result zarr; it only reads.
-  (Out of scope for this module — see ``next_qa4raster.analysis``.)
+  (Out of scope for this module — see ``next_qa4raster_analysis``.)
 """
 
 from __future__ import annotations
@@ -38,14 +38,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import math
-import os
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-
-import numpy as np
 
 from next_qa4raster._native import (
     BootstrapConfig as NativeBootstrapConfig,
@@ -76,7 +72,7 @@ from next_qa4raster.config import ConfigDict, MetricsConfig, parse_config
 from next_qa4raster.errors import PipelineError
 
 if TYPE_CHECKING:
-    from next_qa4raster.analysis.reader import ResultReader
+    pass
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -103,17 +99,18 @@ class RunResult:
     summary: NativeRunSummary
     config_hash: str
 
-    def open(self) -> ResultReader:
-        """Open the result zarr as a ``ResultReader``.
-
-        Imported lazily so the ``analysis`` module's ``xarray`` /
-        ``netCDF4`` import cost isn't paid by callers that only
-        need ``RunResult.summary`` or ``output_zarr`` (e.g. CLI
-        success paths that print a one-line summary).
-        """
-        from next_qa4raster.analysis.reader import ResultReader  # noqa: PLC0415
-
-        return ResultReader(self.output_zarr, self.summary)
+    # NOTE (ADR-0050): this dataclass used to carry an ``open()`` method
+    # returning a ``ResultReader``, and ``run_validation`` used to write
+    # ``.q4r/ismn_aggregates.json`` using ``ResultReader`` methods. Both
+    # were dependencies from the pipeline *back into* the analysis
+    # surface. They are removed rather than kept, because keeping either
+    # would leave this package importing ``next_qa4raster_analysis`` —
+    # the exact coupling the extraction exists to remove, and one that
+    # would also drag ``xarray`` onto the CLI's success path again.
+    #
+    # Callers open a result store directly instead:
+    #     from next_qa4raster_analysis import ResultReader
+    #     reader = ResultReader(run_result.output_zarr, run_result.summary)
 
 
 def run_validation(
@@ -261,10 +258,17 @@ def run_validation(
     # (the ISMN station row table can be large, and ADR-0032 chose
     # "locate, don't copy"). `ResultReader.aggregate_by_*` walks these
     # pointers to find `.q4r/ismn_stations.json`.
+    #
+    # ADR-0050: the pointers are the *only* `.q4r` artifact this stage
+    # writes. The ISMN aggregates that used to be written here moved to
+    # `next_qa4raster_analysis.write_ismn_aggregates`, because producing
+    # them required `ResultReader` — a dependency from the pipeline back
+    # into the analysis surface. A result store from `run_validation`
+    # therefore no longer carries `.q4r/ismn_aggregates.json`; call
+    # `write_ismn_aggregates(result_zarr, ...)` when you want it.
     result_path = Path(output)
     try:
         _write_inherits_from_pointers(result_path, aligned_outputs)
-        _write_ismn_aggregates(result_path, cfg, summary)
     except Exception as err:  # noqa: BLE001 — rewrap under the documented family.
         raise PipelineError(
             f"post-run sidecar stage failed: {err}",
@@ -290,10 +294,10 @@ def run_validation(
 _INHERITS_FROM_RELPATH = Path(".q4r") / "inherits-from"
 
 #: The ISMN station row table written by ``convert`` for ISMN inputs.
+#: Detection of ISMN-derived comparisons moved out with ADR-0050 — the
+#: sidecar writer now asks the reader, which chains through the
+#: ``inherits-from`` pointers written just above.
 _ISMN_STATIONS_RELPATH = Path(".q4r") / "ismn_stations.json"
-
-#: Per-metric aggregate tables, keyed by comparison index.
-_ISMN_AGGREGATES_RELPATH = Path(".q4r") / "ismn_aggregates.json"
 
 
 def _write_inherits_from_pointers(output: Path, aligned_outputs: list[Path]) -> None:
@@ -317,163 +321,6 @@ def _write_inherits_from_pointers(output: Path, aligned_outputs: list[Path]) -> 
     for ci, aligned in enumerate(resolved):
         (inherits / f"comparison_{ci:02d}.txt").write_text(str(aligned) + "\n", encoding="utf-8")
     _LOGGER.info("wrote %d inherits-from pointer(s) into %s", len(resolved) + 1, inherits)
-
-
-def _ismn_comparison_indices(cfg: ConfigDict) -> list[int]:
-    """Comparison indices whose ``convert`` output carries a station table.
-
-    Detection is on the **configured** per-dataset zarr (the ``convert``
-    output), not the aligned zarr: ``align`` deliberately does not copy
-    ``.q4r/ismn_stations.json`` forward (ADR-0032).
-    """
-    found: list[int] = []
-    for ci, comparison in enumerate(cfg.comparisons):
-        if (Path(comparison.dataset_zarr) / _ISMN_STATIONS_RELPATH).is_file():
-            found.append(ci)
-    return found
-
-
-def _pairwise_metric_names(output: Path, comparison_idx: int) -> list[str]:
-    """Ascending metric names the kernel wrote for one comparison.
-
-    Reads the result zarr's own array keys (``pairwise_cmp<ci>_<metric>``)
-    so the sidecar covers exactly what was computed — no config
-    re-derivation, which would drift when a metric silently errors out.
-    Bootstrap CI arrays (``*_ci``) are excluded: they are per-metric
-    distributions, not per-pixel values.
-    """
-    import zarr  # noqa: PLC0415 — only the sidecar path needs zarr here
-
-    prefix = f"pairwise_cmp{comparison_idx}_"
-    try:
-        group = zarr.open_group(output, mode="r")
-    except Exception:  # noqa: BLE001 — a store with no group has no metrics.
-        return []
-    return sorted(
-        name[len(prefix) :]
-        for name in group.array_keys()
-        if name.startswith(prefix) and not name.endswith("_ci")
-    )
-
-
-def _json_scalar(value: Any) -> Any:
-    """Coerce a pandas/numpy scalar to a strict-JSON value.
-
-    Non-finite floats become ``None`` (``null``) — ``json.dumps`` would
-    otherwise emit the non-standard ``NaN`` / ``Infinity`` tokens that
-    the spec forbids in this sidecar.
-    """
-    if isinstance(value, (bool, str)):
-        return value
-    if isinstance(value, (int, np.integer)):
-        return int(value)
-    if isinstance(value, (float, np.floating)):
-        as_float = float(value)
-        return as_float if math.isfinite(as_float) else None
-    if value is None:
-        return None
-    return value
-
-
-def _frame_to_table(frame: Any) -> dict:
-    """Render an aggregate ``DataFrame`` as the spec's table shape.
-
-    ``{"columns": [index names..., data columns...], "records":
-    [{column: value}, ...]}`` — a flat record list with explicit column
-    names, no nested index tuples (SPEC-analysis-reader.md §
-    ``.q4r/ismn_aggregates.json`` payload).
-    """
-    columns = [str(name) for name in frame.index.names] + [str(c) for c in frame.columns]
-    records = []
-    for index_value, row in zip(frame.index, frame.to_numpy(), strict=True):
-        if not isinstance(index_value, tuple):
-            index_value = (index_value,)
-        values = [*index_value, *row]
-        records.append(
-            {column: _json_scalar(value) for column, value in zip(columns, values, strict=True)}
-        )
-    return {"columns": columns, "records": records}
-
-
-def _write_ismn_aggregates(
-    output: Path,
-    cfg: ConfigDict,
-    summary: NativeRunSummary,
-) -> Path | None:
-    """Pre-compute the ISMN re-bucketing tables into the result zarr.
-
-    Writes ``.q4r/ismn_aggregates.json`` — one ``comparisons[]`` entry per
-    ISMN-derived comparison, ``metrics[]`` ascending by name, and under
-    each metric exactly the kinds named in ``cfg.ismn_aggregate_by``.
-
-    Returns the sidecar path, or ``None`` when the config asks for no
-    aggregation or no comparison is ISMN-derived (SPEC-analysis-reader.md
-    § ISMN re-bucketing config: "This field has no effect on non-ISMN
-    comparisons").
-
-    The tables are produced by the *same* ``ResultReader`` methods users
-    call, so the sidecar and an interactive ``result.open()`` can never
-    disagree (pinned by
-    ``tests/analysis_reader/test_ismn_aggregates.py``).
-    """
-    if not cfg.ismn_aggregate_by:
-        return None
-    ismn_indices = _ismn_comparison_indices(cfg)
-    if not ismn_indices:
-        _LOGGER.info("no ISMN-derived comparison; skipping .q4r/ismn_aggregates.json")
-        return None
-
-    from next_qa4raster.analysis.reader import ResultReader  # noqa: PLC0415
-
-    reader = ResultReader(output, summary)
-    comparisons: list[dict] = []
-    for ci in ismn_indices:
-        metrics: list[dict] = []
-        for metric in _pairwise_metric_names(output, ci):
-            aggregates: dict[str, dict] = {}
-            for kind in cfg.ismn_aggregate_by:
-                frame = getattr(reader, f"aggregate_by_{kind}")(metric)
-                # The reader resolves the *lowest-index* ISMN comparison
-                # (its signature has no comparison argument, per the
-                # spec). Only emit a table when that resolution actually
-                # landed on this comparison; otherwise the numbers would
-                # describe a different dataset, which is worse than an
-                # omission.
-                if frame.attrs.get("comparison_index") != ci:
-                    _LOGGER.warning(
-                        "skipping ismn_aggregate_by=%r for comparison %d metric %r: "
-                        "the reader resolved the station table to comparison %r",
-                        kind,
-                        ci,
-                        metric,
-                        frame.attrs.get("comparison_index"),
-                    )
-                    continue
-                aggregates[kind] = _frame_to_table(frame)
-            if aggregates:
-                metrics.append({"metric": metric, "aggregates": aggregates})
-        if metrics:
-            comparisons.append(
-                {
-                    "index": ci,
-                    "short_name": cfg.comparisons[ci].short_name,
-                    "metrics": metrics,
-                }
-            )
-
-    if not comparisons:
-        return None
-
-    sidecar = output / _ISMN_AGGREGATES_RELPATH
-    sidecar.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"version": 1, "comparisons": comparisons}
-    tmp = sidecar.with_name(sidecar.name + ".tmp")
-    # ``sort_keys=True`` gives byte-identical output for identical inputs;
-    # every value is already strict-JSON (see ``_json_scalar``).
-    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, sidecar)
-    _LOGGER.info("wrote %s (%d comparison(s))", sidecar, len(comparisons))
-    return sidecar
 
 
 # ---------------------------------------------------------------------------

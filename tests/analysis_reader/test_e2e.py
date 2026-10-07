@@ -45,10 +45,28 @@ import numpy as np
 import pytest
 import zarr
 
-from next_qa4raster.analysis import ResultReader
 from next_qa4raster.config import parse_config
 from next_qa4raster.errors import ConfigError, PipelineError
 from next_qa4raster.pipeline import RunResult, run_validation
+
+# ADR-0050: `ResultReader` lives in `next_qa4raster_analysis`, a separate
+# distribution that does not depend on this one and is not depended on by
+# it. This file is the cross-package integration test — "the store this
+# pipeline writes is readable by the analysis package" — and it is the
+# only place that claim can be checked, because either package alone
+# cannot check it. `importorskip` rather than a hard dependency: the
+# pipeline's own suite must stay green without the sibling installed, and
+# a skipped integration test is honest about what it did not prove.
+#
+# The mirror-image gap is recorded on the analysis side: that
+# `write_ismn_aggregates` accepts a *pipeline-produced* store, which no
+# single-package test can assert. Filed in `tasks/todo.md`.
+ResultReader = pytest.importorskip(
+    "next_qa4raster_analysis", reason="ADR-0050: next_qa4raster_analysis not installed"
+).ResultReader
+write_ismn_aggregates = pytest.importorskip(
+    "next_qa4raster_analysis", reason="ADR-0050: next_qa4raster_analysis not installed"
+).write_ismn_aggregates
 
 
 def _has_native() -> bool:
@@ -179,17 +197,24 @@ def test_run_validation_writes_result_zarr_with_documented_schema(synthetic_pair
 
 
 @pytest.mark.skipif(not _has_native(), reason="_native extension not built")
-def test_run_validation_open_yields_a_working_reader(synthetic_pair, tmp_path: Path):
-    """``RunResult.open()`` returns a ``ResultReader`` whose
-    ``as_xarray`` and ``as_numpy`` work end-to-end against the
-    output zarr — the documented handoff from the orchestrator
-    to the analysis surface."""
+def test_run_validation_output_is_readable_by_the_analysis_package(synthetic_pair, tmp_path):
+    """A store the pipeline writes is readable by ``ResultReader``, whose
+    ``as_xarray`` and ``as_numpy`` work end-to-end — the documented
+    handoff from the orchestrator to the analysis surface.
+
+    ADR-0050 renamed this from ``test_run_validation_open_yields_a_
+    working_reader`` because ``RunResult.open()`` no longer exists: it was
+    the pipeline reaching back into the analysis surface, which is the
+    dependency the extraction removes. The handoff is now explicit —
+    construct the reader from the run's own output path and summary —
+    which is also the shape a real cross-package caller has.
+    """
     ref_path, cmp_path, _r, _c = synthetic_pair
     output = tmp_path / "result.zarr"
     cfg = _new_shape_config(ref_path, cmp_path, output)
     result = run_validation(cfg, output)
 
-    reader = result.open()
+    reader = ResultReader(result.output_zarr, result.summary)
     assert isinstance(reader, ResultReader)
     # The reader's as_numpy + as_xarray contracts hold.
     pearson = reader.as_numpy("pearson_r")
@@ -235,12 +260,14 @@ def test_run_validation_ismn_flow_writes_aggregates_and_reader_re_buckets(
     ismn_pipeline_inputs, tmp_path: Path
 ):
     """The full Task 44 vertical slice: a config with an ISMN-derived
-    comparison runs end-to-end, writes ``.q4r/ismn_aggregates.json``
-    (+ the ``inherits-from`` pointers), and the ``RunResult`` handle
-    re-buckets through the same provenance chain via
-    ``ResultReader.aggregate_by_*``.
+    comparison runs end-to-end, writes the ``inherits-from`` pointers,
+    and — via ``next_qa4raster_analysis.write_ismn_aggregates``, since
+    ADR-0050 — annotates the store with
+    ``.q4r/ismn_aggregates.json``, which the reader re-buckets through
+    the same provenance chain via ``aggregate_by_*``.
 
-    SPEC-analysis-reader.md § ISMN re-bucketing config; ADR-0032.
+    SPEC-analysis-reader.md § ISMN re-bucketing config; ADR-0032;
+    ADR-0050 (producer moved out of ``run_validation``).
     """
     output = tmp_path / "ismn_e2e.zarr"
     cfg = _ismn_shape_config(ismn_pipeline_inputs, output, ["station", "network", "pixel"])
@@ -251,7 +278,14 @@ def test_run_validation_ismn_flow_writes_aggregates_and_reader_re_buckets(
     assert result.summary.n_pixels == 6
     assert result.summary.ok_pixels == 6
 
-    sidecar = json.loads((output / ".q4r" / "ismn_aggregates.json").read_text(encoding="utf-8"))
+    # The pointers are the pipeline's job and it must still do it — they
+    # are how the sidecar writer finds the station table two hops down.
+    assert (output / ".q4r" / "inherits-from" / "comparison_00.txt").is_file()
+
+    sidecar_path = write_ismn_aggregates(
+        output, cfg["ismn_aggregate_by"], short_names={0: "ismn_header"}, summary=result.summary
+    )
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
     assert sidecar["version"] == 1
     assert sidecar["comparisons"][0]["short_name"] == "ismn_header"
     assert {m["metric"] for m in sidecar["comparisons"][0]["metrics"]} == {
@@ -260,7 +294,7 @@ def test_run_validation_ismn_flow_writes_aggregates_and_reader_re_buckets(
         "rmsd",
     }
 
-    reader = result.open()
+    reader = ResultReader(result.output_zarr, result.summary)
     station = reader.aggregate_by_station("pearson_r")
     network = reader.aggregate_by_network("pearson_r")
     pixel = reader.aggregate_by_pixel("pearson_r")
@@ -285,14 +319,20 @@ def test_run_validation_ismn_flow_writes_aggregates_and_reader_re_buckets(
 def test_ismn_aggregate_by_config_selects_the_precomputed_kinds(
     ismn_pipeline_inputs, tmp_path: Path
 ):
-    """``ismn_aggregate_by`` controls which aggregates
-    ``run_validation`` pre-computes (SPEC § ISMN re-bucketing
-    config)."""
+    """``aggregate_by`` controls which aggregates
+    ``write_ismn_aggregates`` pre-computes (SPEC § ISMN re-bucketing
+    config). Before ADR-0050 this was ``run_validation`` reading
+    ``ismn_aggregate_by`` off the config; the config field still records
+    the request, but the computation is now an explicit call.
+    """
     output = tmp_path / "ismn_pixel_only.zarr"
     cfg = _ismn_shape_config(ismn_pipeline_inputs, output, ["pixel"])
-    run_validation(cfg, output)
+    result = run_validation(cfg, output)
 
-    sidecar = json.loads((output / ".q4r" / "ismn_aggregates.json").read_text(encoding="utf-8"))
+    sidecar_path = write_ismn_aggregates(
+        output, cfg["ismn_aggregate_by"], short_names={0: "ismn_header"}, summary=result.summary
+    )
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
     for entry in sidecar["comparisons"][0]["metrics"]:
         assert set(entry["aggregates"]) == {"pixel"}
 

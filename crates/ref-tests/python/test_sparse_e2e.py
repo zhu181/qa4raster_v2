@@ -926,14 +926,21 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
         ),
     )
 
-    # --- Stage 8: run_validation writes the ISMN aggregates sidecar ---
-    # Task 45 acceptance criterion 4, on the sparse form: driving the
-    # user-facing orchestration function (not the raw kernel) must
-    # produce `.q4r/ismn_aggregates.json` + the `inherits-from`
-    # pointers, and the sidecar's station table must be the one the
-    # reader itself re-buckets (SPEC-analysis-reader.md § ISMN
-    # re-bucketing config; ADR-0032 locates the station table through
-    # the `inherits-from` chain instead of copying it).
+    # --- Stage 8: the ISMN aggregates sidecar, post ADR-0050 ---
+    # Task 45 acceptance criterion 4, on the sparse form. The shape of
+    # the assertion is unchanged: driving the user-facing orchestration
+    # function must yield a store whose station table is the one the
+    # reader re-buckets (SPEC-analysis-reader.md § ISMN re-bucketing
+    # config; ADR-0032 locates the station table through the
+    # `inherits-from` chain instead of copying it).
+    #
+    # What ADR-0050 changed is *who* writes the sidecar. `run_validation`
+    # no longer does — producing the tables required `ResultReader`, and
+    # that back-edge would have survived extracting the reader into
+    # `next_qa4raster_analysis`. So this gate now runs the pipeline and
+    # the analysis package in sequence, which is also the only place the
+    # seam between them ("a pipeline-produced store is a store the
+    # analysis package can annotate") can be checked at all.
     orchestrated = tmp_path / "orchestrated_sparse.zarr"
     orchestrated_result = run_validation(
         {
@@ -955,12 +962,34 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
         },
         orchestrated,
     )
+
+    # The pipeline must NOT write it any more — that absence is the
+    # contract ADR-0050 bought, and asserting only the positive case
+    # would let a regression reintroduce the dependency silently.
     aggregates_path = orchestrated / ".q4r" / "ismn_aggregates.json"
-    assert aggregates_path.exists(), (
-        "run_validation did not write .q4r/ismn_aggregates.json for an "
-        "ISMN-derived comparison — SPEC-analysis-reader.md § ISMN "
-        "re-bucketing config (Task 45 acceptance criterion 4)."
+    assert not aggregates_path.exists(), (
+        "run_validation wrote .q4r/ismn_aggregates.json — the producer moved "
+        "to next_qa4raster_analysis.write_ismn_aggregates per ADR-0050, and "
+        "reintroducing it here re-creates the pipeline -> analysis dependency."
     )
+
+    analysis = pytest.importorskip(
+        "next_qa4raster_analysis",
+        reason="ADR-0050: next_qa4raster_analysis not installed; "
+        "the post-hoc sidecar producer cannot be exercised",
+    )
+    aggregates_path = analysis.write_ismn_aggregates(
+        orchestrated,
+        ["station", "pixel"],
+        short_names={0: "ismn"},
+        summary=orchestrated_result.summary,
+    )
+    assert aggregates_path is not None, (
+        "write_ismn_aggregates wrote nothing for an ISMN-derived comparison "
+        "on the sparse form — SPEC-analysis-reader.md § ISMN re-bucketing "
+        "config (Task 45 acceptance criterion 4)."
+    )
+
     aggregates = json.loads(aggregates_path.read_text(encoding="utf-8"))
     assert aggregates["version"] == 1
     assert [c["index"] for c in aggregates["comparisons"]] == [0]
@@ -969,7 +998,9 @@ def test_sparse_e2e_pipeline_full_round_trip(tmp_path):
     for entry in metrics:
         assert set(entry["aggregates"]) == {"station", "pixel"}, entry
     station_sidecar = metrics[0]["aggregates"]["station"]
-    station_frame = orchestrated_result.open().aggregate_by_station(metrics[0]["metric"])
+    station_frame = analysis.ResultReader(
+        orchestrated, orchestrated_result.summary
+    ).aggregate_by_station(metrics[0]["metric"])
     assert station_sidecar["columns"] == [
         "land_pixel_id",
         "network",

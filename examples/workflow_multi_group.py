@@ -199,12 +199,20 @@ def main() -> None:
 
     print("\n=== Post-run analysis: pixel-subset selection via ResultReader ===")
 
-    # The run_validation RunResult handle also has an `.open()` shortcut,
-    # but we already wrote to disk, so we re-open via ResultReader.
-    from next_qa4raster.analysis import ResultReader
+    # ADR-0050: reading a result store is a *separate distribution* now.
+    # `next_qa4raster` produces the store; `next_qa4raster_analysis` reads
+    # it. Neither depends on the other, so both must be installed to run
+    # this example end to end:
+    #
+    #     pip install next_qa4raster next_qa4raster_analysis
+    #
+    # The two communicate only through the result zarr on disk. Note also
+    # that `RunResult.open()` is gone — it was the pipeline reaching back
+    # into the analysis surface, so you construct the reader yourself.
+    from next_qa4raster_analysis import ResultReader
 
-    reader_a = result_a.open()
-    reader_b = result_b.open()
+    reader_a = ResultReader(result_a.output_zarr, result_a.summary)
+    reader_b = ResultReader(result_b.output_zarr, result_b.summary)
 
     ds_a = reader_a.as_xarray()
     ds_b = reader_b.as_xarray()

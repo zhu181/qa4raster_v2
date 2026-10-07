@@ -14904,3 +14904,49 @@ on any of the five `_qa` stores.
 metrics, so this cannot regress into the inventory unnoticed.
 
 ---
+
+## Phase 9 — ADR-0050 follow-on
+
+- [ ] **Task 141 [PENDING]** — record comparison identity + `ismn_aggregate_by`
+      in `.q4r/run.json` so the ISMN aggregates sidecar is reproducible from the
+      result store alone.
+
+  **Why:** ADR-0050 moved the sidecar producer (`write_ismn_aggregates`) out of
+  `run_validation` and into `next_qa4raster_analysis`, so the pipeline no longer
+  depends on the analysis surface. The payload still carries a `short_name` per
+  comparison, and the store cannot supply it: `run.json` records only
+  `run_id`, `n_pixels`, `ok_pixels`, `error_pixels`, `n_pixels_with_any_metric`,
+  `duration_seconds`. That metadata lived in the pipeline `ConfigDict`.
+
+  Until this lands, `write_ismn_aggregates` takes `short_names=` from the caller,
+  and the sidecar is **not** reproducible from the store alone — which undercuts
+  the reason for making it post-hoc in the first place.
+
+  **Ask first.** `run.json` is written by the Rust kernel and pinned in
+  `SPEC-rust-core.md` § and `SPEC-pyo3-bindings.md` § — adding fields is a
+  `pub` surface change touching Rust, per AGENTS.md.
+
+  **Deliberately not done inside the extraction.** The sidecar had never been
+  produced by any store on disk (2026-10-07: zero `*_qa.zarr` carried
+  `.q4r/ismn_aggregates.json`), so its only evidence was synthetic fixtures.
+  Extending a kernel-owned spec to serve an unexercised path is the wrong order
+  of operations; file it first, then measure.
+
+- [ ] **Task 142 [PENDING]** — rename `tests/analysis_reader/`.
+
+  After ADR-0050 the directory holds `test_config.py`, `test_e2e.py`,
+  `test_ismn_aggregates.py` and `test_cli.py` — none of which test the reader,
+  which now lives in `next_qa4raster_analysis`. The name is wrong.
+
+  Deferred rather than done inside the move commit so the extraction diff stays
+  reviewable as *movement*; a rename mixed into it would be easy to miss and
+  easy to revert by accident.
+
+- [ ] **Task 143 [PENDING]** — cross-package CI for the ADR-0050 seam.
+
+  `crates/ref-tests/python/test_sparse_e2e.py` now runs the pipeline and then
+  `write_ismn_aggregates`, which is the only place the seam between the two
+  packages is asserted. It uses `pytest.importorskip`, so CI that has not
+  installed `next_qa4raster_analysis` silently loses that coverage rather than
+  failing. Pin an explicit CI job that installs both and fails when the
+  sibling is absent.
