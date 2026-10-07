@@ -161,7 +161,7 @@ has 8 079 sensor rows but only ~3 100 stations, and every sensor at a
 station shares that station's soil. Fitting on sensor rows would treat
 ~3 correlated copies of each station as independent evidence.
 
-### Panel 5 result [2026-10-07]
+### Panel 5 RESOLVED 2026-10-07 — five features, not eight
 
     6,334 station-years across 1,773 stations, 5 features
     10-degree spatial blocks, 5 folds
@@ -381,6 +381,81 @@ neither may +0.350 be quoted as NSMC's typical skill.
 metrics are computed over 2017–2021 rather than a week, so they are not
 exposed to this. Panel 5 additionally needs the metadata features
 assembled from `python_metadata/*.csv`, which has not been started.
+
+### Panel 2 RESOLVED 2026-10-07 — it was never blocked, and the brief's
+### 2002-2024 window is not reachable
+
+An earlier assessment called panel 2 blocked for want of a full-length
+validation. That was wrong. The record is already on disk:
+
+    nsmc_vs_ismn_{2010..2024}     15 years, 8 079 sensor rows each
+    fy3b_vs_ismn_{2011..2018}      8 years
+    fy3c_vs_ismn_{2014..2019}      6 years
+    fy3d_vs_ismn_{2018..2023}      6 years   -> FY-3 union 2011-2023
+
+**The 2002 in the brief cannot be reached, and not because NSMC is
+missing it.** NSMC has 23 years in the archive (`F:/DATA/archive/nsmc/
+nsmc_2002.zarr` .. `_2024`). The limit is at the other two ends:
+
+    NSMC archive          2002-2024
+    NSMC converted zarr   2010-2024   <- conversion stops at 2010
+    ISMN converted        2010-2024   <- reference stops at 2010
+
+A validation needs all three; the intersection is 2010-2024. Converting
+the 2002-2009 NSMC archive is a real option and is deliberately not
+taken — those years predate SMAP and the current ISMN release, so adding
+them would change what the panel says rather than extend it. The figure
+prints the window it covered and names the one the brief asked for.
+
+**NSMC vs ISMN, median r by year** (all 15 years, ~2 000-3 000 scorable
+sensors each):
+
+    2010 .513  2011 .494  2012 .325  2013 .426  2014 .459
+    2015 .438  2016 .497  2017 .508  2018 .490  2019 .490
+    2020 .533  2021 .485  2022 .509  2023 .422  2024 .358
+
+Broadly flat around +0.49 with two dips, 2012 (.325) and 2024 (.358).
+
+### FY-3 is three instruments, and plotting them separately found a bad
+### input store
+
+FY-3B 2011-2018, FY-3C 2014-2019, FY-3D 2018-2023. Pooling them would
+draw one smooth line through two instrument changes, which is the kind
+of artefact that makes a validation figure unfalsifiable. Plotted
+separately, the overlaps become a check -- same year, same ISMN stations,
+different instrument:
+
+    year   spread between platforms
+    2014   0.005
+    2015   0.110   <- 5x the median
+    2016   0.013
+    2017   0.001
+    2018   0.034   (three-way)
+    2019   0.044
+
+Median spread 0.023. **2015 is the outlier, and it is FY-3C's input,
+not an instrument difference.** FY-3C is worse on *every* metric that
+year, not only the one being plotted:
+
+                   FY-3B 2015   FY-3C 2015
+      pearson_r        +0.392      +0.282
+      spearman_r       +0.377      +0.359
+      ubrmsd            0.0513      0.0613
+      rmsd              0.0971      0.1048
+      bias             -0.0044     -0.0118
+
+whereas 2014, 2016 and 2017 agree closely on all five. A uniform
+degradation across correlation, uRMSD, RMSD and bias at once is what a
+damaged or mis-parsed input looks like; a real instrument difference
+would not move all four in step. The panel prints this as a FLAG
+rather than plotting 2015 as if it were a finding.
+
+**Open item:** `fy3c_mwri_2015.zarr` needs checking against its source
+before panel 2 is used. This is the first defect this figure work has
+found in a store that predates it, and it was found by plotting the
+platforms separately rather than pooled — which is the argument for
+doing that.
+
 
 **Two of my own measurement errors are worth recording, because both pointed
 at a nonexistent problem.** First, the earlier draft compared only array names

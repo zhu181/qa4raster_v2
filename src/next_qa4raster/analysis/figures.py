@@ -281,6 +281,83 @@ def grouped_metric_bars(
     return ax
 
 
+def time_series(
+    frame,
+    *,
+    x_col: str,
+    value_col: str,
+    group_col: str | None = None,
+    title: str,
+    xlabel: str,
+    ylabel: str,
+    figsize: tuple[float, float] = DEFAULT_FIGSIZE,
+    show_iqr: bool = True,
+    show_n: bool = True,
+    ax: plt.Axes | None = None,
+) -> plt.Axes:
+    """Median-over-time line with an interquartile band and per-year n.
+
+    A median with its IQR rather than a mean: these are per-sensor or
+    per-station correlations, whose distribution is not symmetric and
+    whose tails are the sparse stations, so an average line would be
+    describing a value most of the distribution never takes.
+
+    ``show_n`` prints the finite count at each point. A year whose n
+    collapses is a year whose median is not comparable to its
+    neighbours, and the number is the only way a reader can see that
+    from the line.
+    """
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize)
+    frame = frame.copy()
+    frame["_v"] = pd.to_numeric(frame[value_col], errors="coerce")
+    frame = frame[np.isfinite(frame["_v"])]
+
+    groups = [(None, _SERIES_COLOURS[0])]
+    if group_col is not None:
+        groups = list(frame[group_col].dropna().unique())
+        groups = [(g, _SERIES_COLOURS[i % len(_SERIES_COLOURS)]) for i, g in enumerate(groups)]
+
+    for group, colour in groups:
+        block = frame if group is None else frame[frame[group_col] == group]
+        if block.empty:
+            continue
+        stats = (
+            block.groupby(x_col)["_v"]
+            .agg(["median", lambda s: s.quantile(0.25), lambda s: s.quantile(0.75), "size"])
+            .sort_index()
+        )
+        x = stats.index.to_numpy()
+        median = stats["median"].to_numpy(dtype=np.float64)
+        lo = stats["<lambda_0>"].to_numpy(dtype=np.float64)
+        hi = stats["<lambda_1>"].to_numpy(dtype=np.float64)
+        n = stats["size"].to_numpy()
+
+        label = f"{group}  (n={n[0]:,}-{n[-1]:,})" if group is not None else None
+        if show_iqr:
+            ax.fill_between(x, lo, hi, color=colour, alpha=0.18, linewidth=0)
+        ax.plot(x, median, color=colour, marker="o", ms=3.5, lw=1.6, label=label)
+        if show_n:
+            for xi, ni in zip(x, n, strict=True):
+                ax.annotate(
+                    f"{int(ni):,}",
+                    (xi, lo[np.flatnonzero(x == xi)[0]]),
+                    textcoords="offset points",
+                    xytext=(0, -11),
+                    ha="center",
+                    fontsize=6,
+                    color=colour,
+                )
+
+    ax.set_title(title)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.grid(alpha=0.25)
+    if group_col is not None:
+        ax.legend(fontsize=8, frameon=False)
+    return ax
+
+
 def finish(
     ax: plt.Axes,
     *,
