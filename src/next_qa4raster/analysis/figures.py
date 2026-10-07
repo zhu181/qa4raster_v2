@@ -333,15 +333,36 @@ def time_series(
         hi = stats["<lambda_1>"].to_numpy(dtype=np.float64)
         n = stats["size"].to_numpy()
 
+        # Break the line where a period is absent rather than joining
+        # across it. A series that skips 2015 and runs 2014 -> 2016 would
+        # otherwise draw a straight segment through the gap, and a reader
+        # sees a measurement there that does not exist. This matters here
+        # specifically: FY-3C has no 2015 because the product is missing
+        # June of that year, and the line must show that.
+        if x.size > 1 and np.issubdtype(x.dtype, np.integer):
+            full = np.arange(x.min(), x.max() + 1)
+            if full.size > x.size:
+                missing = np.setdiff1d(full, x)
+                x = np.concatenate([x, missing])
+                order = np.argsort(x)
+                x = x[order]
+                median = np.concatenate([median, np.full(missing.size, np.nan)])[order]
+                lo = np.concatenate([lo, np.full(missing.size, np.nan)])[order]
+                hi = np.concatenate([hi, np.full(missing.size, np.nan)])[order]
+                n = np.concatenate([n, np.zeros(missing.size)])[order]
+
         label = f"{group}  (n={n[0]:,}-{n[-1]:,})" if group is not None else None
         if show_iqr:
             ax.fill_between(x, lo, hi, color=colour, alpha=0.18, linewidth=0)
         ax.plot(x, median, color=colour, marker="o", ms=3.5, lw=1.6, label=label)
         if show_n:
-            for xi, ni in zip(x, n, strict=True):
+            for xi, ni, li in zip(x, n, lo, strict=True):
+                if ni == 0 or not np.isfinite(li):
+                    # A gap marker, not a year with nothing in it.
+                    continue
                 ax.annotate(
                     f"{int(ni):,}",
-                    (xi, lo[np.flatnonzero(x == xi)[0]]),
+                    (xi, li),
                     textcoords="offset points",
                     xytext=(0, -11),
                     ha="center",

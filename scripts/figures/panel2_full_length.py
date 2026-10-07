@@ -30,6 +30,16 @@ and FY-3D across 2018-2019 -- both are drawn, so the overlap itself
 becomes a check: two instruments over the same year and stations should
 land on each other, and if they do not, that is worth knowing.
 
+**FY-3C 2015 is excluded and its line breaks at 2015.** The FY-3C 2015
+product is missing 2015-05-30 to 2015-07-10 -- all of June -- and the
+gap is in the source archive, not in the conversion. The data is
+confirmed unavailable upstream, so this is a settled property of the
+record rather than a caveat. The panel gates every platform-year on the
+time axis of its own input store, because a result store carries per-row
+metrics and no time axis and a count of 324 steps spanning January to
+December looks complete right up until the axis is read. FY-3B still
+covers 2015, so the FY-3 union remains gapless at 2011-2023.
+
 **The n is on the figure.** Every point carries its finite count,
 because a year whose scorable set collapses to a few dozen stations has
 a median that is not comparable to its neighbours, and the line alone
@@ -170,6 +180,7 @@ def main() -> int:
         print(f"    {len(dropped)} platform-year(s) excluded. The gap is in the source archive,")
         print("    not the conversion: the converted store has the same steps and the same gap,")
         print("    so re-running the conversion would reproduce it exactly.")
+        print("    CONFIRMED UNAVAILABLE upstream and excluded from the paper.")
     print()
 
     fy3_all = pd.concat(fy3_blocks, ignore_index=True)

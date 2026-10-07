@@ -539,9 +539,22 @@ variation; 0.110 over identical stations is not. Both conditions are
 required, and the panel now prints "no FLAG" explicitly rather than
 saying nothing.
 
-**This is a question for the data provider:** is a complete FY-3C 2015
-available? If not, FY-3C's record is 2014, 2016–2019 and the paper
-should say the 2015 gap is in the product.
+**CONFIRMED 2026-10-07 — the data does not exist, and the paper will not
+use FY-3C 2015.** The user's decision, after being shown the 41-day gap:
+FY-3C 2015 is unavailable upstream and is not to be used. So this is not
+an open investigation that might resolve favourably; it is a settled
+constraint on the record, and the paper should state the gap as a
+property of the product rather than as a caveat on the analysis.
+
+What that means concretely:
+
+- **FY-3C's record is 2014, 2016–2019** (5 platform-years), not 2014–2019.
+- **The FY-3 union is still 2011–2023 with no missing year**, because
+  FY-3B covers 2015. Nothing in the panel's stated window changes.
+- **Panel 2's line for FY-3C breaks at 2015** rather than running 2014
+  straight to 2016. `time_series` now inserts explicit gaps so a missing
+  period cannot be drawn as an interpolated segment — a reader would
+  otherwise see a measurement where the product has none.
 
 
 
