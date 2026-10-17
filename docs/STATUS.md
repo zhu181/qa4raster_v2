@@ -1,45 +1,78 @@
 # Status — `next_qa4raster`
 
 > Single-page snapshot of where the project sits at this commit.
-> For task-level progress, see `tasks/todo.md`. For release
-> notes, see `CHANGELOG.md`. For design rationale, see
-> `docs/decisions/`.
+> For open work, see [`.scratch/open-work/spec.md`](../.scratch/open-work/spec.md)
+> (13 tickets). For the full task history, see `tasks/todo.md`. For release
+> notes, see `CHANGELOG.md`. For design rationale, see `docs/decisions/`.
 
-**Snapshot (updated 2026-10-05):** v1 is ready to ship. All **118**
-implementation tasks in `tasks/todo.md` are `[DONE]` across Phases 1–11;
-four remain open (Tasks 89, 97, 102, 121 — see § Open work) and Task 131
-(SMAP store build) is complete pending human review. Test suites pass
-locally on Windows; the Linux CI row is owned by the GitHub Actions
-matrix. The release workflow (`.github/workflows/release.yml`) is in
-place; the only manual owner-side step before the first tag is the PyPI
-trusted-publisher configuration.
+## ⚠ Read this first: `F:` is not attached (observed 2026-10-17)
+
+`F:` is **absent from this machine** — not a volume, no `subst` entry, no
+network mapping. The data has not been relocated to `D:` or `E:`.
+
+Every preset, script and ticket that touches real data still names
+`F:\DATA\…`, so **the campaign, the archive and the figure work are all
+currently unreachable.** Four of the 13 open tickets (01, 02, 12, 13) are
+blocked on this and cannot start until `F:` is attached.
+
+**This file contradicts the ledger on what was lost, and both claims are
+dated 2026-10-05:**
+
+| Source | Claim |
+| --- | --- |
+| this file, below | `F:\DATA\smap` was **removed**; the QA stores are "unregenerable today", a terminal artefact |
+| `tasks/todo.md` § Checkpoint I | SMAP's 1 114 GiB of raw granules **"do still exist"** |
+| `tasks/todo.md` § Task 131 | `F:` present with 1 506 GiB free (2026-09-26 sizing run) |
+
+**One of these is wrong and the direction matters.** If the SMAP raw is
+gone, the 8.03 GiB of QA stores are terminal and Checkpoint I closes on a
+loss record rather than a verification. Resolve this by attaching `F:` and
+looking — not by choosing the more convenient source.
+
+One fact is consistent across every source: **`F:/DATA/数据集` (raw NSMC +
+FY-3) was retired deliberately**, with the ~52 GiB archive
+(`archive_format_version: 1`) as its successor.
+
+---
+
+**Snapshot (last full review 2026-10-05; open-work index rebuilt
+2026-10-17):** v1 is ready to ship, pending the manual PyPI
+trusted-publisher configuration + first tagged release. Phases 1–11 are
+complete: `tasks/todo.md` holds **144 task headings**, 135 carrying a
+`[DONE]`/`[RESOLVED]` marker, 7 open, 3 unmarked (83, 90, 91 — implemented
+per `SPEC-convert.md` revs J/K but never marked, so treat 135 as a floor).
+The 13 open items are indexed in [`.scratch/open-work/`](../.scratch/open-work/).
 
 > **Phase 8 is DONE, not "in flight".** `align` rev C (spatial identity
-> resolution, ADR-0036) landed and **all four
-> `examples/from_F_DATA` validate presets now run** — the
+> resolution, ADR-0036) landed and the `examples/from_F_DATA` validate
+> presets run — the
 > `ValueError: Reference and comparison must share the same lat grid`
 > that previously blocked every ISMN point-reference pairing is gone.
 > Satellite × ISMN, satellite × satellite pairwise, and triple
-> collocation all produce real metrics. The 2026-09-25 note saying these
-> presets "fail at the first pair" is **obsolete**; this line supersedes
-> it. Design: `specs/SPEC-align.md` rev C +
+> collocation all produce real metrics. There are now **7 convert + 7
+> validate** presets in that directory; Tasks 63–64 re-windowed the ones
+> Phase 8 unblocked, and Tasks 100/101 re-windowed the rest onto
+> growing-season windows with measured non-zero scores (24/56, 26/56,
+> 10/56). The 2026-09-25 note saying these presets "fail at the first
+> pair" is **obsolete**; this line supersedes it. Design:
+> `specs/SPEC-align.md` rev C +
 > `docs/decisions/0036-align-spatial-identity-resolution.md`.
 
-> **SMAP is converted and in the campaign's corner.** 20 quarterly QA
+> **SMAP was converted and is in the campaign's corner.** 20 quarterly QA
 > stores (8.03 GiB) + a static store were built from the real 1 114 GiB
 > of SMAP granules and validated end-to-end (NSMC vs SMAP AM/PM, 2017
-> W01). SMAP is **not yet in the `tools/archive` pipeline** (adding it
-> needs a `hdf5_ease` decoder, a `smap.py` product module, and a second
-> grid kind — an "ask first" item per `SPEC-archive.md` § 639). See
+> W01). SMAP is **not** in the `tools/archive` pipeline (adding it needs a
+> `hdf5_ease` decoder, a `smap.py` product module, and a second grid kind
+> — an "ask first" item per `SPEC-archive.md`). See
 > `tasks/review-open-work.md`.
 >
-> ⚠️ **The SMAP raw is gone (observed 2026-10-05).** `F:\DATA\smap` no
-> longer exists. The 8.03 GiB of QA stores under `F:\DATA\smap_qa_stores`
-> (and the 49 quarterly copies in `tasks/_task131_stores/`) are
-> therefore **unregenerable today** — not "unregenerable once the raw is
-> removed", which is what the retention note below used to say. This
-> also cost the shape ② 2017 campaign year; see
-> `presets/validate/shape2/README.md` § "2017 cannot be re-run".
+> ⚠️ **This block previously claimed the SMAP raw was deleted on 2026-10-05
+> and that the 8.03 GiB of stores were "unregenerable today".
+> `tasks/todo.md` § Checkpoint I contradicts it for the same date, and
+> `F:` is now absent entirely — see the warning at the top of this file.
+> The deletion claim is downgraded to an *unresolved* record, not a
+> finding.** Ticket 01 must establish what actually exists on disk before
+> anyone plans a rebuild.
 
 
 **Read this before trusting any test count below:** the per-metric
@@ -80,32 +113,46 @@ the architectural decisions are in
 [`docs/decisions/`](decisions/README.md); the contracts are in
 [`specs/SPEC.md`](../specs/SPEC.md).
 
-## Open work (tracked in `tasks/todo.md`, reviewed and closed out 2026-10-05)
+## Open work (tracked in `.scratch/open-work/`, re-indexed 2026-10-17)
 
-Full review with measurements in
-[`tasks/review-open-work.md`](../tasks/review-open-work.md); the
-closing dispositions are in its § "Dispositions after the closing pass".
+**13 tickets, `01`–`13`, one file per ticket**, extracted from
+`tasks/todo.md` so the frontier is legible without reading a 15 000-line
+file. The ledger remains the record of all 144 tasks and their history;
+nothing was deleted. Index: [`.scratch/open-work/spec.md`](../.scratch/open-work/spec.md).
+Full review with measurements:
+[`tasks/review-open-work.md`](../tasks/review-open-work.md).
 
-- **Task 89** (campaign summary) — **`[DONE]`**. All eight criteria met;
-  suites re-verified green (469 root / 545 convert).
-- **Task 97** (`VARIABLE_CODES`) — still `[PENDING]`, genuinely blocked
-  on an external reference for `sweq`/`tsf`/`su`. Premise re-measured
-  and exact (492/127/73 files).
-- **Task 102** (NSMC year-by-year) — **stays `[IN-PROGRESS]`**. All 15
-  stores built and each day count agrees with `years.csv` (15/15), but
-  two of four criteria are unmet: per-year peak RSS is recorded for 2010
-  only, and "matches the source `.img` count" is no longer verifiable
-  because the source is retired. Closing it with those caveats is the
-  owner's call.
-- **Task 121** (mid-series gap years) — **stays `[IN-PROGRESS]`**, and
-  for a substantive reason. The three in-scope years are converted and
-  validated, but the task's defining criterion — *"no hole in the
-  middle"* — **fails for all three**: each store is still missing
-  exactly the interior run the task set out to fill (2021-11-17..18,
-  2015-05-31..07-10, 2018-03-25..31). The cause is the source, not the
-  conversion: the archive itself is short those days, and the raw that
-  would supply them is retired. Accept as gap-year conversions, or
-  re-scope — owner's call.
+| # | Was | Ticket | Status |
+|---|-----|--------|--------|
+| 01 | Task 131 | Build and verify the SMAP QA and static stores | blocked on `F:` |
+| 02 | Task 137 | Re-run the Task 116 end-to-end parity check | blocked on `F:` |
+| 03 | Task 97 | `VARIABLE_CODES` incomplete vs the real ISMN archive | `ready-for-agent` |
+| 04 | Task 141 | Record comparison identity in `run.json` | `needs-triage` — ask-first gate |
+| 05 | Task 142 | Rename `tests/analysis_reader/` | `ready-for-agent` |
+| 06 | Task 143 | Cross-package CI for the ADR-0050 seam | `ready-for-agent` |
+| 07 | Task 102 | NSMC year-by-year disposition | `ready-for-human` |
+| 08 | Task 121 | Mid-series gap-years disposition | `ready-for-human` |
+| 09 | Task 135 | Canonical `chunk_hint_pixels` per FY-3 | `ready-for-human` |
+| 10 | Task 88 | Campaign execution disposition | `ready-for-human` |
+| 11 | Checkpoint F | Spike verdict — superseded, close or restate | `ready-for-human` |
+| 12 | Checkpoint D | Phase 11 complete — needs 01 | blocked |
+| 13 | Checkpoint I | Phase 10 complete — needs 01 | blocked |
+
+Tasks 100 and 101 were **not** migrated: 101 is `[DONE]` and discharged
+100's residual `[PENDING]`.
+
+**Two disposition calls are genuinely the owner's**, and both turn on the
+same fact — the source no longer exists:
+
+- **Task 102** (ticket 07). All 15 NSMC year stores built, day counts agree
+  with `years.csv` (15/15). Two of four criteria unmet: per-year peak RSS is
+  recorded for 2010 only, and "matches the source `.img` count" is no
+  longer verifiable because the source is retired.
+- **Task 121** (ticket 08). The three in-scope years are converted and
+  validated, but the task's defining criterion — *"no hole in the middle"* —
+  **fails for all three**: each store is still missing exactly the interior
+  run the task set out to fill (2021-11-17..18, 2015-05-31..07-10,
+  2018-03-25..31). The cause is the source, not the conversion.
 
 **Data-retention decisions (owner-confirmed 2026-10-05).** Two standing
 decisions, recorded so they are not re-litigated:
@@ -119,11 +166,11 @@ decisions, recorded so they are not re-litigated:
    agreement remains.
 2. **SMAP will never enter `tools/archive`** — a scope decision, not a
    deferral. The 8.03 GiB of SMAP stores are a **terminal derived
-   artefact**. As of 2026-10-05 this is no longer hypothetical: the raw
-   granule directory `F:\DATA\smap` **has been removed**, so the stores
-   have no source and no regeneration path *today*. The surviving NSMC
-   / FY-3 raw (`F:\DATA\Data_separate_files_header_…`, 41.38 GiB) is a
-   different matter — see #1.
+   artefact**. ⚠️ **The supporting evidence is contested** — this entry says
+   `F:\DATA\smap` "has been removed", while `tasks/todo.md` § Checkpoint I
+   says its 1 114 GiB "do still exist", both dated 2026-10-05. The scope
+   decision stands either way; the *retention* claim underneath it does not
+   survive scrutiny. See the warning at the top of this file.
 
 These were **not symmetric** while both raws existed, and the asymmetry
 has now partly resolved against SMAP: NSMC/FY-3 lost its raw *with* an
@@ -189,32 +236,44 @@ source, different pixel population. The shape ② tcol table is kept as a
 labelled pre-migration baseline; the five shape ② years have not been
 re-run yet.
 
-## The NSMC/FY-3 half of the migration is blocked (2026-10-06)
+## The NSMC/FY-3 half of the migration was blocked — **that is fixed; one step remains**
 
 `F:\DATA\archive` holds 48 published slices covering every NSMC and FY-3
-year the campaign uses, and **none can feed a validate run yet**. Filed
-as Task 137 rather than fixed here.
+year the campaign uses. This section originally read "**none can feed a
+validate run yet**". **Both defects it listed are fixed** (commit
+`72ec05f`, ADR-0049):
 
-- `ArchiveReader.grid` builds `gpis` over the full 6 480 000-pixel cross
-  product but `lons`/`lats` over one axis each, and `select_gpis` zips
-  them with `strict=True` → `ValueError`. Reproduced by driving the real
-  convert CLI. Never caught: the parity script calls
-  `reader.coordinates()`, which is correct, and nothing else has run the
-  archive through `convert`.
-- More fundamentally, `regrid_target_grid` is implemented **only** in
-  `geo_raster_file`. Neither `ArchiveReader` nor the converter regrids.
-  Even with the first defect fixed, an archive convert emits a 0.1°
-  global 6 480 000-pixel store rather than the 1 608 531-pixel M09 land
-  grid every validate preset requires. `SPEC-archive.md:404` states the
-  regrid remains `convert`'s work and "the archive changes nothing about
-  it" — **the code does not match the spec.** Flagged rather than
-  silently resolved, per AGENTS.md.
+- `ArchiveReader.grid` built `gpis` over the full 6 480 000-pixel cross
+  product but `lons`/`lats` over one axis each, and `select_gpis` zipped
+  them with `strict=True` → `ValueError`. Fixed by restating grid selection
+  as *by description* — `reader.select(bbox)` solving index ranges
+  arithmetically — with `select_gpis` reduced to a one-line adapter.
+  `coordinates()` is now the load-bearing path, which is what avoids
+  materialising 6 480 000 Python floats per axis. `SPEC-convert.md` rev V.
+- `regrid_target_grid` was implemented only in `geo_raster_file`. The
+  archive reader now has it, reusing `grids.regrid.bilinear_regrid` rather
+  than a second implementation. **Verified bit-identical to the raw path**:
+  max abs difference `0.000e+00` over 59 994 finite values, NaN patterns
+  included.
 
-NSMC/FY-3 presets therefore stay on `F:/DATA/zarr/<prod>_<year>.zarr`.
-Those stores work; they are simply not yet rebuildable from the archive.
-Fixing this is a `pub` surface change either way (Option A extends one
-reader, Option B moves shared code and must keep existing outputs
-bit-identical), so it needs an owner decision.
+Two more surfaced during that work and are also closed: the archive's
+coordinates were half a source pixel off (`lat0` is a grid *edge*; a row's
+centre is `lat0 + (i + 0.5) * dlat` — this made rev V's bit-parity
+requirement unreachable *by construction*, not merely unmet), and two parity
+fixtures were **vacuous**: they handed both readers the same coordinate
+list, so `test_pixel_metadata_is_identical` compared the archive to itself.
+
+> ✅ **What remains** is one step — ticket **02**: re-run the Task 116
+> end-to-end parity check **on a written store**. Every component is
+> verified; the whole-pipeline comparison is not. It is on the critical path
+> for `docs/intent/nsmc-paper-figures.md` panel 2, and it is blocked on `F:`
+> (see the top of this file). If the raw NSMC/FY-3 is genuinely gone, that
+> changes what the check can prove — record that as a limitation rather than
+> reporting a weaker check as the same one.
+
+NSMC/FY-3 presets therefore still read `F:/DATA/zarr/<prod>_<year>.zarr`.
+Those stores work; they are not yet rebuildable from the archive, because
+the whole-pipeline check has not been re-run.
 
 > **A result zarr records only which build wrote it.** A kernel fix
 > changes code, not stores already on disk, and nothing in the pipeline
@@ -244,64 +303,74 @@ the pattern returns, for any dataset. The same test found **three
 content-conflicting pairs in the FY-3 family** — filed as Task 135, not
 fixed, because they describe already-built stores.
 
-> ⚠️ **`presets/` is git-ignored** (`.gitignore:74`, deliberately — the
-> configs carry absolute machine paths), so none of the above is durable
-> in git and CI cannot check it. This is also why the QA build's
-> definition was untracked to begin with. Measured while fixing the
-> preset tests: a fresh clone has zero presets, and the tracked
-> `test_smap_presets.py` was **failing 20 tests** against files that
-> were never there. That is now fixed (the list no longer contains
-> phantom entries and skips when empty), but the policy question — should
-> CI be able to check these presets, and where should the durable copy
-> live — is filed as Task 136 and is **not** decided here. Treat the 21
-> generated QA presets and the 7 repointed ones as living in this
-> working tree only.
+> ✅ **Superseded 2026-10-05 by ADR-0048: `presets/` is now TRACKED.** This
+> block previously said `presets/` was git-ignored and its contents "not
+> durable in git". That is no longer true. The configs carry absolute
+> machine paths and dataset ids, but "a path is not a secret" — a scan of
+> all 350 files found no credential, token or key, and excluding them made
+> a fresh clone fail 20 preset tests while putting 8.03 GiB of build
+> definition out of reach of `git clean -xdf`. The tree is tracked on the
+> `device-specific-presets` branch, `presets/DEVICE-SPECIFIC.md` states the
+> device-specificity in the tree itself, and the collision guard above runs
+> in CI. The measurement that motivated it is kept above because it still
+> describes a fresh clone on a different machine.
 
 
 ## What ships in v1
 
-All **eight** modules in the capability map are implemented and
-tested (`preprocess` was added as build order 5/8 by
+All **nine** module specs are approved and implemented. Eight live in this
+repository; `analysis-reader` shipped as a separate distribution
+(ADR-0050). `preprocess` was added as build order 5/8 by
 [ADR-0031](decisions/0031-regrid-in-convert-sparse-default-and-preprocess-module.md);
-the capability map grew from 7 to 8 modules):
+`archive` was added later by ADR-0045.
 
 | Module          | Where                                       | Status |
 |-----------------|---------------------------------------------|--------|
-| `rust-core`     | `crates/rust-core/`                          | DONE   |
-| `pyo3-bindings` | `crates/pyo3-bindings/`                      | DONE   |
-| `convert`       | `tools/convert/`                             | DONE   |
-| `align`         | `src/next_qa4raster/align/`                  | DONE   |
-| `preprocess`    | `src/next_qa4raster/preprocess/`             | DONE   |
-| `analysis-reader` | `src/next_qa4raster/` (analysis, config, pipeline) | DONE   |
-| `ref-tests`     | `crates/ref-tests/` + `crates/ref-tests/python/` | DONE   |
-| `dist`          | `.github/workflows/{ci,release}.yml`, `scripts/` | DONE   |
+| `convert`       | `tools/convert/`                             | DONE, **rev V** |
+| `archive`       | `tools/archive/`                             | DONE, rev A (ADR-0045) |
+| `rust-core`     | `crates/rust-core/`                          | DONE |
+| `pyo3-bindings` | `crates/pyo3-bindings/`                      | DONE |
+| `align`         | `src/next_qa4raster/align/`                  | DONE, rev C |
+| `preprocess`    | `src/next_qa4raster/preprocess/`             | DONE, rev C |
+| `ref-tests`     | `crates/ref-tests/` + `crates/ref-tests/python/` | DONE |
+| `dist`          | `.github/workflows/{ci,release}.yml`, `scripts/` | DONE |
+| `analysis-reader` | **`next_qa4raster_analysis`, external** (`D:/1_Sources/next_qa4raster_analysis`) | DONE — see ADR-0050 |
+
+The analysis reader has **no compiled extension** — its only import of
+`_native` is under `if TYPE_CHECKING:` — which is what lets a reader install
+it without a Rust toolchain. It depends on this repository's **output**, not
+its code. `specs/SPEC-analysis-reader.md` stays in this tree because it
+still pins the on-disk contract this repo produces.
 
 Each module's spec lives at `specs/SPEC-<id>.md`; each task
 that implemented it is documented in `tasks/todo.md` with
 acceptance criteria, verification steps, and implementation
-notes.
+notes; open work is tracked in `.scratch/open-work/issues/`.
 
 ## Test posture
 
-**Re-measured 2026-10-05 on Windows** against the current tree. The
-previous table (2026-09-25) is superseded. `pytest tests/` **includes**
-`tests/analysis_reader/` and `tests/scripts/`, so those rows are
-subsets, not additions. The root `testpaths` set is
-`tests/ + pyo3 + ref-tests/python + ref-tests/references`
-(329 + 43 + 27 + 70 = 469) — it is what CI's pytest steps sum to.
+**Re-measured 2026-10-17** by `--collect-only` against the current tree.
+The previous table (2026-10-05) said **469** root / **545** convert; both are
+now stale. The root drop is explained by ADR-0050, which moved the analysis
+surface out of this repo.
 
 | Suite                                                | Tests  | Note |
 |------------------------------------------------------|--------|------|
 | `cargo test --workspace --exclude pyo3-bindings`      | ~160 across binaries | Streaming RSS bounded; `pyo3-bindings` needs the Python DLL on `PATH` (see note below) |
-| `pytest tests/`                                       | 329    | align + nearest_indices + analysis_reader + scripts + preprocess |
+| `pytest tests/`                                       | 257    | align + preprocess + analysis_reader + scripts |
 | `pytest tests/align/`                                 | 123    | Includes the rev-C spatial-identity suite |
-| `pytest tests/analysis_reader/`                       | 131    | Subset of the 329 above |
-| `pytest tests/scripts/`                               | 5      | Subset of the 329 above |
+| `pytest tests/preprocess/`                            | 67     | |
+| `pytest tests/analysis_reader/`                       | 47     | **Was 131.** Down 84 after ADR-0050 moved the reader to `next_qa4raster_analysis`; what remains is the config/CLI/pipeline surface that stays here |
+| `pytest tests/scripts/`                               | 17     | |
+| `pytest tests/test_merge_equivalence.py`              | 3      | |
 | `pytest crates/pyo3-bindings/tests/`                  | 43     | One test per public surface element + concurrency smoke + error mapping |
 | `pytest crates/ref-tests/python/`                     | 27, no skips | Matching equivalence + schema compat + sparse e2e + pipeline e2e |
 | `pytest crates/ref-tests/references/tests/`           | 70     | Per-metric simpler-Python references, wired in by Task 55 |
-| `pytest tools/convert/tests/`                         | **545**| Runs locally: `uv run --directory tools/convert --no-sync pytest tests/`. Grew from 88 through the Phase 11 dtype/flag/pass/static/unreadable work |
-| **`uv run pytest` (root, `testpaths`)**               | **469**| 329 + 43 + 27 + 70. This is what CI's pytest steps sum to |
+| `pytest tools/convert/tests/`                         | **684**| **Was 545.** Runs locally: `uv run --directory tools/convert --no-sync pytest tests/` |
+| **`uv run pytest` (root, `testpaths`)**               | **397**| 257 + 43 + 27 + 70. This is what CI's pytest steps sum to |
+
+Both figures above are **collection counts**, not pass results — this pass
+measured `--collect-only`. Run the suites before quoting a green number.
 
 Local reproducer commands (Windows):
 
@@ -312,17 +381,18 @@ cargo clippy --workspace --exclude pyo3-bindings -D warnings
 cargo fmt --all --check
 
 # Python
-uv run pytest                                     # 469 tests (CI's set)
-uv run pytest tests/                              # 329
+uv run pytest                                     # 397 tests (CI's set)
+uv run pytest tests/                              # 257
 uv run pytest tests/align/                        # 123
+uv run pytest tests/preprocess/                   # 67
+uv run pytest tests/analysis_reader/              # 47
+uv run pytest tests/scripts/                      # 17
 uv run pytest crates/pyo3-bindings/tests/         # 43
 uv run pytest crates/ref-tests/python/            # 27
 uv run pytest crates/ref-tests/references/tests/  # 70
-uv run pytest tests/analysis_reader/              # 131
-uv run pytest tests/scripts/                      # 5
 
 # Separate tool with its own venv
-uv run --directory tools/convert --no-sync pytest tests/   # 545
+uv run --directory tools/convert --no-sync pytest tests/   # 684
 
 # Env-var contract
 python scripts/check_env_contract.py
@@ -451,20 +521,40 @@ are *not* bugs but design decisions worth being aware of:
 - **"What does each module do?"** —
   [`specs/SPEC.md`](../specs/SPEC.md) (capability map) +
   `specs/SPEC-<module-id>.md` (per-module contracts).
-- **"What's been done?"** — [`tasks/todo.md`](../tasks/todo.md)
-  + [`tasks/plan.md`](../tasks/plan.md).
+- **"What's been done?"** — [`tasks/todo.md`](../tasks/todo.md) (the full
+  ledger of 144 tasks) + [`tasks/plan.md`](../tasks/plan.md).
+- **"What's left to do?"** —
+  [`.scratch/open-work/spec.md`](../.scratch/open-work/spec.md) (13
+  tickets, the frontier, and what was *not* migrated and why).
+- **"How do agents work in this repo?"** —
+  [`docs/agents/`](../docs/agents/) (issue tracker, triage labels, domain
+  docs) + [`AGENTS.md`](../AGENTS.md) (the operating guide).
 - **"What's in this version?"** — [`CHANGELOG.md`](../CHANGELOG.md).
 - **"How do I run it?"** — [`README.md`](../README.md) (the
   install + quick-start) + [`examples/README.md`](../examples/README.md)
-  (five ready-to-edit validate configs).
-- **"How do agents work in this repo?"** —
-  [`AGENTS.md`](../AGENTS.md) (the operating guide).
+  (ready-to-edit validate configs).
 
 ## Multi-agent collaboration
 
 This repo is worked on by multiple agents in parallel (human
-session + delegated subagents on Phase 3+ modules). Per
-`AGENTS.md` § "Multi-agent collaboration protocol", every
-agent follows the same hand-off contract. The current
-status board is `tasks/todo.md`; every task heading carries
-`[DONE]` / `[IN-PROGRESS]` / `[ ]` and a one-line owner tag.
+session + delegated subagents). Per `AGENTS.md` § "Multi-agent
+collaboration protocol", every agent follows the same hand-off contract.
+
+**The status board for open work is `.scratch/open-work/issues/`** — one
+file per ticket, each carrying a `Status:` line
+(`needs-triage` / `needs-info` / `ready-for-agent` / `ready-for-human` /
+`wontfix`) and a one-line owner tag. `tasks/todo.md` remains the ledger of
+record for the 144 historical tasks. See
+[`docs/agents/issue-tracker.md`](agents/issue-tracker.md) and
+[`docs/agents/triage-labels.md`](agents/triage-labels.md).
+
+`needs-triage` is the one that binds to `AGENTS.md` § "Ask first": a ticket
+carrying an undischarged ask-first gate stays `needs-triage` until a human
+approves the design. Ticket 04 is the worked example.
+
+⚠️ **A status line is a claim, not a measurement.** Verify before relying
+on one — read the store, read the preset, run the suite.
+`tasks/review-open-work.md` is the standing audit, and both this file and
+the ledger's own header have been wrong about it. The test counts in § Test
+posture were re-measured on 2026-10-17 for exactly this reason, and had
+drifted by 72 tests.

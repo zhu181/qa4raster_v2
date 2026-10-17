@@ -4,13 +4,36 @@
 
 **What to build:** the SMAP L3 QA store for 2017–2021 as 20 quarterly stores, and the static store, both verified against the raw granules on `F:\DATA\smap`. This is the long pole of the open work: it gates checkpoints 12 and 13, and `F:` must not be retired before it closes.
 
-**Blocked by:** None (can start immediately).
+**Blocked by:** **`F:` must be attached.** See below.
 
-**Status:** ready-for-agent
+**Status:** ready-for-agent — but see the blocker. The ticket is specified and
+unblocked on paper; it cannot start until `F:` is back.
 
 **Specs:** `specs/SPEC-archive.md`, `specs/SPEC-convert.md` (rev U, rev V)
 **ADRs:** ADR-0031, ADR-0046
-**Requires:** `F:` to still exist (1 506 GiB free at the last check).
+
+## ⛔ Blocker: `F:` is not attached (observed 2026-10-17)
+
+`F:` is absent as a volume — no `subst` entry, no network mapping, and the
+data has not been relocated to `D:` or `E:`. Every convert preset and script
+for this work names `F:\DATA\smap`, so **none of this ticket can start until
+`F:` is attached.**
+
+The ledger's own precondition (`**Requires `F:` to still exist.** `F:` present
+(1 506 GiB free)`) dates from the 2026-09-26 sizing run and is now false.
+
+**The repo contradicts itself on whether the SMAP raw survived** — resolve
+before assuming either:
+
+| Source | Claim |
+| --- | --- |
+| `docs/STATUS.md` (2026-10-05) | "`F:\DATA\smap` **no longer exists** … the QA stores are unregenerable **today**" |
+| `tasks/todo.md` § Checkpoint I (2026-10-05) | "SMAP's 1 114 GiB of raw granules **do still exist** on `F:\DATA\smap`" |
+| Observed (2026-10-17) | `F:` not attached at all |
+
+Both accounts are dated the same day. **Do not treat the raw as gone, and do
+not treat it as safe** — attach `F:` and look. Then set this ticket's
+`Status:` accordingly and update the two stale sources.
 
 ## Restated acceptance criteria (2026-09-26, human decision)
 
@@ -51,13 +74,23 @@ human decision on 2026-09-26, and no quarterly store has been recorded as
 built in the ledger. Confirm which, if any, exist before starting — the
 ledger's `[IN-PROGRESS]` is a claim, not a measurement.
 
+**Note:** `docs/STATUS.md` records that 20 quarterly QA stores (8.03 GiB)
+plus a static store *were* built and validated end-to-end (NSMC vs SMAP
+AM/PM, 2017 W01), which contradicts this ticket's still-open state. That
+build read `F:\DATA\smap` — the drive that is now unattached. **Establish
+what exists before planning the rebuild:** if the stores are on durable
+media, this ticket is a verification-and-report task, not a build.
+
 ## Notes carried forward
 
-- This is the only task that protects **SMAP's raw granules**. NSMC and FY-3
-  raw are already retired (`F:/DATA/数据集` gone); SMAP's 1 114 GiB on
-  `F:\DATA\smap` are the last raw copy. Checkpoint I does **not** protect
-  them — `specs/SPEC-archive.md` § Ask first lists "adding a product beyond
-  NSMC and FY-3 (in particular SMAP or ISMN)" as a gate.
+- This is the only task that protects **SMAP's raw granules**, and only if
+  they still exist. NSMC and FY-3 raw were already retired
+  (`F:/DATA/数据集` gone) — that much is consistent across every source.
+- Checkpoint I (ticket 13) does **not** protect SMAP:
+  `specs/SPEC-archive.md` § Ask first lists "adding a product beyond NSMC
+  and FY-3 (in particular SMAP or ISMN)" as a gate, and ADR-0047 puts SMAP
+  out of scope for `archive`. Its stated escape clause — *"or SMAP's loss
+  is an explicit human decision"* — has not been recorded as taken.
 - Related: `docs/audits/smap-l3-layer-catalog.md` must agree with whatever
   gets built (this is checkpoint 12's criterion).
 

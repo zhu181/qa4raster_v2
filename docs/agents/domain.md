@@ -6,7 +6,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 - **`GLOSSARY.md`** at the repo root, or
 - **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/decisions/`**: read ADRs that touch the area you're about to work in.
+- **`docs/decisions/`**: read ADRs that touch the area you're about to work in. 49 records, `0001`–`0050` (there is no `0004`), indexed by `docs/decisions/README.md`.
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
@@ -33,7 +33,7 @@ Single-context repo (this one — no monorepo signals: one `crates/` workspace, 
 > **Adaptation, deliberate:** the generic template points at `docs/adr/`.
 > This repo uses **`docs/decisions/`** and always has. Pointing the skills
 > at a directory that doesn't exist would make every one of them silently
-> skip all 50 ADRs, so the real path is written here instead.
+> skip all 49 ADRs, so the real path is written here instead.
 
 ## Use the glossary's vocabulary
 

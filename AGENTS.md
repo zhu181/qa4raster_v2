@@ -25,46 +25,117 @@ next_qa4raster/
 ├── AGENTS.md                  ← you are here
 ├── README.md                  ← user-facing overview (install / quick start / commands / architecture)
 ├── CHANGELOG.md               ← release notes (Keep A Changelog)
+├── pyproject.toml             ← the `next_qa4raster` distribution (Python 3.11+, abi3-py311)
 ├── docs/
 │   ├── STATUS.md              ← single-page snapshot of where v1 sits
-│   ├── intent/
-│   │   └── next-qa4raster.md  ← confirmed project intent (outcome / user / why / scope)
-│   └── decisions/             ← ADR index (docs/decisions/README.md)
-│       └── NNNN-<topic>.md    ← architecture decision records (see index)
+│   ├── agents/                ← per-repo config for the engineering skills
+│   │   ├── issue-tracker.md   ← issues live in .scratch/<feature-slug>/
+│   │   ├── triage-labels.md   ← the five canonical roles → Status: strings
+│   │   └── domain.md          ← glossary + ADR consumption rules
+│   ├── intent/                ← 8 confirmed intents: the project, archive, analysis,
+│   │                           ←   figures, QA stores, deprecation, workflow, campaign
+│   ├── decisions/             ← ADR index (docs/decisions/README.md) — 49 records, 0001–0050
+│   │   └── NNNN-<topic>.md
+│   ├── audits/                ← per-metric classification, SMAP L3 layer catalog
+│   └── handoff/ results/ ideas/
 ├── specs/                     ← all design specifications
-│   ├── SPEC.md                ← capability map: 8 modules, dependencies, build order (APPROVED, v3)
-│   ├── SPEC-rust-core.md      ← build order 2/8 — Rust metric kernel + streaming (APPROVED, OQ3 revised v2; rev per ADR-0031)
-│   ├── SPEC-pyo3-bindings.md  ← build order 3/8 — Python FFI surface (APPROVED)
-│   ├── SPEC-convert.md        ← build order 1/8 — per-dataset zarr converter (APPROVED, rev I per ADR-0043/0044)
-│   ├── SPEC-align.md          ← build order 4/8 — pair-aligned zarr producer (APPROVED, rev C per ADR-0036)
-│   ├── SPEC-preprocess.md     ← build order 5/8 — optional CDF / anomaly transforms (APPROVED, rev C per ADR-0031)
-│   ├── SPEC-ref-tests.md      ← build order 6/8 — integration gate (APPROVED)
-│   ├── SPEC-analysis-reader.md← build order 7/8 — user-facing Python surface (APPROVED, rev per ADR-0031; sensor-level ISMN keys per ADR-0044)
-│   └── SPEC-dist.md           ← build order 8/8 — packaging + CI + release (APPROVED)
-└── tasks/                     ← (planned, populated after planning-and-task-breakdown)
+│   ├── SPEC.md                ← capability map (APPROVED, v3): 8 in-repo modules + 1 external
+│   ├── SPEC-rust-core.md      ← Rust metric kernel + streaming (APPROVED; rev per ADR-0031, decision #12 per ADR-0046)
+│   ├── SPEC-pyo3-bindings.md  ← Python FFI surface (APPROVED)
+│   ├── SPEC-convert.md        ← per-dataset zarr converter (APPROVED, exercised end to end, **rev V**: T archive reader, U dtype + flag contract, V grid selection by description)
+│   ├── SPEC-align.md          ← pair-aligned zarr producer (APPROVED, rev C per ADR-0036)
+│   ├── SPEC-preprocess.md     ← optional CDF / anomaly transforms (APPROVED, rev C per ADR-0031)
+│   ├── SPEC-ref-tests.md      ← integration gate (APPROVED)
+│   ├── SPEC-archive.md        ← values-faithful raw archive (APPROVED, rev A; ADR-0045)
+│   ├── SPEC-dist.md           ← packaging + CI + release (APPROVED)
+│   ├── SPEC-analysis-reader.md← **EXTERNAL per ADR-0050** — ships as its own distribution,
+│   │                           ←   `next_qa4raster_analysis`, not a module of this repo
+│   └── SCHEMA.md              ← authoritative metric inventory (19 metrics, no TBD cells)
+├── tools/                     ← two in-repo Python packages, each with its own pyproject.toml
+│   ├── archive/               ← module `archive` (ADR-0045)
+│   └── convert/               ← module `convert` + vendored geo_raster / ISMN readers (ADR-0034)
+├── crates/
+│   ├── rust-core/             ← metric kernel + the zarr streaming loop
+│   ├── pyo3-bindings/         ← the `_native` extension module
+│   └── ref-tests/             ← integration gate + per-metric references
+├── src/next_qa4raster/        ← align, config, pipeline, preprocess (no reader — external)
+├── examples/                  ← runnable configs, incl. from_F_DATA/ (7 convert + 7 validate)
+├── .scratch/                  ← the issue tracker: <feature>/spec.md + issues/NN-<slug>.md
+└── tasks/                     ← todo.md = the ledger of record (144 tasks); plan.md = the plans
 ```
 
-The crate workspace (`crates/rust-core/`, `crates/pyo3-bindings/`,
-`crates/ref-tests/`) **exists and is implemented**. All **58** tasks in
-`tasks/todo.md` Phases 1–7 are `[DONE]`. The last two were filed by the
-2026-09-25 records reconciliation and closed the same day: **Task 55**
-wired the per-metric reference package
-`crates/ref-tests/references/` into the dependency graph and CI (its 65
-tests had been collected by nothing, and two were silently failing), and
-**Task 56** settled ADR-0030's pytesmo premise. v1 is shippable pending
-the manual PyPI trusted-publisher configuration + first tagged release.
+Three Python distributions live in this tree — the root `pyproject.toml`,
+`tools/convert/`, and `tools/archive/` — plus `crates/pyo3-bindings/`. The
+analysis reader is the fourth and is **not** here (ADR-0050).
 
-> **In flight: `tasks/todo.md` § Phase 8 (Tasks 57–67, `[PENDING]`).**
-> `align` rev C adds **spatial identity resolution** so a point
-> reference (ISMN, N = 56 stations) can pair with a raster comparison
-> (N = 1 608 531 M09 land pixels) by exact `land_pixel_id` match. All
-> four `examples/from_F_DATA` validate presets fail today with
-> `ValueError: Reference and comparison must share the same lat grid`;
-> Phase 8 unblocks them. Read `specs/SPEC-align.md` rev C and
-> `docs/decisions/0036-align-spatial-identity-resolution.md` before
-> touching `src/next_qa4raster/align/`. The satellite × satellite path
-> works and must stay **bit-identical** (Task 60 is the adversarial
-> regression test that pins this).
+The crate workspace (`crates/rust-core/`, `crates/pyo3-bindings/`,
+`crates/ref-tests/`) **exists and is implemented**, as do both `tools/`
+packages. v1 is shippable pending the manual PyPI trusted-publisher
+configuration + first tagged release.
+
+**Phases 1–11 are complete.** `tasks/todo.md` holds **144 task headings**:
+135 carry a `[DONE]`/`[RESOLVED]` marker, 7 carry an open marker, and 3
+(83, 90, 91) carry none — those three are implemented per `SPEC-convert.md`
+revs J and K, but were never marked, so treat the count as a floor rather
+than a measurement. The 13 open items are indexed in
+`.scratch/open-work/`.
+
+Two changes since this section was last accurate, both load-bearing for a
+cold reader:
+
+- **`analysis-reader` is external (ADR-0050).** It was build order 7/8 and a
+  module of this repo; it now ships as `next_qa4raster_analysis`, its own
+  distribution, at `D:/1_Sources/next_qa4raster_analysis`. It has no
+  compiled extension — its only import of `_native` is under
+  `if TYPE_CHECKING:` — which is what lets a reader install it without a
+  Rust toolchain. It depends on this repository's **output**, not its code.
+  `specs/SPEC-analysis-reader.md` stays here because it still pins the
+  on-disk contract this repo produces.
+- **`convert` is at rev V, not rev I.** Rev T added the `archive` reader,
+  rev U the source-precision dtype and flag-width contract, rev V grid
+  selection *by description* (`reader.select(bbox)`) so conversion never
+  materialises a full grid. The archive module is `tools/archive/`.
+
+> **Open work lives in `.scratch/open-work/issues/`** — 13 tickets, `01`–`13`,
+> one file per ticket. `tasks/todo.md` remains the ledger of record and the
+> full history of all 144 tasks; nothing was deleted. See
+> `.scratch/open-work/spec.md` for the index.
+>
+> **The frontier is 5 tickets** (01, 02, 03, 05, 06), of which **02 is the
+> critical path for the paper figures** — the archive reader's end-to-end
+> parity re-run. **01 is the long pole**: it builds the SMAP QA and static
+> stores, it gates checkpoints 12 and 13, and it is the ticket most exposed
+> to the `F:` question below.
+>
+> Four more (07, 08, 09, 10) are `ready-for-human` disposition calls, and 04
+> is `needs-triage` because it carries an undischarged **"Ask first"** gate.
+> Read each ticket's `Status:` line before picking work up.
+>
+> ⚠ **`F:` is not attached to this machine as of 2026-10-17.** It is absent
+> as a volume, with no `subst` entry and no network mapping, and the data
+> has **not** been relocated to `D:` or `E:`. Every preset, script and
+> ticket that touches real data still names `F:\DATA\…`, so 01, 02, 12 and
+> 13 cannot start until it is back. The repo's own record is
+> **contradictory** on what was lost — see `docs/STATUS.md`, which says the
+> SMAP raw was removed on 2026-10-05, while `tasks/todo.md` § Checkpoint I
+> says SMAP's 1 114 GiB still exist. **Resolve this before trusting either,
+> and before concluding the raw is gone.** Whatever `F:` held, `F:/DATA/数据集`
+> (raw NSMC + FY-3) was already retired before that — that part is
+> consistent across sources, and is why Tasks 102 and 121 have criteria that
+> can no longer be verified.
+
+`align` rev C adds **spatial identity resolution** so a point reference
+(ISMN, N = 56 stations) can pair with a raster comparison
+(N = 1 608 531 M09 land pixels) by exact `land_pixel_id` match. **Phase 8
+(Tasks 57–67) is `[DONE]`** — the failing `examples/from_F_DATA` presets it
+described were re-windowed by Tasks 63–64, and Tasks 100/101 re-windowed the
+rest onto growing-season windows with measured non-zero scores (24/56, 26/56,
+10/56). There are now 7 convert + 7 validate presets there. Read
+`specs/SPEC-align.md` rev C and
+`docs/decisions/0036-align-spatial-identity-resolution.md` before touching
+`src/next_qa4raster/align/`. The satellite × satellite path works and must
+stay **bit-identical** (Task 60 is the adversarial regression test that pins
+this, and it is `[DONE]`).
 
 See
 [`docs/STATUS.md`](docs/STATUS.md) for the current state and
@@ -196,14 +267,18 @@ them is grounds to stop and ask the user.
 1. Read `AGENTS.md` (this file). Done.
 2. Read `docs/intent/next-qa4raster.md`. Confirm the intent still
    matches the user's current goals — flag any drift.
-3. Read `specs/SPEC.md` to see which specs exist and which are
-   pending in build order.
-4. Read the spec(s) relevant to the task at hand. Do not skip
+3. Read `specs/SPEC.md` to see which specs exist. All 9 module
+   specs are approved, so nothing is "pending in build order" —
+   the open question is what work exists, not what specs do.
+4. Read `.scratch/open-work/spec.md` for the frontier, then the
+   relevant ticket(s) under `.scratch/open-work/issues/`. Check each
+   ticket's `Status:` line before starting.
+5. Read the spec(s) relevant to the task at hand. Do not skip
    cross-references — they usually carry the load-bearing contract.
-5. Confirm the task is on the "ask first" / "always" / "never"
+6. Confirm the task is on the "ask first" / "always" / "never"
    list. If it's on "ask first," ask before writing code.
-6. Implement. Update the spec first if a design choice changes.
-7. Reference the spec section in your commit message.
+7. Implement. Update the spec first if a design choice changes.
+8. Reference the spec section in your commit message.
 
 ## Skill conventions for this project
 
@@ -245,33 +320,40 @@ stale state and conflicting edits, every agent follows:
 1. **Read AGENTS.md first.** Then `docs/intent/next-qa4raster.md`,
    `specs/SPEC.md`, and the spec(s) for the module you'll touch.
    Do not skip cross-references.
-2. **Refresh task status before starting work.** Update
-   `tasks/todo.md` so the next human/agent reading it sees current
-   state. Mark the task heading `[IN-PROGRESS]` and add a
-   one-line "Owner: <agent-id / human>" tag.
+2. **Refresh task status before starting work.** If the work is a
+   ticket under `.scratch/open-work/issues/` (or a new
+   `.scratch/<feature>/` ticket), set its `Status:` line and add a
+   one-line "Owner: <agent-id / human>" tag. Only `tasks/todo.md`
+   entries without a ticket still get their `[IN-PROGRESS]` marker
+   updated there. See `docs/agents/issue-tracker.md`.
 3. **One task per thin slice.** Each delegated agent takes
-   exactly one numbered task from `tasks/todo.md`. Do not split,
-   merge, or skip tasks in flight — file a new task under
-   `tasks/todo.md` if scope drifts.
+   exactly one numbered ticket. Do not split, merge, or skip tickets
+   in flight — file a new one if scope drifts.
 4. **Commit messages must reference specs.** Per the "Always" rule
    above. Example footer: `Implements SPEC-rust-core § Public Rust API
    and SPEC-pyo3-bindings § Public Python Surface.`
-5. **Update status before exiting.** Mark the task `[DONE]` in
-   `tasks/todo.md`, flip the relevant acceptance-checkboxes to
+5. **Update status before exiting.** Set the ticket's `Status:` to
+   `resolved` (or close the issue), flip its acceptance-checkboxes to
    `[x]`, and update the corresponding spec's `Status:` line if a
-   decision changed. Then commit. A pull-request or session-end
-   summary should be one paragraph: what changed, what tests
-   prove it, what's next.
+   decision changed. If the ticket came from `tasks/todo.md`, add a
+   pointer to the ticket rather than deleting the ledger entry. Then
+   commit. A pull-request or session-end summary should be one
+   paragraph: what changed, what tests prove it, what's next.
 6. **Use subagents for bounded, parallelisable work; workflow
    tools only for true fan-out** (e.g. cross-format compatibility
    audits over many fixtures). A 1–2-delegation job is fine in
    the foreground; fan out only when the work is genuinely
    independent.
 7. **Shared workspace is the durable memory.** Every commit is a
-   checkpoint. Every `tasks/todo.md` update is a checkpoint. Do
+   checkpoint. Every ticket-status update is a checkpoint. Do
    not rely on chat history — the next agent starts cold and
-   reads only what's in the working tree.
-8. **Conflicts are resolved by the spec, not the latest commit.**
+   reads only what's in the working tree. `.scratch/` is **tracked**,
+   not git-ignored, for exactly this reason.
+8. **A status line is a claim, not a measurement.** Verify before
+   you rely on one — read the store, read the preset, run the suite.
+   `tasks/review-open-work.md` is the standing audit, and the
+   ledger's own header has been wrong about this at least twice.
+9. **Conflicts are resolved by the spec, not the latest commit.**
    If two agents disagree, the relevant `SPEC-<module-id>.md`
    wins; if the spec is silent, write an ADR-style note into
    the spec's Changelog and re-refer. Per AGENTS.md "Always":
@@ -282,12 +364,16 @@ stale state and conflicting edits, every agent follows:
 - Don't write a *new* user-facing README — one already exists at
   `README.md`. Refresh it (install / quick-start / commands /
   architecture) only when an actual change warrants it.
-- Don't re-author the spec phase. All 8 specs are approved; new
-  modules need a fresh `SPEC-<id>.md` + an entry in
-  `specs/SPEC.md` capability map, not a re-debate of the existing
-  ones.
+- Don't re-author the spec phase. All 9 module specs are approved (`archive`
+  was added per ADR-0045); new modules need a fresh `SPEC-<id>.md` + an
+  entry in the `specs/SPEC.md` capability map, not a re-debate of the
+  existing ones.
 - Don't move `docs/intent/next-qa4raster.md`. Its path is the
-  canonical pointer referenced from this file.
+  canonical pointer referenced from this file. (There are now 8 intent
+  docs; only this one is load-bearing for that pointer.)
+- Don't try to "tidy" the specs into a single tree. `SPEC-analysis-reader.md`
+  documents a distribution that lives outside this repository (ADR-0050),
+  which is exactly why it is still here.
 - Don't bypass `docs/decisions/` when adding a new architectural
   choice. Every new load-bearing decision gets an ADR under
   `docs/decisions/NNNN-<topic>.md` (template at the bottom of
@@ -394,10 +480,10 @@ human approves the design. See `docs/agents/triage-labels.md`.
 ### Domain docs
 
 Single-context. Read the root `GLOSSARY.md` (not yet created; created
-lazily by `/domain-modeling`) and the ADRs in **`docs/decisions/`** — 50
-of them, indexed by `docs/decisions/README.md`. Until a glossary exists,
-`specs/SCHEMA.md` is the authoritative metric inventory and `specs/SPEC.md`
-is the capability map; use their exact vocabulary. See
+lazily by `/domain-modeling`) and the ADRs in **`docs/decisions/`** — 49
+of them, `0001`–`0050`, indexed by `docs/decisions/README.md`. Until a
+glossary exists, `specs/SCHEMA.md` is the authoritative metric inventory
+and `specs/SPEC.md` is the capability map; use their exact vocabulary. See
 `docs/agents/domain.md`.
 
 **This file outranks any skill on the rules of this repo.** If a skill

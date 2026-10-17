@@ -4,7 +4,8 @@
 
 **What to decide:** whether `F:` can be retired — i.e. whether the `tools/archive` output at `archive_format_version: 1` is a sufficient replacement for the raw NSMC/FY-3 source it was built to preserve.
 
-**Blocked by:** 01 (build and verify the SMAP QA and static stores) — see the gate below.
+**Blocked by:** 01 (build and verify the SMAP QA and static stores), and by
+**`F:` being attached at all** — see below.
 
 **Status:** ready-for-human
 
@@ -27,6 +28,33 @@ is not yet in the `tools/archive` pipeline.
 So `F:` retirement is already done for **two of three products**. What
 remains open is narrower than the gate's framing suggests: **is the archive at
 version 1 a sufficient replacement?**
+
+## ⛔ `F:` is not attached (observed 2026-10-17)
+
+This gate exists to decide whether `F:` can be retired. As of 2026-10-17
+**`F:` is not attached to the machine at all** — absent as a volume, no
+`subst` entry, no network mapping, and the data has not been relocated to
+`D:` or `E:`.
+
+So the question this gate was written to answer has been overtaken: the
+drive is not in a state where "retire it" is a decision anyone can take.
+**Re-establish what `F:` holds before deciding anything here.**
+
+The repo contradicts itself on what was already lost. Both accounts are dated
+2026-10-05:
+
+| Source | Claim |
+| --- | --- |
+| `docs/STATUS.md` | SMAP raw **removed**; the 8.03 GiB of QA stores are "unregenerable **today**" and are a "terminal derived artefact" |
+| `tasks/todo.md` § Checkpoint I (this gate) | SMAP's 1 114 GiB of raw granules **"do still exist"** on `F:\DATA\smap` |
+| `tasks/todo.md` § Task 131 | `F:` present, 1 506 GiB free (2026-09-26 sizing run) |
+
+One of these is wrong, and the direction matters: if the raw is gone, the
+stores are terminal and this gate closes on a loss record rather than a
+verification. **Do not resolve this by picking the more convenient source.**
+
+One fact is consistent everywhere: **`F:/DATA/数据集` (raw NSMC + FY-3) was
+retired deliberately**, with the ~52 GiB archive as its successor.
 
 ## The gate: this checkpoint does **not** protect SMAP
 

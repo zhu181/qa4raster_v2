@@ -4,9 +4,11 @@
 
 **What to build:** the single unproven claim left in the archive-reader work — that a store written *through* `convert` from the archive is cell-for-cell identical to one written from raw. Every component is verified; the whole-pipeline comparison is not.
 
-**Blocked by:** None (can start immediately).
+**Blocked by:** **`F:` must be attached.** The parity check needs the archive
+slice on `F:\DATA\archive`. See ticket 01's blocker note — `F:` is absent as
+a volume as of 2026-10-17.
 
-**Status:** ready-for-agent
+**Status:** ready-for-agent — fully specified, but blocked on `F:`.
 
 **Specs:** `specs/SPEC-convert.md` rev T (archive reader), rev V (grid selection)
 **ADRs:** ADR-0045, ADR-0049
@@ -17,6 +19,18 @@
 - [ ] Re-run the Task 116 end-to-end parity check **on a written store** — the regrid call, loading, normalisation and writing, all of it, compared against the raw path's output.
 - [ ] The regrid is bit-identical to the raw path's. *(Already proven at component level: max abs difference `0.000e+00` over 59 994 finite values, NaN patterns included. The whole-pipeline run is what is missing.)*
 - [ ] The result is recorded in the ledger with the numbers, not a paraphrase.
+
+## ⚠ The raw side of this comparison may not exist
+
+The check compares the archive path against **the raw path**. Raw NSMC and
+FY-3 were retired (`F:/DATA/数据集` gone) before `F:` itself went away, so
+the raw side may be unreachable regardless of whether `F:` returns.
+
+If the raw is gone, this ticket changes shape: a **self-consistency**
+comparison cannot prove parity with a path it can no longer run. That is a
+real limitation, not a formality — record it as one rather than reporting a
+weaker check as if it were the same one. Task 120's `verify --against-raw`
+was the pre-deletion check and cannot be re-run.
 
 ## This is the critical path for the paper figures
 
