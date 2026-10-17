@@ -367,3 +367,39 @@ uv sync --extra dev
 Both `.uv-cache/` and `.uv-python/` are git-ignored. Human terminal
 work that runs outside the sandbox can use the default paths and
 will not need these env vars.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as local markdown under
+`.scratch/<feature-slug>/` — one file per ticket, numbered from `01`.
+See `docs/agents/issue-tracker.md`.
+
+**`specs/`, `docs/decisions/` and `tasks/todo.md` are not superseded by
+this.** They stay where they are and remain canonical; 118 files reference
+the spec registry by path and 48 reference `tasks/todo.md`. `.scratch/`
+takes **new** work, plus the open items migrated out of the ledger into
+`.scratch/open-work/issues/`. A ticket references its spec, it does not
+restate or fork it. Don't relocate either tree.
+
+### Triage labels
+
+Five canonical roles — `needs-triage`, `needs-info`, `ready-for-agent`,
+`ready-for-human`, `wontfix` — recorded in each ticket's `Status:` line.
+`needs-triage` is the one that binds to this file's **"Ask first"** list: a
+ticket carrying an undischarged ask-first gate stays `needs-triage` until a
+human approves the design. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context. Read the root `GLOSSARY.md` (not yet created; created
+lazily by `/domain-modeling`) and the ADRs in **`docs/decisions/`** — 50
+of them, indexed by `docs/decisions/README.md`. Until a glossary exists,
+`specs/SCHEMA.md` is the authoritative metric inventory and `specs/SPEC.md`
+is the capability map; use their exact vocabulary. See
+`docs/agents/domain.md`.
+
+**This file outranks any skill on the rules of this repo.** If a skill
+proposes something the "Always / Ask first / Never" lists above forbid, the
+rule wins and the conflict gets surfaced rather than silently resolved.

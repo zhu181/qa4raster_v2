@@ -39,20 +39,31 @@
 > layer now emits ``land_pixel_id`` + ``.q4r/land_mask.json``
 > by default. Checkboxes in completed tasks are marked `[x]`.
 >
-> **In flight: Phase 10 (Tasks 109–120, `[PENDING]`) — the values-faithful
-> raw archive.** A new `archive` module (`specs/SPEC-archive.md`) builds
-> a standalone zarr v3 copy of the raw NSMC + FY-3 source data (~430 GB),
-> and `convert` gains an `archive` reader (`SPEC-convert.md` rev T,
-> ADR-0045 **accepted 2026-10-02**) so the QA pipeline can run from the
-> archive once `F:` is retired. Intent:
+> **Phase 10 (`archive` — the values-faithful raw archive) is
+> `[DONE]`, Tasks 109–120 all twelve of them.** *(Corrected 2026-10-17: this
+> header previously said "In flight: Phase 10 (Tasks 109–120, `[PENDING]`)
+> — start at Task 109". Every one of those twelve carries a `[DONE]` marker.
+> The stale line is exactly the failure mode `tasks/review-open-work.md`
+> audits, and it recurred after that audit.)* The `archive` module
+> (`specs/SPEC-archive.md`) builds a standalone zarr v3 copy of the raw
+> NSMC + FY-3 source data (~430 GB), and `convert` gained an `archive`
+> reader (`SPEC-convert.md` rev T, ADR-0045 **accepted 2026-10-02**).
+> Task 109's decoder-vendoring spike returned *"vendoring is CHEAP, ADR-0045
+> stands"*, so Checkpoint F's conditional never fired. Intent:
 > `docs/intent/next-qa4raster-archive.md`. Plan:
 > `tasks/plan.md` § Phase 10.
 >
-> **Start at Task 109** — the decoder-vendoring spike. Its result can
-> invalidate the plan, and every later task inherits it.
+> **`F:` NSMC/FY-3 raw is already retired** (`F:/DATA/数据集` gone), so
+> Task 120's `verify --against-raw` cannot be re-run for those products and
+> its recorded result is now the only evidence. **SMAP's 1 114 GiB on
+> `F:\DATA\smap` are the last raw copy**, and Checkpoint I does not protect
+> them — see `.scratch/open-work/issues/13-checkpoint-i-phase-10.md`.
 >
-> **Do not delete `F:`** before Checkpoint I. Task 120's
-> `verify --against-raw` is the only pre-deletion check.
+> **Open work now lives in `.scratch/open-work/issues/`** — 13 tickets,
+> `01`–`13`, one file per ticket, extracted 2026-10-17 from this ledger. This
+> file remains the record of all 144 tasks and their history; nothing was
+> deleted. See `.scratch/open-work/spec.md` for the index and for what was
+> not migrated.
 
 **Task 12 owner:** incremental-implementation + test-driven-development agent. **Task 13 owner:** incremental-implementation + test-driven-development agent. **Task 14 owner:** incremental-implementation + test-driven-development agent. **Task 15 owner:** incremental-implementation + test-driven-development agent. **Task 16 owner:** incremental-implementation + test-driven-development agent. **Task 17 owner:** incremental-implementation + test-driven-development agent. **Task 36 owner:** incremental-implementation + test-driven-development agent. **Task 37 owner:** incremental-implementation + test-driven-development agent.
 
