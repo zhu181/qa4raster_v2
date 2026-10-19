@@ -2,36 +2,42 @@
 
 > Single-page snapshot of where the project sits at this commit.
 > For open work, see [`.scratch/open-work/spec.md`](../.scratch/open-work/spec.md)
-> (13 tickets). For the full task history, see `tasks/todo.md`. For release
+> (18 tickets). For the full task history, see `tasks/todo.md`. For release
 > notes, see `CHANGELOG.md`. For design rationale, see `docs/decisions/`.
 
-## ⚠ Read this first: `F:` is not attached (observed 2026-10-17)
+## ✅ The data situation, settled by measurement (2026-10-19)
 
-`F:` is **absent from this machine** — not a volume, no `subst` entry, no
-network mapping. The data has not been relocated to `D:` or `E:`.
+`F:` was unattached on 2026-10-17 and re-attached on 2026-10-19.
+`F:\DATA` was then enumerated directly. **This resolves a contradiction this
+file previously flagged rather than adjudicated.**
 
-Every preset, script and ticket that touches real data still names
-`F:\DATA\…`, so **the campaign, the archive and the figure work are all
-currently unreachable.** Four of the 13 open tickets (01, 02, 12, 13) are
-blocked on this and cannot start until `F:` is attached.
+| Path | Size | What it is |
+|---|---:|---|
+| `archive/` | 51.98 GB | **48 published slices** — nsmc 23, fy3b 10, fy3c 8, fy3d 7 |
+| `zarr/` | 102.29 GB | the converted stores |
+| `smap_qa_stores/` | 15.66 GB | 20 quarterly + 5 yearly + 1 static |
+| `Data_separate_files_header_…` | 41.38 GB | the ISMN archive |
+| ~~`smap/`~~ | — | **absent — SMAP raw is gone** |
+| ~~`数据集/`~~ | — | **absent — raw NSMC + FY-3, retired earlier** |
 
-**This file contradicts the ledger on what was lost, and both claims are
-dated 2026-10-05:**
+**This file was right; `tasks/todo.md` § Checkpoint I was wrong.** Both were
+dated 2026-10-05. Checkpoint I claimed "SMAP's 1 114 GiB of raw granules
+**do still exist** on `F:\DATA\smap`". They do not.
 
-| Source | Claim |
-| --- | --- |
-| this file, below | `F:\DATA\smap` was **removed**; the QA stores are "unregenerable today", a terminal artefact |
-| `tasks/todo.md` § Checkpoint I | SMAP's 1 114 GiB of raw granules **"do still exist"** |
-| `tasks/todo.md` § Task 131 | `F:` present with 1 506 GiB free (2026-09-26 sizing run) |
+Three consequences, all permanent:
 
-**One of these is wrong and the direction matters.** If the SMAP raw is
-gone, the 8.03 GiB of QA stores are terminal and Checkpoint I closes on a
-loss record rather than a verification. Resolve this by attaching `F:` and
-looking — not by choosing the more convenient source.
+1. **Ticket 01** — "spot-verified bit-identical to raw" and "bit-reproducible
+   from the same granules" **can no longer be met by any means.** Its other
+   four build criteria are verified and met; see the ticket.
+2. **Ticket 02** — the raw side of the archive parity comparison is gone.
+   This was the last chance to establish NSMC/FY-3 raw parity.
+3. **The 15.66 GB of SMAP stores are the only surviving copy of SMAP L3 for
+   2017–2021 at this resolution.** `docs/intent/nsmc-paper-figures.md` reads
+   them. Treat them as irreplaceable, not "terminal".
 
-One fact is consistent across every source: **`F:/DATA/数据集` (raw NSMC +
-FY-3) was retired deliberately**, with the ~52 GiB archive
-(`archive_format_version: 1`) as its successor.
+The loss was never a decision on 2026-10-19 — it was already a fact. Checkpoint
+I's escape clause ("or SMAP's loss is an explicit human decision") was met
+**by fact rather than by choice**, and the record should say so.
 
 ---
 
@@ -41,7 +47,7 @@ trusted-publisher configuration + first tagged release. Phases 1–11 are
 complete: `tasks/todo.md` holds **144 task headings**, 135 carrying a
 `[DONE]`/`[RESOLVED]` marker, 7 open, 3 unmarked (83, 90, 91 — implemented
 per `SPEC-convert.md` revs J/K but never marked, so treat 135 as a floor).
-The 13 open items are indexed in [`.scratch/open-work/`](../.scratch/open-work/).
+The 18 open items are indexed in [`.scratch/open-work/`](../.scratch/open-work/).
 
 > **Phase 8 is DONE, not "in flight".** `align` rev C (spatial identity
 > resolution, ADR-0036) landed and the `examples/from_F_DATA` validate
@@ -59,20 +65,21 @@ The 13 open items are indexed in [`.scratch/open-work/`](../.scratch/open-work/)
 > `docs/decisions/0036-align-spatial-identity-resolution.md`.
 
 > **SMAP was converted and is in the campaign's corner.** 20 quarterly QA
-> stores (8.03 GiB) + a static store were built from the real 1 114 GiB
-> of SMAP granules and validated end-to-end (NSMC vs SMAP AM/PM, 2017
-> W01). SMAP is **not** in the `tools/archive` pipeline (adding it needs a
-> `hdf5_ease` decoder, a `smap.py` product module, and a second grid kind
-> — an "ask first" item per `SPEC-archive.md`). See
+> stores + 5 yearly merges + 1 static store (15.66 GB total, verified
+> 2026-10-19) were built from SMAP granules and validated end-to-end (NSMC
+> vs SMAP AM/PM, 2017 W01). SMAP is **not** in the `tools/archive` pipeline
+> (adding it needs a `hdf5_ease` decoder, a `smap.py` product module, and a
+> second grid kind — an "ask first" item per `SPEC-archive.md`). See
 > `tasks/review-open-work.md`.
 >
-> ⚠️ **This block previously claimed the SMAP raw was deleted on 2026-10-05
-> and that the 8.03 GiB of stores were "unregenerable today".
-> `tasks/todo.md` § Checkpoint I contradicts it for the same date, and
-> `F:` is now absent entirely — see the warning at the top of this file.
-> The deletion claim is downgraded to an *unresolved* record, not a
-> finding.** Ticket 01 must establish what actually exists on disk before
-> anyone plans a rebuild.
+> ✅ **Verified directly on 2026-10-19.** All 20 quarterly stores present,
+> `float32`, 1 608 531 px, 9 arrays each, 1 793 timesteps. Static store
+> complete: 19 arrays, correct dtypes, 99.73 MB uncompressed. **The 33-day
+> 2019 gap is preserved exactly** (2019-06-20 … 2019-07-22; every other year
+> complete). **Exactly 7 degraded granules** are visible in
+> `surface_flag_am`, not smoothed over. The raw they came from is gone, so
+> the two *verification* criteria — bit-identity to source, bit-reproducible
+> rebuild — can never be met now. Ticket 01.
 
 
 **Read this before trusting any test count below:** the per-metric
@@ -115,7 +122,7 @@ the architectural decisions are in
 
 ## Open work (tracked in `.scratch/open-work/`, re-indexed 2026-10-17)
 
-**13 tickets, `01`–`13`, one file per ticket**, extracted from
+**18 tickets, `01`-`18`, one file per ticket**, extracted from
 `tasks/todo.md` so the frontier is legible without reading a 15 000-line
 file. The ledger remains the record of all 144 tasks and their history;
 nothing was deleted. Index: [`.scratch/open-work/spec.md`](../.scratch/open-work/spec.md).
@@ -124,8 +131,8 @@ Full review with measurements:
 
 | # | Was | Ticket | Status |
 |---|-----|--------|--------|
-| 01 | Task 131 | Build and verify the SMAP QA and static stores | blocked on `F:` |
-| 02 | Task 137 | Re-run the Task 116 end-to-end parity check | blocked on `F:` |
+| 01 | Task 131 | Build and verify the SMAP QA and static stores | `ready-for-human` — build verified; raw-relative criteria unmeetable |
+| 02 | Task 137 | Re-run the Task 116 end-to-end parity check | `ready-for-agent` — raw side now gone, read the ticket first |
 | 03 | Task 97 | `VARIABLE_CODES` incomplete vs the real ISMN archive | `ready-for-agent` |
 | 04 | Task 141 | Record comparison identity in `run.json` | `needs-triage` — ask-first gate |
 | 05 | Task 142 | Rename `tests/analysis_reader/` | `ready-for-agent` |
@@ -165,12 +172,12 @@ decisions, recorded so they are not re-litigated:
    can no longer be re-checked** — only store-vs-`years.csv`
    agreement remains.
 2. **SMAP will never enter `tools/archive`** — a scope decision, not a
-   deferral. The 8.03 GiB of SMAP stores are a **terminal derived
-   artefact**. ⚠️ **The supporting evidence is contested** — this entry says
-   `F:\DATA\smap` "has been removed", while `tasks/todo.md` § Checkpoint I
-   says its 1 114 GiB "do still exist", both dated 2026-10-05. The scope
-   decision stands either way; the *retention* claim underneath it does not
-   survive scrutiny. See the warning at the top of this file.
+   deferral. ⚠️ **Confirmed 2026-10-19:** the SMAP raw is **gone**
+   (`F:\DATA\smap` absent), so the 15.66 GB of SMAP stores are a terminal
+   derived artefact with no regeneration path. This file's earlier claim on
+   that point was right; `tasks/todo.md` § Checkpoint I contradicted it and
+   was wrong. **They are irreplaceable, not disposable** — the paper figures
+   read them.
 
 These were **not symmetric** while both raws existed, and the asymmetry
 has now partly resolved against SMAP: NSMC/FY-3 lost its raw *with* an

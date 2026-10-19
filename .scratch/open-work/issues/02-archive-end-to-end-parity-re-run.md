@@ -4,11 +4,12 @@
 
 **What to build:** the single unproven claim left in the archive-reader work — that a store written *through* `convert` from the archive is cell-for-cell identical to one written from raw. Every component is verified; the whole-pipeline comparison is not.
 
-**Blocked by:** **`F:` must be attached.** The parity check needs the archive
-slice on `F:\DATA\archive`. See ticket 01's blocker note — `F:` is absent as
-a volume as of 2026-10-17.
+**Blocked by:** nothing. `F:` is attached again (2026-10-19) and the archive
+is present — 48 slices under `F:\DATA\archive` (nsmc 23, fy3b 10, fy3c 8,
+fy3d 7). **But see the warning below: the raw side of the comparison may
+not exist.**
 
-**Status:** ready-for-agent — fully specified, but blocked on `F:`.
+**Status:** ready-for-agent — run it, and read the warning before reporting.
 
 **Specs:** `specs/SPEC-convert.md` rev T (archive reader), rev V (grid selection)
 **ADRs:** ADR-0045, ADR-0049
@@ -20,17 +21,28 @@ a volume as of 2026-10-17.
 - [ ] The regrid is bit-identical to the raw path's. *(Already proven at component level: max abs difference `0.000e+00` over 59 994 finite values, NaN patterns included. The whole-pipeline run is what is missing.)*
 - [ ] The result is recorded in the ledger with the numbers, not a paraphrase.
 
-## ⚠ The raw side of this comparison may not exist
+## ⚠ The raw side of this comparison may not exist (confirmed 2026-10-19)
 
-The check compares the archive path against **the raw path**. Raw NSMC and
-FY-3 were retired (`F:/DATA/数据集` gone) before `F:` itself went away, so
-the raw side may be unreachable regardless of whether `F:` returns.
+The check compares the archive path against **the raw path**. With `F:`
+re-attached, the contents are now measured, and both raw sources are absent:
 
-If the raw is gone, this ticket changes shape: a **self-consistency**
-comparison cannot prove parity with a path it can no longer run. That is a
-real limitation, not a formality — record it as one rather than reporting a
-weaker check as if it were the same one. Task 120's `verify --against-raw`
-was the pre-deletion check and cannot be re-run.
+| Path | Status |
+|---|---|
+| `F:\DATA\archive` | ✅ present, 51.98 GB, 48 slices |
+| `F:\DATA\zarr` | ✅ present, 102.29 GB — the converted stores |
+| `F:\DATA\数据集` (raw NSMC + FY-3) | ❌ **absent** |
+| `F:\DATA\smap` | ❌ **absent** |
+
+So the raw side is gone, and this ticket may not be runnable as written.
+**If that is the case, say so rather than substituting a weaker check and
+reporting it as this one.** A self-consistency comparison (archive against
+itself, or against the existing `zarr/` stores) proves something real and
+different: that the *pipeline* is faithful, not that it matches a source
+that no longer exists. Record which one you actually ran.
+
+This is the last chance to establish raw parity for NSMC/FY-3 — after this,
+the raw does not come back. If a copy of `数据集` exists on other media,
+find it before treating the criterion as closed.
 
 ## This is the critical path for the paper figures
 

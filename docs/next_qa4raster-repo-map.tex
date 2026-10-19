@@ -1,0 +1,368 @@
+% ===========================================================================
+%  next_qa4raster --- repository structure
+% ===========================================================================
+%  Two figures:
+%    1. Data flow + repository map: six stages read left to right, with the
+%       cross-cutting governance/test band underneath.
+%    2. Distribution / packaging graph: the four Python distributions, the
+%       Cargo workspace, and which arrows are real dependencies.
+%
+%  Build:   pdflatex docs/next_qa4raster-structure.tex     (run twice)
+%  Page:    A4 landscape, 8 mm margins (set in the preamble below).
+%  Engine:  pdflatex. No shell-escape, no external assets. Requires only
+%           `tikz` + `lmodern`; deliberately avoids `geometry` so that it
+%           builds on a bare TeX install.
+%
+%  Everything drawn here is traceable to the working tree as of the commit
+%  that added this file. When a directory moves, update this file.
+%
+%  Three TeX/TikZ traps this file is written to avoid, each of which cost a
+%  compile cycle and is easy to reintroduce:
+%    1. No BLANK lines inside \tikzset{...}. An empty line inside a macro
+%       argument ends a paragraph and TeX dies with "Paragraph ended before
+%       \pgfkeys@addpath was complete". Comment lines are fine.
+%    2. No `matrix of nodes` here. Cells of the form |style|text abort with
+%       "A node must have a (possibly empty) label text" on pgf 3.1.12, and
+%       a brace-wrapped {line\\line} cell is not portable either. Plain
+%       \node + positioning is used instead.
+%    3. Both pictures are wrapped in \resizebox{\textwidth}{!}{...}. A
+%       \begin{center} cannot re-centre an over-wide box -- it left-aligns it
+%       and lets the right-hand column run off the page, which is exactly what
+%       figure 2 does without the wrapper.
+% ===========================================================================
+
+\documentclass[10pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,fit,positioning}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+
+% ------------------------------------------------------- page geometry ----
+% A4 landscape, 8 mm margins, written with base LaTeX + pdfTeX primitives so
+% this file compiles against a bare `pdflatex` + `tikz` install with no extra
+% packages. If you already have `geometry`, delete this block and use:
+%     \usepackage[a4paper,landscape,margin=8mm]{geometry}
+%
+% \paperwidth/\paperheight must be set here, not just \pdfpagewidth: LaTeX's
+% `size@update` re-derives the PDF page box from \paperwidth at
+% \begin{document}, which silently reverts a bare \pdfpagewidth assignment
+% back to the class default (US Letter under MiKTeX).
+% ----------------------------------------------------------------------
+\setlength{\paperwidth}{297mm}
+\setlength{\paperheight}{210mm}
+\pdfpagewidth=297mm
+\pdfpageheight=210mm
+\oddsidemargin   =\dimexpr 8mm-1in\relax
+\evensidemargin  =\dimexpr 8mm-1in\relax
+\topmargin       =\dimexpr 8mm-1in\relax
+\setlength{\headheight}{0pt}
+\setlength{\headsep}{0pt}
+\setlength{\footskip}{0pt}
+\setlength{\textwidth}{281mm}
+\setlength{\textheight}{194mm}
+
+% ---------------------------------------------------------------- palette --
+\definecolor{ink}{HTML}{1B1B1B}    % body text
+\definecolor{mute}{HTML}{707070}   % captions and secondary arrows
+\definecolor{cRaw}{HTML}{8A5A00}   % raw input formats
+\definecolor{cRawF}{HTML}{FCF4E3}
+\definecolor{cPy}{HTML}{1F4E79}    % pure-Python code
+\definecolor{cPyF}{HTML}{E7F0F9}
+\definecolor{cZar}{HTML}{1F6B4A}   % zarr contract / outputs
+\definecolor{cZarF}{HTML}{E5F2EB}
+\definecolor{cRus}{HTML}{8A3324}   % Rust code
+\definecolor{cRusF}{HTML}{F8E9E4}
+\definecolor{cDoc}{HTML}{4B3F86}   % specs, docs, process
+\definecolor{cDocF}{HTML}{EDEBF7}
+\definecolor{cExt}{HTML}{6B6B6B}   % out-of-tree
+\definecolor{cExtF}{HTML}{F1F1F1}
+\definecolor{cOra}{HTML}{B06000}   % dotted tie
+
+% \pth{...} --- a real path on disk, set in monospace
+\newcommand{\pth}[1]{\texttt{#1}}
+
+% \bx{<styles+positioning>}{<text width>}{<node name>}{<content>}
+% The workhorse: every box in both figures is one of these.
+\newcommand{\bx}[4]{\node[#1, text width=#2] (#3) {#4};}
+
+% ----------------------------------------------------------------- styles --
+\tikzset{
+  % 30 mm is a default only; every call site below overrides it.
+  box/.style   = {draw, rounded corners=1.5pt, line width=0.4pt, align=left,
+                  inner xsep=3.5pt, inner ysep=3pt, text width=30mm,
+                  font=\sffamily\scriptsize, text=ink},
+  raw/.style   = {box, draw=cRaw, fill=cRawF},
+  py/.style    = {box, draw=cPy,  fill=cPyF},
+  zar/.style   = {box, draw=cZar, fill=cZarF},
+  rus/.style   = {box, draw=cRus, fill=cRusF},
+  doc/.style   = {box, draw=cDoc, fill=cDocF},
+  ext/.style   = {box, draw=cExt, fill=cExtF, dashed},
+  head/.style  = {font=\sffamily\bfseries\small, align=center, text=ink,
+                  inner sep=0pt},
+  flow/.style  = {-{Latex[length=2.6mm,width=1.7mm]}, line width=1.05pt,
+                  draw=ink},
+  tie/.style   = {-{Latex[length=2.0mm,width=1.3mm]}, line width=0.5pt,
+                  draw=cOra, densely dotted},
+  dep/.style   = {-{Latex[length=2.4mm,width=1.6mm]}, line width=0.9pt,
+                  draw=cPy},
+  weak/.style  = {-{Latex[length=2.4mm,width=1.6mm]}, line width=0.8pt,
+                  draw=mute, dashed},
+  lbl/.style   = {font=\sffamily\tiny\slshape, text=mute, inner sep=1pt},
+  grp/.style   = {draw=cPy, rounded corners=3pt, line width=0.9pt,
+                  dash pattern=on 3pt off 2pt},
+}
+
+% ===========================================================================
+%  FIGURE 1 --- data flow + repository map
+% ===========================================================================
+\begin{document}
+
+% Each picture is wrapped in \resizebox{\textwidth}{!}{...}. Do not remove it:
+% the natural bounding box of figure 2 is wider than \textwidth, and a
+% `\begin{center}` cannot re-centre an over-wide box -- it just left-aligns it
+% and lets the right-hand column run off the page.
+\begin{center}
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}
+
+% ---- column headers. They are all one line high, so the arrows drawn
+% ---- between them in the header band are guaranteed dead horizontal.
+\node (c1h) [head, text width=28mm] {Raw sources\\(never opened by Rust)};
+\node (c2h) [head, text width=36mm, right=7mm of c1h]
+      {Python data prep\\(two in-repo distributions)};
+\node (c3h) [head, text width=29mm, right=7mm of c2h]
+      {The zarr contract\\(the only crossing)};
+\node (c4h) [head, text width=35mm, right=7mm of c3h]
+      {Core library\\\pth{next\_qa4raster} (root dist)};
+\node (c5h) [head, text width=36mm, right=7mm of c4h]
+      {Rust\\(Cargo workspace, resolver 2)};
+\node (c6h) [head, text width=35mm, right=7mm of c5h]
+      {Output / consumers};
+
+% ---- 1. raw sources
+\bx{raw, below=4mm of c1h}{28mm}{c1a}
+   {\pth{F:/DATA} --- detached\\as of 2026-10-17}
+\bx{raw, below=3mm of c1a}{28mm}{c1b}
+   {ISMN stations\\zipped NetCDF, N = 56}
+\bx{raw, below=3mm of c1b}{28mm}{c1c}
+   {NSMC raw archive\\ENVI BSQ / TIFF strips}
+\bx{raw, below=3mm of c1c}{28mm}{c1d}
+   {FY-3B / FY-3C\\NetCDF + HDF5}
+\bx{raw, below=3mm of c1d}{28mm}{c1e}
+   {SMAP L3\\HDF5 granule tree}
+
+% ---- 2. python data prep (two in-repo distributions)
+\bx{py, below=4mm of c2h}{36mm}{c2a}
+   {\pth{tools/convert}\\\pth{readers/} registry:\\geo\_raster, ISMN, archive}
+\bx{py, below=3mm of c2a}{36mm}{c2b}
+   {\pth{tools/convert}\\\pth{grids/} regrid, M09 asset,\\\pth{chunk\_hint}, \pth{timeaxis}}
+\bx{py, below=3mm of c2b}{36mm}{c2c}
+   {\pth{tools/convert}\\writer, merge, provenance,\\sidecars, static\_layers}
+\bx{py, below=3mm of c2c}{36mm}{c2d}
+   {\pth{tools/archive}\\\pth{decoders/} envi\_bsq,\\tiff\_strip; \pth{products/} fy3, nsmc}
+\bx{py, below=3mm of c2d}{36mm}{c2e}
+   {\pth{tools/archive}\\writer, manifest, verify\\(values-faithful, ADR-0045)}
+
+% ---- 3. the zarr contract
+\bx{zar, below=4mm of c3h}{29mm}{c3a}
+   {\pth{<product>.zarr}\\sm, obs, time, bside}
+\bx{zar, below=3mm of c3a}{29mm}{c3b}
+   {sidecar JSON\\provenance, chunk hint}
+\bx{zar, below=3mm of c3b}{29mm}{c3c}
+   {\pth{land\_pixel\_id}\\M09 land pixels\\N = 1 608 531}
+\bx{zar, below=3mm of c3c}{29mm}{c3d}
+   {pair-aligned zarr\\satellite x satellite\\bit-identical (Task 60)}
+\bx{zar, below=3mm of c3d}{29mm}{c3e}
+   {dtype + flag width\\\pth{SPEC-convert}\\rev T / U / V}
+
+% ---- 4. core library
+\bx{py, below=4mm of c4h}{35mm}{c4a}
+   {\pth{align/}\\spatial identity join\\by exact \pth{land\_pixel\_id}}
+\bx{py, below=3mm of c4a}{35mm}{c4b}
+   {\pth{config/}\\schema, load, deprecations}
+\bx{py, below=3mm of c4b}{35mm}{c4c}
+   {\pth{preprocess/}\\cdf\_match, anomaly,\\sidecar, types, writer}
+\bx{py, below=3mm of c4c}{35mm}{c4d}
+   {\pth{pipeline/}\\discovery, run\_validation}
+\bx{py, below=3mm of c4d}{35mm}{c4e}
+   {\pth{\_native.pyd}\\FFI surface; GIL released\\around the compute loop}
+
+% ---- 5. rust
+\bx{rus, below=4mm of c5h}{36mm}{c5a}
+   {\pth{crates/pyo3-bindings}\\config, summary, error,\\log\_bridge, lib}
+\bx{rus, below=3mm of c5a}{36mm}{c5b}
+   {\pth{rust-core/src/metrics}\\pairwise, tcol, stability,\\stats, bootstrap}
+\bx{rus, below=3mm of c5b}{36mm}{c5c}
+   {\pth{rust-core/src/stream}\\plan + zarr streaming loop}
+\bx{rus, below=3mm of c5c}{36mm}{c5d}
+   {\pth{rust-core/src/dataset}\\reader, schema\\\pth{+ output/} writer}
+\bx{rus, below=3mm of c5d}{36mm}{c5e}
+   {\pth{rust-core/src/api.rs}\\19 metrics, no \pth{unsafe},\\no panic in library code}
+
+% ---- 6. output / consumers
+\bx{zar, below=4mm of c6h}{35mm}{c6a}
+   {metric zarr\\19 metrics (\pth{SCHEMA.md})}
+\bx{zar, below=3mm of c6a}{35mm}{c6b}
+   {report zarr\\pairwise, tcol, stability}
+\bx{ext, below=3mm of c6b}{35mm}{c6c}
+   {\pth{next\_qa4raster\_analysis}\\separate distribution,\\lives outside this tree}
+\bx{ext, below=3mm of c6c}{35mm}{c6d}
+   {depends on this repo's\\OUTPUT, not its code;\\\pth{\_native} import only under\\\pth{if TYPE\_CHECKING:}}
+\bx{ext, below=3mm of c6d}{35mm}{c6e}
+   {no compiled extension\\installs without a\\Rust toolchain (ADR-0050)}
+
+% ---- the left-to-right spine, drawn in the header band so it never
+% ---- crosses a box and never depends on cross-column row alignment
+\draw[flow] (c1h.east) -- node[lbl, above=1.5pt] {converts to} (c2h.west);
+\draw[flow] (c3h.east) -- node[lbl, above=1.5pt] {zarr only}  (c4h.west);
+\draw[flow] (c5h.east) -- node[lbl, above=1.5pt] {result zarr} (c6h.west);
+
+% ========================= cross-cutting band ==============================
+% Process, not data: it governs and tests the columns above it and has no
+% arrow through it.
+\node (b1) [doc, text width=52mm, below=15mm of c1e.south west,
+            anchor=north west]
+   {\pth{specs/}\\\pth{SPEC.md} capability map,\\9 module specs, \pth{SCHEMA.md}};
+\node (b2) [doc, text width=62mm, right=6mm of b1]
+   {\pth{docs/}\\\pth{intent/} (8), \pth{decisions/} (50 ADRs),\\\pth{audits/}, \pth{agents/}, \pth{STATUS.md}};
+\node (b3) [doc, text width=52mm, right=6mm of b2]
+   {\pth{tasks/todo.md}\\144-task ledger of record,\\\pth{plan.md}};
+\node (b4) [doc, text width=52mm, right=6mm of b3]
+   {\pth{.scratch/open-work/}\\13 tickets 01--13,\\frontier = 5};
+
+\node (b5) [py, text width=52mm, below=4mm of b1]
+   {\pth{tests/} + \pth{crates/*/tests}\\\pth{crates/ref-tests/python/} gate,\\pytesmo 0.18.1 pinned};
+\node (b6) [py, text width=62mm, right=6mm of b5]
+   {\pth{examples/} + \pth{presets/}\\7 convert + 7 validate\\(\pth{examples/from\_F\_DATA})};
+\node (b7) [py, text width=52mm, right=6mm of b6]
+   {\pth{scripts/}\\54 campaign / QA one-offs,\\fixture builders, baselines};
+\node (b8) [py, text width=52mm, right=6mm of b7]
+   {\pth{.github/workflows/}\\CI: lint-rust, pytest,\\packaging};
+
+\end{tikzpicture}%
+}
+
+
+\vspace{2mm}
+{\sffamily\footnotesize\itshape Figure 1 --- data flow and repository map.
+The spine reads left to right. Nothing under \pth{crates/}, and nothing in
+\pth{\_native}, may open a raw HDF5 / NetCDF / ISMN file: conversion is
+Python's job, the Rust core consumes zarr only. The band underneath is
+process rather than data --- it governs and tests the columns above it, and
+deliberately has no arrow through it.}
+
+\end{center}
+
+\newpage
+
+% ===========================================================================
+%  FIGURE 2 --- distribution / packaging graph
+% ===========================================================================
+\begin{center}
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=11mm and 15mm]
+
+% ------------------------------------------- the four Python distributions --
+\node (conv) [py, text width=46mm]
+  {\textbf{\pth{next\_qa4raster\_convert}}\\
+   \pth{tools/convert/pyproject.toml}\\
+   readers, grids, writer, merge\\
+   \pth{[project.scripts]} provides the convert CLI};
+
+\node (arch) [py, right=of conv, text width=46mm]
+  {\textbf{\pth{next\_qa4raster\_archive}}\\
+   \pth{tools/archive/pyproject.toml}\\
+   decoders, products, writer, verify\\
+   \pth{[project.scripts]} provides the archive CLI};
+
+\node (ana) [ext, right=of arch, text width=50mm]
+  {\textbf{\pth{next\_qa4raster\_analysis}}\\
+   \pth{D:/1\_Sources/next\_qa4raster\_analysis}\\
+   EXTERNAL since ADR-0050\\
+   \pth{SPEC-analysis-reader.md} stays here:\\
+   it still pins the on-disk contract};
+
+% ------------------------------------------ the root distribution contents --
+% Anchored below the top row, centred on `conv`, so the fitted box sits under
+% all three in-repo distributions.
+\node (src)  [py, text width=52mm, below=20mm of conv]
+  {\pth{src/next\_qa4raster/}\\
+   align \textbullet{} config \textbullet{} preprocess \textbullet{} pipeline\\
+   \pth{errors.py}, \pth{\_native.pyi}, \pth{\_\_main\_\_.py}};
+
+\node (extn) [rus, right=18mm of src, text width=38mm]
+  {\pth{\_native}\\
+   compiled extension\\
+   built from the binding on the right};
+
+\node (core) [rus, right=8mm of extn, text width=44mm]
+  {\pth{crates/rust-core}\\
+   metrics \textbullet{} stream \textbullet{} dataset\\
+   output \textbullet{} api \textbullet{} error};
+
+\node (refs) [rus, right=12mm of core, text width=40mm,
+              draw=cRus, dashed]
+  {\pth{crates/ref-tests}\\
+   dev-only integration gate\\
+   10 metrics $\rightarrow$ pytesmo, 9 metrics\\
+   $\rightarrow$ per-metric simpler-Python refs};
+
+\node (root) [fit=(src)(extn)(core)(refs), inner sep=6mm, grp] {};
+% The caption and the no-arrow note both live BELOW the box: the band between
+% the top row and the box is already carrying three arrows.
+\node (rootcap) [anchor=north west, align=left,
+                 font=\sffamily\bfseries\small, text=ink,
+                 below=7mm of root.south west] {%
+  \pth{next\_qa4raster} --- root \pth{pyproject.toml}, Py $\geq$ 3.11,
+  \pth{abi3-py311}, v0.1.0-dev};
+
+% ------------------------------------------------------ the real edges -----
+\draw[tie] (core.west) -- (extn.east);
+\draw[tie] (extn.west) -- node[lbl, above=1.5pt] {imports} (src.east);
+
+\draw[dep] (conv.south) --
+      node[lbl, align=center, text width=20mm, right=2pt] {writes zarr}
+      ([xshift=30mm] root.north west);
+
+\draw[dep] (arch.south) --
+      node[lbl, align=center, text width=22mm, right=2pt] {writes the raw archive zarr}
+      ([xshift=88mm] root.north west);
+
+\draw[weak] (root.north east) --
+      node[lbl, fill=white, above=1.5pt]
+           {reads the output zarr --- no code dependency}
+      (ana.south);
+
+% ----------------------------------------------- the one forbidden edge ----
+\node (noimp) [align=left, text width=118mm,
+               font=\sffamily\tiny\slshape, text=cOra,
+               below=7mm of root.south east, anchor=north east] {%
+  \emph{No arrow between the two \pth{tools/} packages.}
+  \pth{next\_qa4raster\_convert}'s \pth{readers/archive\_reader.py} says in
+  its own docstring that it must never import \pth{next\_qa4raster\_archive}:
+  it reads the archive store \emph{on disk} instead, so the dependency arrow
+  cannot be quietly inverted.};
+
+\end{tikzpicture}%
+}
+
+
+\vspace{2mm}
+{\sffamily\footnotesize\itshape Figure 2 --- four Python distributions, one
+Cargo workspace. Three distributions live in this tree (root,
+\pth{tools/convert/}, \pth{tools/archive/}); the analysis reader is the
+fourth and is not. Solid arrows are real dependency edges; the dashed arrow
+is a data contract only. Inside the root box the extension is a build
+product --- \pth{pyo3-bindings} depends on \pth{rust-core}, and \pth{src/}
+imports \pth{\_native} --- and that build order is what keeps the metric
+kernel free of any Python-side assumption.}
+
+\end{center}
+
+\end{document}

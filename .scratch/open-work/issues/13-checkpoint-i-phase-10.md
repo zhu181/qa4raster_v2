@@ -4,8 +4,8 @@
 
 **What to decide:** whether `F:` can be retired — i.e. whether the `tools/archive` output at `archive_format_version: 1` is a sufficient replacement for the raw NSMC/FY-3 source it was built to preserve.
 
-**Blocked by:** 01 (build and verify the SMAP QA and static stores), and by
-**`F:` being attached at all** — see below.
+**Blocked by:** 01 (build and verify the SMAP QA and static stores) for its
+*disposition*, not its build — the build is verified as of 2026-10-19.
 
 **Status:** ready-for-human
 
@@ -14,47 +14,54 @@
 **Intent:** `docs/intent/next-qa4raster-archive.md`
 **Audit:** `tasks/review-open-work.md` Finding 1
 
-## ⚠ Largely pre-empted by a data-retention fact (2026-10-05)
+## ✅ Resolved 2026-10-19 — the contradiction is settled, the loss is real
 
-The raw NSMC/FY-3 source `F:/DATA/数据集` **no longer exists** on `F:`. Only
-the derived dense-grid archive (`F:\DATA\archive`, ~52 GiB,
-`archive_format_version: 1`) and the converted stores survive. The
-direct-convert presets that named it can no longer be re-run, and **the
-archive is the sole remaining copy.**
+`F:` was re-attached on 2026-10-19 and its contents measured directly.
+**The question this gate was written to answer has been answered by fact.**
 
-SMAP's 1 114 GiB of raw granules *do* still exist on `F:\DATA\smap`, but SMAP
-is not yet in the `tools/archive` pipeline.
+`F:\DATA` holds exactly four directories:
 
-So `F:` retirement is already done for **two of three products**. What
-remains open is narrower than the gate's framing suggests: **is the archive at
-version 1 a sufficient replacement?**
+| Path | Size | What it is |
+|---|---:|---|
+| `archive/` | 51.98 GB | **48 published slices** — nsmc 23, fy3b 10, fy3c 8, fy3d 7 |
+| `zarr/` | 102.29 GB | the converted stores |
+| `smap_qa_stores/` | 15.66 GB | 20 quarterly + 5 yearly + 1 static |
+| `Data_separate_files_header_…` | 41.38 GB | the ISMN archive |
+| ~~`smap/`~~ | — | **absent** |
+| ~~`数据集/`~~ | — | **absent** |
 
-## ⛔ `F:` is not attached (observed 2026-10-17)
+**`docs/STATUS.md` was right and this gate's own note was wrong.** It
+claimed (line 25, below's predecessor) that "SMAP's 1 114 GiB of raw
+granules *do* still exist on `F:\DATA\smap`", dated 2026-10-05 — the same
+date as STATUS.md's contrary claim. They are gone.
 
-This gate exists to decide whether `F:` can be retired. As of 2026-10-17
-**`F:` is not attached to the machine at all** — absent as a volume, no
-`subst` entry, no network mapping, and the data has not been relocated to
-`D:` or `E:`.
+So the gate's escape clause — *"or SMAP's loss is an explicit human
+decision"* — has been met **by fact rather than by decision**. That is a
+real difference for the record: nothing was chosen, and nothing should be
+written as though it were.
 
-So the question this gate was written to answer has been overtaken: the
-drive is not in a state where "retire it" is a decision anyone can take.
-**Re-establish what `F:` holds before deciding anything here.**
+**What this gate now decides**, in order:
 
-The repo contradicts itself on what was already lost. Both accounts are dated
-2026-10-05:
+1. Is the archive at `archive_format_version: 1` a sufficient replacement
+   for raw NSMC + FY-3? *(The successor exists. The subject is gone.)*
+2. SMAP's loss is a **record**, not a decision still to be taken. Say so
+   plainly.
+3. Ticket 02's raw-parity re-run is now the **last** opportunity to
+   establish NSMC/FY-3 raw parity, and it may be impossible. Settle it
+   before this gate closes.
+4. Ticket 12 (Checkpoint D) needs 01's disposition, which needs this.
 
-| Source | Claim |
-| --- | --- |
-| `docs/STATUS.md` | SMAP raw **removed**; the 8.03 GiB of QA stores are "unregenerable **today**" and are a "terminal derived artefact" |
-| `tasks/todo.md` § Checkpoint I (this gate) | SMAP's 1 114 GiB of raw granules **"do still exist"** on `F:\DATA\smap` |
-| `tasks/todo.md` § Task 131 | `F:` present, 1 506 GiB free (2026-09-26 sizing run) |
+**Do not use this gate to authorise deleting anything.** Both retentions
+have already happened; nothing here is a retention decision any more.
 
-One of these is wrong, and the direction matters: if the raw is gone, the
-stores are terminal and this gate closes on a loss record rather than a
-verification. **Do not resolve this by picking the more convenient source.**
+## Superseded: the pre-2026-10-19 reading of this gate
 
-One fact is consistent everywhere: **`F:/DATA/数据集` (raw NSMC + FY-3) was
-retired deliberately**, with the ~52 GiB archive as its successor.
+The note this replaces said: *"The raw NSMC/FY-3 source `F:/DATA/数据集` no
+longer exists… Only the derived dense-grid archive (~52 GiB) and the
+converted stores survive. SMAP's 1 114 GiB of raw granules **do** still
+exist on `F:\DATA\smap`."* The first half was right; the second half was
+not. Kept because the error is instructive: a claim about data that no
+longer exists cannot be re-checked from the ledger, only from the disk.
 
 ## The gate: this checkpoint does **not** protect SMAP
 

@@ -1,0 +1,281 @@
+% ===========================================================================
+%  next_qa4raster --- design figure (manuscript artefact)
+% ===========================================================================
+%  ONE figure, built for a reviewer-facing slot in the paper: "how do we know
+%  the cost claims are real". It is deliberately NOT an architecture diagram
+%  and NOT a speedup claim.
+%
+%  Layout: a five-node code-structure scaffold, then the evidence strip, which
+%  carries the visual weight and the argument. The scaffold exists only so a
+%  reader can locate the module a claim names.
+%
+%  Every row carries (a) the claim, (b) a code anchor or source, and (c) one
+%  of three states:
+%      structural  the code makes it true; checkable by reading the repo
+%      measured    a real number from a real run; source named per row
+%      refuted     a claim we made that measurement or audit removed
+%  States are shape-coded as well as colour-coded, so the figure survives
+%  grayscale. `refuted` is deliberately neutral grey: it reads as rigour,
+%  never as a defect.
+%
+%  EXCLUSIONS, deliberate and load-bearing. None of the following appears,
+%  because none of it is defensible:
+%    - any comparison against neo_qa4raster or the Dask path. Never
+%      benchmarked; SPEC-ref-tests.md states perf is not part of ref-tests.
+%    - the ~130x provenance-hashing figure. The 365-file year number is a
+%      projection; only the 5-file measurement (0.59 s vs ~44 s) is real.
+%    - the 68.5 h / 2.9 d / 30+ h whole-archive convert totals. Three
+%      inconsistent figures exist in the repo and the total is an
+%      extrapolation the repo itself labels as one.
+%    - the SMAP 23.8 GB peak from presets/README.md. Retracted; the working
+%      peak is 28.1 GB.
+%    - "no proprietary licence". All five manifests declare MIT, but no
+%      LICENSE file is committed and no third-party audit exists, so
+%      clearance for ~61 packages / ~182 crates is not checkable.
+%  docs/performance-envelope.md § Corrections documents eleven further
+%  retractions; the figure references it rather than reproducing it.
+%
+%  Build:   pdflatex docs/next_qa4raster-design-figure.tex     (run twice)
+%  Width:   178 mm (double-column). \resizebox is a fit guarantee, not the
+%           layout mechanism -- the content is sized to come out at ~1.0.
+%  To use:  \includegraphics of the PDF, or paste the figure body into a
+%           manuscript float and keep the caption below it.
+%
+%  TeX traps this file avoids (the repo-map file carries the long versions):
+%    1. No BLANK lines inside \tikzset{...} or inside the \resizebox
+%       argument. An empty line inside a macro argument ends a paragraph
+%       and TeX aborts with "Paragraph ended before ... was complete".
+%    2. No `matrix of nodes`; its |style|text cell form aborts on pgf 3.1.12.
+%    3. \paperwidth is set, not just \pdfpagewidth -- LaTeX's size@update
+%       re-derives the PDF page box from \paperwidth at \begin{document}.
+%    4. A plain `.style` cannot take a parameter: `text width=#1` there needs
+%       `.style args`, and a bare #1 aborts pgfkeys.
+% ===========================================================================
+
+\documentclass[10pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,positioning}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+
+% ------------------------------------------------------- page geometry ----
+% A4 portrait, 178 mm text width (double-column manuscript width).
+% \paperwidth must be set, not just \pdfpagewidth: LaTeX's `size@update`
+% re-derives the PDF page box from \paperwidth at \begin{document}.
+% ----------------------------------------------------------------------
+\setlength{\paperwidth}{210mm}
+\setlength{\paperheight}{297mm}
+\pdfpagewidth=210mm
+\pdfpageheight=297mm
+\oddsidemargin   =\dimexpr 16mm-1in\relax
+\evensidemargin  =\dimexpr 16mm-1in\relax
+\topmargin       =\dimexpr 16mm-1in\relax
+\setlength{\headheight}{0pt}
+\setlength{\headsep}{0pt}
+\setlength{\footskip}{0pt}
+\setlength{\textwidth}{178mm}
+\setlength{\textheight}{265mm}
+
+% ---------------------------------------------------------------- palette --
+\definecolor{ink}{HTML}{1B1B1B}     % primary text
+\definecolor{mute}{HTML}{6E6E6E}    % secondary text, caveats
+\definecolor{cCode}{HTML}{1F4E79}    % Python code
+\definecolor{cCodeF}{HTML}{E7F0F9}
+\definecolor{cData}{HTML}{1F6B4A}    % zarr / result stores
+\definecolor{cDataF}{HTML}{E5F2EB}
+\definecolor{cKern}{HTML}{8A3324}    % Rust kernel
+\definecolor{cKernF}{HTML}{F8E9E4}
+\definecolor{cGate}{HTML}{B06000}    % the one-way boundary
+\definecolor{cGrey}{HTML}{5E5E5E}    % refuted state -- neutral on purpose
+
+\newcommand{\pth}[1]{\texttt{#1}}
+
+% ------------------------------------------------------- state markers ----
+% Shape-coded as well as colour-coded (grayscale-safe). Inline tikz, so they
+% can sit inside a tabular cell.
+\newcommand{\mkstruct}{%
+  \tikz[baseline=-0.6ex]{\fill[cCode] (0,0) rectangle (2.9pt,2.9pt);}}
+\newcommand{\mkmeas}{%
+  \tikz[baseline=-0.6ex]{\fill[cData] (0,0) circle (1.9pt);}}
+\newcommand{\mkrefut}{%
+  \tikz[baseline=-0.6ex]{%
+    \draw[cGrey,line width=0.6pt] (0,0) rectangle (3.3pt,3.3pt);
+    \draw[cGrey,line width=0.6pt] (-0.5pt,1.65pt) -- (3.8pt,1.65pt);}}
+
+% ----------------------------------------------------------------- styles --
+\tikzset{
+  % 30 mm is a default only; every call site overrides it.
+  box/.style   = {draw, rounded corners=1.5pt, line width=0.4pt, align=left,
+                  inner xsep=3pt, inner ysep=2.6pt, text width=30mm,
+                  font=\sffamily\scriptsize, text=ink},
+  code/.style  = {box, draw=cCode, fill=cCodeF},
+  data/.style  = {box, draw=cData, fill=cDataF},
+  kern/.style  = {box, draw=cKern, fill=cKernF},
+  flow/.style  = {-{Latex[length=2.2mm,width=1.5mm]}, line width=0.7pt,
+                  draw=ink},
+  lbl/.style   = {font=\sffamily\tiny\slshape, text=mute, inner sep=1pt},
+}
+
+\begin{document}
+
+\noindent
+\resizebox{\textwidth}{!}{%
+\begin{minipage}{178mm}
+\centering
+% ============================== the scaffold ==============================
+% Five nodes and one boundary, chained left to right. This is scaffolding:
+% it tells a reader where a claim lives, and carries no weight of its own.
+\begin{tikzpicture}
+\node (conv) [code, text width=37mm]
+  {\pth{tools/convert}\\[1pt]
+   readers, grids, writer\newline
+   \pth{merge.py}: slices, not re-reads};
+\node (gate) [draw=cGate, line width=1.4pt, rounded corners=1pt,
+              right=6mm of conv,
+              minimum height=20mm, minimum width=1.2mm, inner sep=0pt] {};
+\node (zarr) [data, right=6mm of gate, text width=32mm]
+  {\pth{<product>.zarr}\\[1pt]
+   sm, obs, time, bside\newline
+   \pth{land\_pixel\_id}, provenance};
+\node (algn) [code, right=6mm of zarr, text width=33mm]
+  {\pth{align/}\\[1pt]
+   spatial identity join\newline
+   chunk gather};
+\node (krnl) [kern, right=6mm of algn, text width=43mm]
+  {\pth{\_native} + \pth{rust-core}\\[1pt]
+   per-pixel batches, parallel\newline
+   GIL released $\rightarrow$ result zarr};
+\node (gatel) [font=\sffamily\tiny\bfseries, text=cGate, align=center,
+               above=2mm of gate] {crossed\\once};
+\draw[flow] (conv.east) -- (gate.west);
+\draw[flow] (gate.east)  -- node[lbl, above=1pt] {writes}  (zarr.west);
+\draw[flow] (zarr.east) -- node[lbl, above=1pt] {aligns} (algn.west);
+\draw[flow] (algn.east) -- node[lbl, above=1pt] {streams}(krnl.west);
+\end{tikzpicture}%
+%
+\par\vspace{1mm}%
+{\raggedright\sffamily\tiny\itshape\color{mute}%
+Each raw source is read once, by \pth{convert}; every later pass reads zarr.
+The boundary cannot be crossed backwards, because nothing downstream can
+open a raw file.\par}%
+%
+\vspace{3.5mm}%
+% ============================ the evidence strip ==========================
+% This is the figure. Heaviest type, most space, most contrast.
+{\sffamily\bfseries\footnotesize Axis, claim, anchor, and the state of the
+evidence for each.}\par\vspace{1.5mm}%
+%
+{\sffamily\small%
+\setlength{\tabcolsep}{3pt}%
+\renewcommand{\arraystretch}{1.12}%
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{14mm}
+                    >{\raggedright\arraybackslash}p{75mm}
+                    >{\raggedright\arraybackslash}p{45mm}
+                    >{\raggedright\arraybackslash}p{22mm}@{}}
+\hline
+{\bfseries\tiny Axis} & {\bfseries\tiny Claim} &
+{\bfseries\tiny Anchor} & {\bfseries\tiny State} \\
+\hline
+Compute &
+Per-pixel column batches, metric kernels parallel across the batch, GIL
+released around the whole streaming loop &
+\pth{rust-core/src/}\newline\pth{stream/mod.rs};\newline
+\pth{pyo3-bindings/src/}\newline\pth{lib.rs} &
+\mkstruct\newline {\tiny structural} \\[1.7mm]
+%
+I/O &
+One raw read per source; time slices are merged rather than re-converted &
+\pth{convert/merge.py};\newline \pth{SPEC-convert.md} rev T &
+\mkstruct\newline {\tiny structural} \\[1.7mm]
+%
+Memory &
+Conversion selects a bounding box, so the full 6\,480\,000-point grid is
+never materialised &
+\pth{readers/base.py:119};\newline ADR-0049 &
+\mkstruct\newline {\tiny structural} \\[1.7mm]
+\hline
+%
+Memory &
+\pth{align} peak RSS fell from 4\,564.5 MB to 767 MB once reads became
+chunk-gathered, and 766.6--768.5 MB then held flat across 14 years &
+\pth{align/writer.py};\newline\pth{presets/validate/}\newline\pth{ismn/years.csv} &
+\mkmeas\newline {\tiny measured} \\[1.7mm]
+%
+Time &
+After the gather and an input change, validation shape 2 ran $\sim$3$\times$
+faster against 82--94 s --- with 9 of 10 output rows bit-identical, so the
+speedup did not move the science &
+\pth{presets/validate/}\newline\pth{shape2/years.csv};\newline
+\pth{campaign-inventory.json} &
+\mkmeas\newline {\tiny measured} \\[1.7mm]
+%
+Cost &
+A full year of global validation --- 1\,608\,531 land pixels $\times$ 365
+days --- runs in 35--54 s at 767 MB peak, 14 years running. No GPU and no
+cluster: one 31.9 GB, 8-core Windows machine &
+\pth{presets/validate/}\newline\pth{ismn/years.csv};\newline
+\pth{performance-envelope.md} &
+\mkmeas\newline {\tiny measured} \\[1.7mm]
+%
+Install &
+The analysis reader resolves 29 of the pipeline's 67 packages, and needs no
+Rust toolchain, no C compiler and no copy of the data volume &
+three \pth{uv.lock} files;\newline ADR-0050 &
+\mkmeas\newline {\tiny measured} \\[1.7mm]
+\hline
+\multicolumn{4}{@{}l@{}}{\bfseries\tiny Claims removed by measurement or by
+audit --- shown, not omitted} \\[1.3mm]
+%
+\multicolumn{1}{@{}p{14mm}@{}}{} &
+\multicolumn{3}{@{}p{142mm}@{}}{\mkrefut\ {\tiny
+Parallel provenance hashing was implemented on a measured 24$\times$
+speedup, then re-measured on disjoint file sets at \textbf{1.0$\times$}:
+43 MB/s at one thread, 42 MB/s at four. The code was removed, and
+\pth{TestTheWalkIsNotOversold} pins the result so it is not re-added on
+intuition.}} \\[1.5mm]
+%
+\multicolumn{1}{@{}p{14mm}@{}}{} &
+\multicolumn{3}{@{}p{142mm}@{}}{\mkrefut\ {\tiny
+The chunk-hint sidecar is written by \pth{convert} and never read by
+\pth{rust-core}, though ADR-0011 and \pth{SPEC-rust-core.md} both state it
+is consumed. The specification asserts an implementation that does not
+exist.}} \\[1.5mm]
+%
+\multicolumn{1}{@{}p{14mm}@{}}{} &
+\multicolumn{3}{@{}p{142mm}@{}}{\mkrefut\ {\tiny
+The project's own headline claim --- visibly faster wall-clock than the
+\pth{neo\_qa4raster} Dask path, with throughput scaling across cores ---
+has never been benchmarked. It is therefore absent from this figure.}} \\
+\hline
+\end{tabular}\par}%
+%
+\vspace{2mm}%
+{\raggedright\sffamily\tiny\itshape\color{mute}%
+Every measured value comes from a single 31.9 GB, 8-core Windows machine
+against a network-backed volume at 43 MB/s; the fitted models do not transfer
+to other hardware without re-measurement. \pth{structural} rows are checkable
+by reading the named file; \pth{measured} rows are checkable by re-running
+the named script, given the data volume. The rows above are a sample:
+\pth{docs/performance-envelope.md} § Corrections records eleven further
+retractions.\par}%
+%
+\vspace{2.5mm}%
+{\raggedright\sffamily\tiny\itshape\color{mute}%
+\textbf{Figure} --- Cost claims, and what survived measuring them. The
+scaffold shows only where each claim lives; the evidence is the strip. One
+performance improvement in this repository was measured and then refuted by
+re-measurement, one specification was audited against the code and found to
+assert something that does not exist, and the performance record's own
+corrections table documents eleven further retractions. The efficiency
+claims that remain are the ones that were checkable.\par}%
+\end{minipage}%
+}
+
+\end{document}

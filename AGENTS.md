@@ -77,7 +77,7 @@ configuration + first tagged release.
 135 carry a `[DONE]`/`[RESOLVED]` marker, 7 carry an open marker, and 3
 (83, 90, 91) carry none — those three are implemented per `SPEC-convert.md`
 revs J and K, but were never marked, so treat the count as a floor rather
-than a measurement. The 13 open items are indexed in
+than a measurement. The 18 open items are indexed in
 `.scratch/open-work/`.
 
 Two changes since this section was last accurate, both load-bearing for a
@@ -96,33 +96,40 @@ cold reader:
   selection *by description* (`reader.select(bbox)`) so conversion never
   materialises a full grid. The archive module is `tools/archive/`.
 
-> **Open work lives in `.scratch/open-work/issues/`** — 13 tickets, `01`–`13`,
-> one file per ticket. `tasks/todo.md` remains the ledger of record and the
-> full history of all 144 tasks; nothing was deleted. See
+> **Open work lives in `.scratch/open-work/issues/`** — **18 tickets**,
+> `01`–`18`, one file per ticket. `tasks/todo.md` remains the ledger of
+> record and the full history of all 144 tasks; nothing was deleted. See
 > `.scratch/open-work/spec.md` for the index.
 >
-> **The frontier is 5 tickets** (01, 02, 03, 05, 06), of which **02 is the
+> **The frontier is 5 tickets** (02, 03, 05, 06, 18), of which **02 is the
 > critical path for the paper figures** — the archive reader's end-to-end
-> parity re-run. **01 is the long pole**: it builds the SMAP QA and static
-> stores, it gates checkpoints 12 and 13, and it is the ticket most exposed
-> to the `F:` question below.
+> parity re-run, whose **raw side no longer exists** (read ticket 02 before
+> running it). 01 is no longer a build ticket: the SMAP stores were verified
+> on 2026-10-19 and only a disposition remains; it gates checkpoints 12
+> and 13.
 >
 > Four more (07, 08, 09, 10) are `ready-for-human` disposition calls, and 04
 > is `needs-triage` because it carries an undischarged **"Ask first"** gate.
 > Read each ticket's `Status:` line before picking work up.
 >
-> ⚠ **`F:` is not attached to this machine as of 2026-10-17.** It is absent
-> as a volume, with no `subst` entry and no network mapping, and the data
-> has **not** been relocated to `D:` or `E:`. Every preset, script and
-> ticket that touches real data still names `F:\DATA\…`, so 01, 02, 12 and
-> 13 cannot start until it is back. The repo's own record is
-> **contradictory** on what was lost — see `docs/STATUS.md`, which says the
-> SMAP raw was removed on 2026-10-05, while `tasks/todo.md` § Checkpoint I
-> says SMAP's 1 114 GiB still exist. **Resolve this before trusting either,
-> and before concluding the raw is gone.** Whatever `F:` held, `F:/DATA/数据集`
-> (raw NSMC + FY-3) was already retired before that — that part is
-> consistent across sources, and is why Tasks 102 and 121 have criteria that
-> can no longer be verified.
+> ⚠ **The raw data is gone — measured, not inferred (2026-10-19).** With
+> `F:` re-attached, `F:\DATA` was enumerated directly. It holds four
+> directories: `archive/` 51.98 GB (48 slices — nsmc 23, fy3b 10, fy3c 8,
+> fy3d 7), `zarr/` 102.29 GB, `smap_qa_stores/` 15.66 GB, and the 41.38 GB
+> ISMN archive. **`smap/` and `数据集/` are both absent** — the SMAP raw and
+> the raw NSMC/FY-3 are gone, permanently.
+>
+> This settles a contradiction the repo carried for two weeks.
+> `docs/STATUS.md` was **right**; `tasks/todo.md` § Checkpoint I's claim that
+> "SMAP's 1 114 GiB *do still exist*" was **wrong**, though both were dated
+> 2026-10-05. Two acceptance criteria — SMAP bit-identity to source, and
+> bit-reproducible rebuild (ticket 01) — and the raw side of the archive
+> parity check (ticket 02) **can no longer be met by any means**. Say so
+> rather than substituting a weaker check and reporting it as the same one.
+>
+> **The stores are the last surviving copy of SMAP L3 for 2017–2021 at this
+> resolution.** Do not let them be deleted as "terminal" without a decision;
+> `docs/intent/nsmc-paper-figures.md` reads them.
 
 `align` rev C adds **spatial identity resolution** so a point reference
 (ISMN, N = 56 stations) can pair with a raster comparison
