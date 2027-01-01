@@ -54,7 +54,7 @@ Three consequences of the data-loss fact, per `docs/STATUS.md` and the ticket fi
 
 | # | Ticket | Verdict | One-line reason |
 |---|---|---|---|
-| 01 | Build and verify the SMAP QA and static stores | **done** (disposition tail) | Build complete & verified 2026-10-19 (20 quarterly + 5 yearly + 1 static, all dtypes/counts checked, 33-day gap + 7 degraded granules preserved). Bit-identity-to-raw and bit-reproducibility are now **impossible** — raw gone. Close with a loss record; do not hold a verification gate open on retired data. |
+| 01 | Build and verify the SMAP QA and static stores | **ready-for-human** | Build complete & verified 2026-10-19 (20 quarterly + 5 yearly + 1 static, all dtypes/counts checked, 33-day gap + 7 degraded granules preserved), but the ticket's own Status is `ready-for-human` and its table still has three unchecked items (manifest, rev-U boundary, `presets/logs/smap_stores.md` report). Bit-identity-to-raw and bit-reproducibility are now **impossible** — raw gone. Human call: close with a loss record. |
 | 02 | Re-run archive end-to-end parity re-run | **impossible as written** | Raw side (`F:\DATA\数据集` / `F:\DATA\smap`) gone — was the last chance for NSMC/FY-3 raw parity. An archive-vs-existing-zarr self-consistency check is a weaker claim and must not be reported as this ticket. Critical path for paper figures. |
 | 03 | `VARIABLE_CODES` incomplete vs real ISMN archive | **do** | Measured 2026-10-05: 692 ISMN files carry 3 tokens outside `VARIABLE_CODES` (`sweq` 492, `tsf` 127, `su` 73). Ground truth needs ISMN data documentation (not inference); agentable once docs reached. |
 | 04 | Record comparison identity + `ismn_aggregate_by` in `run.json` | **needs-triage** | Adding fields to `run.json` is a pub Rust surface change → AGENTS.md "Ask first" gate; human must approve the design before any code. Mechanical once approved. |
@@ -64,7 +64,7 @@ Three consequences of the data-loss fact, per `docs/STATUS.md` and the ticket fi
 | 08 | Mid-series gap years disposition | **ready-for-human** | 3 stores converted & valid but holes unfillable (archive short too, raw retired). Accept as "gap-year conversions" or re-scope to edge years — human call. |
 | 09 | Canonical `chunk_hint_pixels` per FY-3 satellite | **ready-for-human** | 3 store/preset pairs disagree (4096 vs 256). Measure built stores' actual chunk shape, pick winner, delete loser, fix `KNOWN_CONFLICTS`. Human decision. |
 | 10 | Full campaign execution disposition | **ready-for-human** | Campaign complete & runner expresses it (plan matches manifest), but never run end-to-end (~30 h). Human call: run it or accept stores + verified plan. |
-| 11 | Checkpoint F spike verdict gate | **done** | Superseded — Task 109's decoder-vendoring spike completed ("vendoring is CHEAP, ADR-0045 stands"). Close and record in `specs/SPEC-archive.md`; re-verify the two mechanical criteria first. |
+| 11 | Checkpoint F spike verdict gate | **ready-for-human** | Gate superseded by Task 109's completed decoder-vendoring spike ("vendoring is CHEAP, ADR-0045 stands") — a finding, not a disposition already taken: the ticket's Status is `ready-for-human`, `specs/SPEC-archive.md` carries no Checkpoint F / "discharged" record, and the two mechanical criteria (ruff/pytest on `tools/archive/`, no v1 regression) are still unverified. Human call: re-verify them, then close and record the discharge in `SPEC-archive.md`. |
 | 12 | Checkpoint D — Phase 11 complete | **blocked** (on 01) | First criterion is "both stores built, verified, reported" → ticket 01. Human sign-off required before Checkpoint 13 closes. |
 | 13 | Checkpoint I — Phase 10 complete | **blocked** (on 01; fact answers core question) | Core question "can `F:` be retired / archive replace raw" answered by fact: NSMC/FY-3 raw gone. Blocks on ticket 01's disposition for its own closure. Do not authorize deletion. |
 | 14 | `rust-core` never reads the chunk-hint sidecar | **needs-triage** | Spec says rust-core reads `.q4r/chunk_hint.json`; code doesn't. Implement hint consumption **or** amend ADR-0011 / `SPEC-rust-core.md` — human picks; spec change first. |
@@ -74,15 +74,15 @@ Three consequences of the data-loss fact, per `docs/STATUS.md` and the ticket fi
 | 18 | Prose drift across README / STATUS / presets / SPEC-dist | **do** | Mechanical prose corrections against existing artefacts (A1–A9, B1–B4) + commit `LICENSE` (MIT) + third-party licence audit or explicit non-verifiable statement + lockfile (device mirror + `figures` extra). No design decision required. |
 
 ### Verdict summary
-- **Done:** 01, 11 → **2**
+- **Done:** none → **0** (01 and 11 were marked done but both carry `ready-for-human` Status in their tickets and require a human disposition call)
 - **Do (agentable, ready-for-agent):** 03, 05, 06, 18 → **4**
-- **Ready-for-human (disposition call):** 07, 08, 09, 10 → **4**
+- **Ready-for-human (disposition call):** 01, 07, 08, 09, 10, 11 → **6**
 - **Blocked on ticket 01:** 12, 13 → **2**
 - **Needs-triage (human design decision, "Ask first"):** 04, 14, 15, 16 → **4**
 - **Needs-info / blocked for human:** 17 → **1**
 - **Impossible (raw gone):** 02 as written; plus the two verification criteria inside 01, criterion 3 inside 07, and the hole-filling goal inside 08.
 
-2 + 4 + 4 + 2 + 4 + 1 = **18**.
+0 + 4 + 6 + 2 + 4 + 1 + 1 = **18**.
 
 ---
 
